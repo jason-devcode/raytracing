@@ -31,6 +31,7 @@ struct PointLight {
     float bulbRadius;
     Vec3 color; // color x intensidad
     float range; // más allá no ilumina (y no se gasta su rayo de sombra)
+    bool indoor = false; // lámpara de interior: encendida también de día
 };
 
 class GpuRenderer {

@@ -177,7 +177,7 @@ static constexpr float kCell = 3.0f;       // tamaño de casilla
 // Ninguna esfera sale de la "losa" kGridBottom <= y <= kGridTop (cuenta con las olas).
 static constexpr float kGridBottom = -kWaveAmp;
 static constexpr float kGridTop = 4.0f + kWaveAmp;
-static constexpr float kPlazaRadius = 8.0f; // círculo central reservado para la escena fija
+static constexpr float kPlazaRadius = 13.0f; // círculo central reservado para la escena fija (la plataforma de 16x16)
 
 struct GridSphere {
     Vec3 center;

@@ -27,11 +27,11 @@ static_assert(sizeof(ObjGPU) == 96, "ObjGPU debe coincidir con el shader");
 // Mismo formato que el uniform "Frame" del shader (std140: todo vec4).
 // Las luces van en un buffer aparte (no en el uniform): con los farolillos pueden ser cientos.
 static constexpr int kMaxLights = 1024;
-// Rejilla de luces: el plano xz de -32 a 32 en celdas de 4x4. Cada celda guarda la lista de
+// Rejilla de luces: el plano xz de -40 a 40 en celdas de 4x4. Cada celda guarda la lista de
 // luces cuyo alcance la toca, y cada punto sólo mira las de su celda (con 300 farolillos, unas
 // 20 en vez de 307). Fuera de la rejilla no llega ninguna luz. Mismos valores en el shader.
-static constexpr int kGridN = 16;
-static constexpr float kGridCell = 4.0f, kGridOrigin = -32.0f;
+static constexpr int kGridN = 20;
+static constexpr float kGridCell = 4.0f, kGridOrigin = -40.0f;
 static constexpr size_t kGridMaxEntries = 65536;
 struct LightGPU {
     float pos[4];   // xyz, w = radio de la bombilla
@@ -53,15 +53,48 @@ struct FrameUBO {
 // Una losa de 10x10 de mosaico en el centro del mar, con una farola en cada esquina y tres
 // farolillos de colores flotando alrededor. Todo son instancias del mismo BLAS de caja que
 // las esferas: el shader decide si es una caja o una esfera según el tipo del objeto.
-static constexpr float kPlatformHalf = 5.0f;
+static constexpr float kPlatformHalf = 8.0f;  // 16x16: el coche en el centro y zonas techadas alrededor
 static constexpr float kPlatformTop = 0.8f;    // por encima de las olas más altas
 static constexpr float kPlatformBottom = -0.6f; // hundida en el agua
 
-// Las luces en el instante t: las 4 farolas son fijas; los farolillos giran despacio
-// alrededor de la plataforma y suben y bajan con las olas.
+// ---------------------------------------------------------------- zonas techadas
+//
+// Alrededor del coche, tres zonas con techo para ver cómo se iluminan los rincones a la sombra:
+//   - Pérgola noroeste: techo de madera sobre 4 columnas, con una lámpara colgante dentro.
+//   - Pérgola noreste: igual, SIN luz: bajo el techo sólo llega la luz ambiente.
+//   - Caseta sur: paredes por tres lados y techo, abierta hacia el centro, con lámpara dentro.
+// Son cajas (el BLAS de caja en triángulos), de material liso.
+struct PlatformBox {
+    Vec3 center, half, albedo;
+    float refl;
+};
+static std::vector<PlatformBox> platformStructures() {
+    const float top = kPlatformTop;
+    const Vec3 wood(0.26f, 0.15f, 0.08f), column(0.72f, 0.70f, 0.66f), plaster(0.76f, 0.72f, 0.64f),
+        concrete(0.50f, 0.50f, 0.48f);
+    std::vector<PlatformBox> B;
+    // Pérgolas: x de 2.0 a 7.6 (y su espejo), z de -7.6 a -3.6; techo a 2.7 sobre el suelo.
+    for (float sx : {-1.0f, 1.0f}) {
+        const float cx = sx * 4.8f, cz = -5.6f;
+        B.push_back({Vec3(cx, top + 2.7f, cz), Vec3(2.9f, 0.09f, 2.1f), wood, 0.0f}); // madera mate
+        for (float ox : {-2.6f, 2.6f})
+            for (float oz : {-1.8f, 1.8f})
+                B.push_back({Vec3(cx + ox, top + 1.31f, cz + oz), Vec3(0.09f, 1.31f, 0.09f), column, 0.05f});
+    }
+    // Caseta: x de -3.2 a 3.2, z de 4.2 a 7.6, abierta hacia -z (el centro).
+    B.push_back({Vec3(0.0f, top + 1.4f, 7.5f), Vec3(3.2f, 1.4f, 0.1f), plaster, 0.03f});   // fondo
+    B.push_back({Vec3(-3.1f, top + 1.4f, 5.9f), Vec3(0.1f, 1.4f, 1.7f), plaster, 0.03f});  // lados
+    B.push_back({Vec3(3.1f, top + 1.4f, 5.9f), Vec3(0.1f, 1.4f, 1.7f), plaster, 0.03f});
+    B.push_back({Vec3(0.0f, top + 2.9f, 5.9f), Vec3(3.4f, 0.1f, 1.9f), concrete, 0.03f}); // techo
+    return B;
+}
+
+// Las luces en el instante t: las 4 farolas son fijas (en los huecos que dejan las zonas
+// techadas); los farolillos de colores giran despacio alrededor de la plataforma y suben y
+// bajan con las olas; las lámparas de la pérgola y la caseta cuelgan de sus techos.
 //
 // Con lanterns > 0, además, ese número de farolillos pequeños de papel flotando en el mar
-// alrededor de la plataforma (un anillo de 6 a 26 de radio), cada uno con su color cálido:
+// alrededor de la plataforma (un anillo de 12 a 30 de radio), cada uno con su color cálido:
 // la escena con muchas luces, donde ReSTIR sí compensa.
 static uint32_t hashU(uint32_t x) {
     x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16;
@@ -71,24 +104,27 @@ static float hash01(uint32_t x) { return float(hashU(x) >> 8) * (1.0f / 16777216
 
 static std::vector<PointLight> platformLights(float t, const Ocean& oc, int lanterns) {
     std::vector<PointLight> L;
-    const float post = kPlatformHalf - 0.8f, lampY = kPlatformTop + 2.2f + 0.12f;
-    for (int i = 0; i < 4; ++i) {
-        float sx = (i & 1) ? 1.0f : -1.0f, sz = (i & 2) ? 1.0f : -1.0f;
-        L.push_back({Vec3(sx * post, lampY, sz * post), 0.14f, Vec3(1.0f, 0.72f, 0.42f) * 9.0f, 18.0f});
-    }
+    const float lampY = kPlatformTop + 2.2f + 0.12f;
+    const Vec3 posts[4] = {Vec3(-7.3f, 0, 0.5f), Vec3(7.3f, 0, 0.5f), Vec3(-7.2f, 0, 7.2f), Vec3(7.2f, 0, 7.2f)};
+    for (const Vec3& p : posts)
+        L.push_back({Vec3(p.x, lampY, p.z), 0.14f, Vec3(1.0f, 0.72f, 0.42f) * 9.0f, 18.0f});
     const Vec3 colors[3] = {Vec3(0.3f, 0.8f, 1.0f), Vec3(1.0f, 0.3f, 0.75f), Vec3(0.5f, 1.0f, 0.4f)};
     for (int i = 0; i < 3; ++i) {
         float a = float(i) * 2.0944f + 0.15f * t;
-        float x = std::cos(a) * 6.6f, z = std::sin(a) * 6.6f;
+        float x = std::cos(a) * 10.5f, z = std::sin(a) * 10.5f;
         float y = ocean::height(x, z, oc) + 0.9f + 0.15f * std::sin(1.7f * t + float(i));
         L.push_back({Vec3(x, y, z), 0.22f, colors[i] * 3.5f, 14.0f});
     }
+    // Lámparas de interior (pérgola noroeste y caseta), colgadas a 0.35 bajo el techo.
+    const Vec3 lamp(1.0f, 0.75f, 0.45f);
+    L.push_back({Vec3(-4.8f, kPlatformTop + 2.7f - 0.09f - 0.35f, -5.6f), 0.09f, lamp * 3.0f, 8.0f, true});
+    L.push_back({Vec3(0.0f, kPlatformTop + 2.9f - 0.1f - 0.35f, 5.9f), 0.09f, lamp * 3.0f, 8.0f, true});
     const Vec3 warm[5] = {Vec3(1.0f, 0.55f, 0.2f), Vec3(1.0f, 0.35f, 0.12f), Vec3(1.0f, 0.8f, 0.35f),
                           Vec3(1.0f, 0.45f, 0.45f), Vec3(0.95f, 0.65f, 0.3f)};
     for (int i = 0; i < lanterns && int(L.size()) < kMaxLights; ++i) {
         const uint32_t k = uint32_t(i) * 4u;
         // Repartidos uniformemente por el anillo (radio con raíz para que la densidad sea igual).
-        float r = std::sqrt(36.0f + hash01(k) * (26.0f * 26.0f - 36.0f)), a = hash01(k + 1) * 6.2831853f;
+        float r = std::sqrt(144.0f + hash01(k) * (30.0f * 30.0f - 144.0f)), a = hash01(k + 1) * 6.2831853f;
         float x = std::cos(a) * r, z = std::sin(a) * r;
         float y = ocean::height(x, z, oc) + 0.3f + 0.06f * std::sin(1.3f * t + 6.2831853f * hash01(k + 2));
         L.push_back({Vec3(x, y, z), 0.11f, warm[hashU(k + 3) % 5u] * 1.6f, 6.0f});
@@ -748,6 +784,11 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
         const Vec3 center(0, 0.5f * (kPlatformTop + kPlatformBottom), 0);
         boxTransform(center, half, m);
         add(m, m, 2, Vec3(0.5f, 0.5f, 0.5f), 0.2f, 0, 1e6f, 2, nullptr);
+        // Pérgolas y caseta.
+        for (const PlatformBox& b : platformStructures()) {
+            boxTransform(b.center, b.half, m);
+            add(m, m, 2, b.albedo, b.refl, 0, 1e6f, 0, nullptr);
+        }
         // Farolas (poste metálico + bombilla) y farolillos (sólo bombilla).
         lights = platformLights(in.scene.ocean.time, in.scene.ocean, in.lanterns);
         std::vector<PointLight> prevLights = platformLights(in.prevScene.ocean.time, in.prevScene.ocean, in.lanterns);
@@ -766,10 +807,12 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
             // noche) la curva fílmica aún conserva el color. De día
             // están apagadas: una esfera mate de cristal esmerilado, que recibe luz como las demás.
             float peak = std::max(L.color.x, std::max(L.color.y, L.color.z));
-            if (in.night) add(m, pm, 3, L.color * (1.1f / peak), 0, 0, L.bulbRadius, 0, nullptr);
+            if (in.night || L.indoor) add(m, pm, 3, L.color * (1.1f / peak), 0, 0, L.bulbRadius, 0, nullptr);
             else add(m, pm, 0, L.color * (0.75f / peak), 0.06f, 0, L.bulbRadius, 0, nullptr); // papel de su color
         }
-        if (!in.night) lights.clear(); // de día, farolas y farolillos apagados
+        // De día, farolas y farolillos apagados; las lámparas de interior siguen encendidas.
+        if (!in.night) lights.erase(std::remove_if(lights.begin(), lights.end(), [](const PointLight& l) { return !l.indoor; }),
+                                    lights.end());
         // En el centro, el coche (o, si no hay, la tetera), girando sobre sí mismo.
         if (centerMesh >= 0) {
             const MeshGPU& cm = meshes[size_t(centerMesh)];
@@ -837,7 +880,10 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     put(u.prevUp, p.up, 0);
     // De noche la luz direccional es la luna: más débil, azulada y desde otro sitio.
     const Vec3 moonDir = normalize(Vec3(-0.8f, 0.35f, 0.3f));
-    put(u.sunTime, in.night ? moonDir : in.scene.sunDir, in.scene.ocean.time);
+    // El sol a ~59° de altura, desde el sureste: la sombra de cada techo cae casi entera debajo
+    // de él (como a mediodía), y el interior de la caseta, abierta al norte, queda a la sombra.
+    const Vec3 sunDir = normalize(Vec3(0.45f, 1.2f, 0.55f));
+    put(u.sunTime, in.night ? moonDir : sunDir, in.scene.ocean.time);
     // Sol algo cálido (la luz directa del sol es más amarilla que la del cielo, que es azul) y
     // luna tenue y fría.
     put(u.sunColor, in.night ? Vec3(0.10f, 0.12f, 0.20f) : Vec3(1.0f, 0.93f, 0.82f) * 2.0f, in.night ? 1.0f : 0.0f);
