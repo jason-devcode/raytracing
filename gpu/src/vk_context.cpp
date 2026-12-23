@@ -99,6 +99,9 @@ bool VkContext::init(const char* title, int width, int height, std::string& erro
     std::vector<VkExtensionProperties> avail(n);
     vkEnumerateDeviceExtensionProperties(physical, nullptr, &n, avail.data());
     for (unsigned i = 0; i < ngxDevCount; ++i) {
+        // NGX pide la versión EXT antigua de buffer_device_address; ya usamos la de Vulkan 1.2
+        // y no se pueden activar las dos a la vez.
+        if (std::strcmp(ngxDev[i], "VK_EXT_buffer_device_address") == 0) continue;
         bool found = false;
         for (auto& e : avail) found |= std::strcmp(e.extensionName, ngxDev[i]) == 0;
         if (found) addUnique(devExts, ngxDev[i]);
