@@ -195,7 +195,7 @@ static float valleyHeight(float x, float z) {
     };
     const float r = std::sqrt(x * x + z * z);
     const float rim = smooth(14.0f, 70.0f, r);
-    const float hills = 9.0f + 6.0f * std::sin(x * 0.035f + 0.7f) * std::sin(z * 0.029f + 1.9f);
+    const float hills = 5.0f + 3.0f * std::sin(x * 0.035f + 0.7f) * std::sin(z * 0.029f + 1.9f);
     const float roll = 0.45f * std::sin(x * 0.11f + 0.3f) * std::sin(z * 0.09f + 1.1f);
     return rim * hills + smooth(8.0f, 20.0f, r) * (roll + 0.45f);
 }
@@ -385,19 +385,19 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
     sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
     sci.maxLod = VK_LOD_CLAMP_NONE;
     VK_CHECK(vkCreateSampler(vk->device, &sci, nullptr, &sampler));
-    // El parche de pasto del valle: 700 briznas en 1x1 m, cada una un triángulo afilado (dos
-    // esquinas en la base y la punta) con altura, grosor, giro e inclinación al azar. UV: v = 0
-    // en la base y 1 en la punta (el shader la oscurece abajo y la aclara arriba).
+    // El parche de pasto del valle: un césped de 1500 briznas cortas en 1x1 m, cada una un
+    // triángulo afilado (dos esquinas en la base y la punta) con altura, grosor, giro e
+    // inclinación al azar. UV: v = 0 en la base y 1 en la punta (el shader la aclara arriba).
     {
         std::vector<Vec3> P;
         std::vector<uint32_t> I;
         std::vector<float> UV;
-        for (uint32_t b = 0; b < 700; ++b) {
+        for (uint32_t b = 0; b < 1500; ++b) {
             const uint32_t k = 0x6000u + b * 8u;
             const Vec3 base(hash01(k) - 0.5f, 0.0f, hash01(k + 1) - 0.5f);
-            const float yaw = hash01(k + 2) * 6.2831853f, w = 0.010f + 0.014f * hash01(k + 3);
-            const float hgt = 0.10f + 0.24f * hash01(k + 4) * hash01(k + 4) + 0.06f * hash01(k + 5);
-            const float leanA = hash01(k + 6) * 6.2831853f, lean = (0.25f + 0.45f * hash01(k + 7)) * hgt;
+            const float yaw = hash01(k + 2) * 6.2831853f, w = 0.008f + 0.008f * hash01(k + 3);
+            const float hgt = 0.06f + 0.06f * hash01(k + 4) + 0.02f * hash01(k + 5);  // césped: 6-14 cm
+            const float leanA = hash01(k + 6) * 6.2831853f, lean = (0.10f + 0.25f * hash01(k + 7)) * hgt;
             const Vec3 side(std::cos(yaw) * w, 0.0f, std::sin(yaw) * w);
             const Vec3 tip = base + Vec3(std::cos(leanA) * lean, hgt, std::sin(leanA) * lean);
             const uint32_t i0 = uint32_t(P.size());
@@ -936,7 +936,7 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
         if (grassMesh >= 0) {
             const MeshGPU& gm = meshes[size_t(grassMesh)];
             struct Ring { float cell, r0, r1, height; };
-            const Ring rings[3] = {{1.0f, 0.0f, 24.0f, 1.0f}, {3.0f, 24.0f, 70.0f, 1.4f}, {9.0f, 70.0f, 220.0f, 2.2f}};
+            const Ring rings[3] = {{1.0f, 0.0f, 24.0f, 1.0f}, {3.0f, 24.0f, 70.0f, 1.3f}, {9.0f, 70.0f, 220.0f, 1.6f}};
             const Vec3 cp = in.camera.pos, cf = in.camera.forward;
             for (int ri = 0; ri < 3; ++ri) {
                 const Ring& rg = rings[ri];
@@ -1107,7 +1107,7 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     u.p0[1] = in.jitterY;
     u.p0[2] = 2.0f * c.tanHalfFovY / float(renderH) * in.footprint; // ángulo del ray cone por píxel
     // Distancia de la bruma: en el valle, lejos, para que el prado llegue hasta el horizonte.
-    u.p0[3] = in.scenario == 1 ? 350.0f : in.viewDist;
+    u.p0[3] = in.scenario == 1 ? 260.0f : in.viewDist;
     u.p1[0] = in.scene.ocean.amp;
     u.p1[1] = c.nearZ;
     u.p1[2] = c.farZ;

@@ -428,18 +428,21 @@ las luces y la plataforma del coche. `--escenario valle` arranca en el segundo.
 
 ### El valle
 
-- **Terreno**: un campo de alturas, llano en el centro y con colinas alrededor, que se traza
+- **Terreno**: un campo de alturas, llano en el centro y con lomas suaves (de 2 a 8) alrededor, que se traza
   como el mar: con pasos seguros (en cada paso se avanza lo que falta para tocarlo dividido
   por lo rápido que puede acercarse, según la pendiente máxima), así que nunca se lo salta. La
   misma fórmula está en la CPU, para posar encima los cristales y el pasto.
-- **Pasto de verdad**, hasta el horizonte: una malla de 1×1 m con 700 briznas (cada una un
-  triángulo afilado, con altura, grosor e inclinación al azar) que se instancia por todo el
+- **Césped de verdad**, hasta el horizonte: una malla de 1×1 m con 1500 briznas cortas (6–14 cm,
+  cada una un triángulo afilado, con altura, grosor e inclinación al azar) que se instancia por todo el
   prado en anillos alrededor de la cámara: parches de 1 m hasta 24 m, de 3 m hasta 70 m y de
   9 m hasta 220 m. Lejos cada brizna ocupa menos de un píxel, así que parches más grandes
   (briznas más anchas y separadas) se ven igual de densos y bastan unos pocos miles de
   instancias. Cada parche va girado al azar y cizallado para seguir la pendiente. Las briznas
-  van de verde oscuro en la base a verde amarillento en la punta, alguna seca, y reciben la
-  sombra del coche. Debajo, una textura del mismo verde rellena lo que asoma entre ellas.
+  van de un verde medio en la base a verde amarillento en la punta, con poca variación, y su
+  normal está muy inclinada hacia arriba: un césped denso recibe la luz como una alfombra, no
+  como láminas sueltas. Reciben la sombra del coche. Debajo, una textura del mismo verde
+  rellena lo que asoma entre ellas. (La primera versión, con briznas largas, bases casi negras
+  y alguna seca, parecía maleza más que césped.)
   Llevarlo hasta el horizonte (en vez de sólo hasta 24 m) cuesta en torno a un 30 % más de rayos
   en ese escenario.
 - **Cristales líquidos**: burbujas flotantes con iridiscencia de película fina (el color
@@ -452,7 +455,7 @@ las luces y la plataforma del coche. `--escenario valle` arranca en el segundo.
 - **Visión nocturna** (en los dos escenarios): con poca luz el ojo pierde los colores, así
   que de noche lo poco iluminado se desatura hacia un gris azulado; lo que está bajo una luz
   conserva su color. Sin esto, el prado a la luz de la luna se veía verde chillón.
-- La bruma del valle llega mucho más lejos (350 en vez de 80) y el terreno no proyecta sombras
+- La bruma del valle llega mucho más lejos (260 en vez de 80) y el terreno no proyecta sombras
   (las colinas no tapan el sol: sólo los objetos lo hacen).
 
 ![briznas de pasto de cerca](capturas/gpu_valle_pasto.png)

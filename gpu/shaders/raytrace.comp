@@ -200,11 +200,11 @@ bool isValley() { return F.camRight.w > 0.5; }
 float valleyHeight(vec2 p) { // la misma fórmula que valleyHeight() de renderer.cpp
     float r = length(p);
     float rim = smoothstep(14.0, 70.0, r);                                         // del llano a las colinas
-    float hills = 9.0 + 6.0 * sin(p.x * 0.035 + 0.7) * sin(p.y * 0.029 + 1.9);    // entre 3 y 15 de alto
+    float hills = 5.0 + 3.0 * sin(p.x * 0.035 + 0.7) * sin(p.y * 0.029 + 1.9);    // lomas de 2 a 8 de alto
     float roll = 0.45 * sin(p.x * 0.11 + 0.3) * sin(p.y * 0.09 + 1.1);            // ondulación del prado
     return rim * hills + smoothstep(8.0, 20.0, r) * (roll + 0.45);
 }
-const float kValleyTop = 16.5;  // nada del terreno pasa de aquí
+const float kValleyTop = 9.5;   // nada del terreno pasa de aquí
 const float kValleySlope = 0.9; // pendiente máxima (suma de las de cada término)
 
 bool intersectTerrain(vec3 ro, vec3 rd, float tMax, out float tHit) {
@@ -240,7 +240,7 @@ void shadeGrass(inout Hit h, vec3 rd, float coneWidth) {
     float fine = fbm(vec3(h.pos.xz * 0.9, 3.0), coneWidth * 0.9);
     // Algo más oscuro que la punta de las briznas: de cerca es lo que asoma entre ellas (la
     // base, en sombra) y de lejos, el pasto visto en conjunto.
-    vec3 deep = vec3(0.025, 0.11, 0.018), fresh = vec3(0.10, 0.29, 0.04);
+    vec3 deep = vec3(0.08, 0.30, 0.035), fresh = vec3(0.12, 0.40, 0.045); // el verde medio del césped
     h.albedo = mix(deep, fresh, smoothstep(0.3, 0.7, big)) * (0.8 + 0.4 * fine);
     h.refl = 0.02;
 }
@@ -253,14 +253,18 @@ void shadeBlade(inout Hit h, vec3 rd) {
     float v = clamp(h.uv.y, 0.0, 1.0); // 0 en la base, 1 en la punta
     uint hh = texMix(uint(h.tri) * 0x9e3779b9u ^ objs[h.obj].info.y);
     float r1 = float(hh & 255u) / 255.0, r2 = float((hh >> 8) & 255u) / 255.0;
-    const vec3 base = vec3(0.015, 0.07, 0.01), mid = vec3(0.08, 0.28, 0.025), tip = vec3(0.26, 0.46, 0.07);
+    // Césped cuidado: verde vivo y bastante uniforme (como una alfombra), algo más oscuro en la
+    // base, sin briznas secas.
+    const vec3 base = vec3(0.05, 0.20, 0.025), mid = vec3(0.11, 0.38, 0.04), tip = vec3(0.22, 0.54, 0.06);
     vec3 col = v < 0.5 ? mix(base, mid, v * 2.0) : mix(mid, tip, v * 2.0 - 1.0);
-    col *= 0.7 + 0.6 * r1;
-    if (r2 > 0.9) col = mix(col, vec3(0.40, 0.36, 0.12) * (0.4 + 0.6 * v), 0.7); // alguna brizna seca
+    col *= 0.88 + 0.24 * r1;
+    col *= mix(vec3(1.0), vec3(1.08, 1.0, 0.85), r2 * 0.6); // unas más amarillentas, otras más azuladas
     h.albedo = col;
     h.refl = 0.0;
+    // La normal, muy inclinada hacia arriba: en un césped denso cada brizna recibe la luz casi
+    // como el conjunto, una superficie suave, y no con el sombreado duro de una lámina suelta.
     vec3 n = dot(h.n, rd) > 0.0 ? -h.n : h.n;
-    h.n = normalize(n + vec3(0.0, 0.7, 0.0));
+    h.n = normalize(n + vec3(0.0, 1.6, 0.0));
 }
 
 // Cristal iridiscente (las burbujas y los cristales del valle): una película fina refleja unos
