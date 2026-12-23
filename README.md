@@ -249,7 +249,7 @@ cmake -S . -B build && cmake --build build -j8
 
 Teclas: las mismas que la versión CPU (WASD, Q/E, flechas, ratón, 1–5, −/+, M, T, V, P), y además:
 **Espacio** recorre los modos de suavizado (DLSS / nativo / nativo + TAA / nativo + SSAA ×4),
-**N** cambia entre día y noche, **O** activa la oclusión ambiental, **B** los mapas de normales del coche, **L** la red de DLSS (K / M / E) y **H** despliega un panel flotante con todos los atajos y el
+**N** cambia entre día y noche, **O** activa la oclusión ambiental, **B** los mapas de normales del coche, **L** la red de DLSS (K / M / E), **R** ReSTIR para las sombras y **H** despliega un panel flotante con todos los atajos y el
 estado actual de cada opción. El título de la
 ventana muestra los tiempos de la GPU (TLAS, rayos, DLSS) medidos con timestamp queries.
 
@@ -337,6 +337,45 @@ Lo que queda es casi todo rayos de sombra del primer impacto (7 por píxel, casi
 obstáculo, así que recorren el TLAS entero). Bajar de ahí ya pasa por técnicas estadísticas
 (muestrear pocas luces por píxel y reutilizar entre píxeles y fotogramas, tipo ReSTIR) que
 cambian la imagen por ruido que luego hay que limpiar.
+
+## ReSTIR para las sombras (tecla R, desactivado por defecto)
+
+Con la iluminación exacta, el primer impacto de cada píxel lanza un rayo de sombra por luz
+(7). ReSTIR DI (*Reservoir-based Spatio-Temporal Importance Resampling*, Bitterli et al. 2020)
+lanza **uno**:
+
+1. **Candidatos**: se sortea una luz con probabilidad proporcional a lo que aporta sin sombra
+   (p̂, sólo cuentas, sin rayos). Con el peso W = Σp̂ / p̂(elegida), en promedio sale la suma
+   de todas.
+2. **Reuso**: el "reservorio" (luz elegida, W, y M = cuántas muestras resume) se combina con
+   el de ese mismo punto en el fotograma anterior (reproyectado con el movimiento) y con los
+   de 4 vecinos, si su superficie se parece (normal y distancia). Los reservorios del
+   fotograma anterior están ya terminados, así que todo cabe en el mismo pase. M se limita a 20.
+3. **Visibilidad**: sólo la luz elegida lanza su rayo.
+
+Con un solo sorteo, la primera versión tenía **ruido de color en toda la imagen**: las luces
+son de colores distintos (farolas naranjas, farolillos cian, magenta, verde) y elegir una
+por píxel hace que el color baile aunque todas se vean. La solución es una **variable de
+control**: la luz sin sombra de todas se calcula exacta y ReSTIR sólo estima la parte que
+tapa la sombra, que se resta. Donde todas las luces se ven, la imagen es idéntica a la
+exacta; el ruido queda sólo dentro de las sombras. Para que el reuso ayude justo ahí, los
+reservorios se guardan con W = 0 si su luz se veía: sólo se propagan luces *tapadas*, y en
+una sombra los píxeles aprenden qué luz la proyecta.
+
+**Resultado en esta escena: no compensa.** Rayos en nativo 1080p (2 ejecuciones de cada):
+
+| Vista | Exacto | ReSTIR | |
+|---|---|---|---|
+| Plataforma | 6.7–7.3 ms | 6.4 ms | −5 a −12 % |
+| Coche | 9.8–10.0 ms | 9.6 ms | −2 a −3 % |
+| Mar de día | 3.2–3.4 ms | 3.8 ms | +12 a +18 % |
+
+Con sólo 7 luces, los rayos de sombra del primer impacto son una parte pequeña del total
+(los reflejos lanzan el doble), y ReSTIR añade lo suyo: el sorteo, leer los reservorios de 5
+vecinos y escribir el propio. Además, dentro de las sombras deja ruido que en nativo se ve
+(con DLSS o TAA se promedia). ReSTIR está pensado para decenas o miles de luces, donde lo
+exacto costaría un rayo por luz; aquí se queda como opción para comparar (tecla R,
+`--restir`). El supermuestreo x4 siempre usa la iluminación exacta, de referencia.
 
 ## Suavizado sin DLSS: TAA y supermuestreo
 
