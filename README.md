@@ -300,8 +300,9 @@ shader).
 
 ## Optimización de la versión GPU (escena actual: noche, 7 luces, coche de 213k triángulos)
 
-`./build/gpu/raytracer_gpu --bench [carpeta]` mide sin vsync 5 vistas fijas (plataforma,
-coche de cerca, mar de día, farolillos, día; `--vista nombre` para una sola) con la animación determinista, en DLSS Performance y en nativo
+`./build/gpu/raytracer_gpu --bench [carpeta]` mide sin vsync 8 vistas fijas (plataforma,
+coche de cerca, mar de día, farolillos, día, techos, techos de noche y caseta; `--vista nombre`
+para una sola) con la animación determinista, en DLSS Performance y en nativo
 1080p, y guarda una imagen de cada vista para comprobar que una optimización no cambia el
 resultado. Cada cambio se midió 3 veces (el ruido entre ejecuciones es de ±5–10 %).
 
@@ -412,6 +413,43 @@ Izquierda exacto, derecha ReSTIR:
 
 ![exacto y ReSTIR](capturas/gpu_restir_comparacion.png)
 
+## Zonas techadas y luces de interior
+
+La plataforma mide ahora 16×16 (el mundo infinito deja libre un círculo de radio 13) y, alrededor
+del coche, tiene tres zonas con techo para ver cómo se iluminan los rincones a la sombra:
+
+- **Pérgola noroeste**: techo de madera sobre 4 columnas, con una **lámpara colgante**.
+- **Pérgola noreste**: igual, **sin luz**: bajo el techo sólo llega la luz ambiente (y la
+  oclusión ambiental la oscurece aún más junto a las columnas).
+- **Caseta sur**: paredes por tres lados y techo, abierta hacia el centro, con una **lámpara
+  dentro**: se ve cómo la luz cae con la distancia por las paredes y el techo y cómo queda el
+  rincón del fondo.
+
+Las lámparas de interior están encendidas también de día, que es cuando más contraste hay
+entre el exterior al sol y el interior en penumbra. Las farolas se movieron a los huecos que
+dejan las estructuras, y el sol de la versión GPU subió a ~59° desde el sureste, para que la
+sombra de cada techo caiga casi entera debajo de él, como a mediodía. Aquí no hay iluminación
+global (la luz no rebota de las paredes al suelo), así que lo que no ve ninguna luz se queda
+con la ambiente: por eso la pérgola sin lámpara se ve tan oscura.
+
+![techos de día y de noche](capturas/gpu_techos_dia_noche.png)
+![interior de la caseta](capturas/gpu_caseta.png)
+
+## Cielo con nubes
+
+- **Cielo de día** con los colores de uno despejado real (sacados de fotos, en sRGB y pasados a
+  lineal): azul intenso en el cenit que se aclara hacia un horizonte blanco azulado, halo
+  cálido alrededor del sol (dispersión de Mie) y el disco del sol. Se probó el modelo
+  analítico de Preetham (1999), pero con este tonemap salía grisáceo y con el horizonte
+  violeta.
+- **Nubes**: ruido fractal sobre un plano alto que el viento desplaza despacio. Las partes
+  gruesas se ven grises por abajo y las que están hacia el sol, más brillantes; se filtran con
+  el tamaño del píxel en el plano para que no parpadeen cerca del horizonte. De noche son
+  oscuras y tapan las estrellas.
+
+![día](capturas/gpu_dia.png)
+![noche](capturas/gpu_noche.png)
+
 ## Paleta natural (día y noche)
 
 La primera paleta se veía lavada, en tonos pastel. Las causas y los cambios:
@@ -420,9 +458,8 @@ La primera paleta se veía lavada, en tonos pastel. Las causas y los cambios:
   todo hacia un pastel. La curva ACES (aproximación de Narkowicz) es una S como la de la
   película: contraste en las sombras, medios tonos saturados y altas luces que llegan al
   blanco poco a poco. Con una exposición distinta de día (0.9) y de noche (1.6).
-- **Cielo**: azul intenso en el cenit que se aclara hacia el horizonte, halo cálido alrededor
-  del sol y su disco. Antes iba de un beige casi blanco a un azul suave. De noche, azul marino
-  casi negro con el horizonte algo más claro.
+- **Cielo**: ver "Cielo con nubes". De noche, azul marino casi negro con el horizonte algo más
+  claro.
 - **Bruma hacia el color del horizonte** en esa dirección, no hacia el del cielo detrás (que
   mirando hacia abajo era el de bajo el horizonte): lo lejano se funde con el horizonte, como
   en la realidad.
