@@ -291,12 +291,45 @@ void shadeBlade(inout Hit h, vec3 rd) {
     h.n = normalize(n + vec3(0.0, 0.9, 0.0));
 }
 
-// Cristal iridiscente (las burbujas y los cristales del valle): una película fina refleja unos
-// colores u otros según el ángulo, como una pompa de jabón. Se usa como el tinte del cristal.
-vec3 thinFilmTint(float cosI, uint seed, bool crystal) {
-    float hue = fract(float(seed & 1023u) / 1023.0 + 1.6 * (1.0 - cosI));
-    vec3 rainbow = 0.5 + 0.5 * cos(6.2831853 * (hue + vec3(0.0, 0.33, 0.67)));
-    return crystal ? mix(vec3(0.6, 0.9, 0.98), rainbow, 0.15) : mix(vec3(0.97), rainbow, 0.05);
+// ---------------------------------------------------------------- óptica: cristal y burbujas
+//
+// Cuarzo: índice de refracción 1.54. Absorción (Beer-Lambert): la luz que atraviesa d unidades
+// de cristal se queda en exp(-σ·d) por canal; σ absorbe sobre todo el rojo, así que el color
+// aguamarina sale del grosor que recorre (intenso donde es grueso, casi transparente en los
+// bordes finos), no de un tinte fijo.
+const float kCrystalIor = 1.54;
+const vec3 kCrystalAbsorb = vec3(1.4, 0.22, 0.10);
+
+// Fresnel exacto de un dieléctrico (promedio de las polarizaciones s y p).
+float fresnelDielectric(float cosI, float cosT, float eta) {
+    float rs = (eta * cosI - cosT) / (eta * cosI + cosT);
+    float rp = (cosI - eta * cosT) / (cosI + eta * cosT);
+    return 0.5 * (rs * rs + rp * rp);
+}
+
+// Película fina (una pompa de jabón: agua de índice 1.33 de unos cientos de nanómetros entre
+// aire y aire). La luz se refleja en las dos caras, y las dos ondas se suman o se anulan según
+// la diferencia de camino, que depende del grosor, del ángulo y de la longitud de onda: por eso
+// cada color se refleja con distinta intensidad (fórmula de Airy, por canal a 650, 532 y 450 nm).
+// Con grosor 0 no refleja nada (la "película negra" de una pompa a punto de romperse).
+vec3 thinFilmReflectance(float cosI, float thicknessNm) {
+    const float n = 1.33;
+    float sinT2 = (1.0 - cosI * cosI) / (n * n);
+    float cosT = sqrt(max(1.0 - sinT2, 0.0));
+    float r1 = fresnelDielectric(cosI, cosT, 1.0 / n);            // reflectancia de una cara
+    float Fc = 4.0 * r1 / max((1.0 - r1) * (1.0 - r1), 1e-6);    // coeficiente de finura
+    vec3 delta = 4.0 * 3.14159265 * n * thicknessNm * cosT / vec3(650.0, 532.0, 450.0);
+    vec3 s2 = sin(0.5 * delta);
+    s2 *= s2;
+    return Fc * s2 / (1.0 + Fc * s2);
+}
+
+// Grosor de la película en un punto de la burbuja (p: en la esfera unidad): más fina arriba,
+// porque el agua escurre hacia abajo, y con remolinos que se mueven.
+float bubbleThickness(vec3 p, uint seed) {
+    float t = F.sunTime.w * 0.15;
+    float swirl = valueNoise(p * 2.2 + vec3(float(seed & 255u), t, -t)) - 0.5;
+    return max(80.0, 450.0 - 320.0 * p.y + 260.0 * swirl);
 }
 
 Hit intersectScene(vec3 ro, vec3 rd, float travelled) {
@@ -363,7 +396,9 @@ Hit intersectScene(vec3 ro, vec3 rd, float travelled) {
             vec3 nObj = cornerNormals[3 * tri].xyz * w.x + cornerNormals[3 * tri + 1].xyz * w.y +
                         cornerNormals[3 * tri + 2].xyz * w.z;
             if (dot(nObj, nObj) < 1e-12) nObj = vec3(0, 1, 0);
-            h.n = normalize(mat3(M) * nObj); // escala uniforme: no hace falta la inversa traspuesta
+            // Con escala uniforme basta mat3(M); los cristales del valle están estirados (más altos
+            // que anchos) y ahí la normal necesita la inversa traspuesta.
+            h.n = normalize(o.info.z == 4u ? transpose(inverse(mat3(M))) * nObj : mat3(M) * nObj);
             h.uv = cornerUVs[3 * tri] * w.x + cornerUVs[3 * tri + 1] * w.y + cornerUVs[3 * tri + 2] * w.z;
             vec4 tg = cornerTangents[3 * tri] * w.x + cornerTangents[3 * tri + 1] * w.y + cornerTangents[3 * tri + 2] * w.z;
             h.tangent = vec4(mat3(M) * tg.xyz, cornerTangents[3 * tri].w);
@@ -832,9 +867,9 @@ void shadeSurface(inout Hit h, vec3 rd, float coneWidth) {
     } else if (objs[h.obj].info.z == 5u) {
         shadeBlade(h, rd);
     } else if (objs[h.obj].info.z == 4u) {
-        // Cristal iridiscente: el rayo sigue a través (ver tracePath).
+        // Cristal de cuarzo o burbuja de jabón: la óptica está en tracePath.
         h.glass = true;
-        h.albedo = thinFilmTint(abs(dot(rd, h.n)), objs[h.obj].info.y, h.kind == 2);
+        h.albedo = vec3(1.0);
         h.refl = 0.0;
     } else if (objs[h.obj].info.z == 2u) {
         shadeMosaic(h, rd, coneWidth);
@@ -980,7 +1015,7 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
     float coneWidth = 0.0, coneSpread = F.p0.z, travelled = 0.0;
     int bounce = 0;
 
-    for (int step = 0; step < kMaxBounces + 6; ++step) {
+    for (int step = 0; step < kMaxBounces + 12; ++step) { // atravesar cristales no cuenta como rebote
         Hit h = intersectScene(ro, rd, travelled);
         if (step == 0) primary = h;
         if (h.kind == -3) {
@@ -995,30 +1030,52 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
         travelled += h.t;
         shadeSurface(h, rd, coneWidth);
         if (h.glass) {
-            vec3 nf = dot(h.n, rd) < 0.0 ? h.n : -h.n; // la cara que mira al rayo
+            bool entering = dot(h.n, rd) < 0.0;
+            vec3 nf = entering ? h.n : -h.n; // la cara que mira al rayo
             float c = clamp(-dot(rd, nf), 0.0, 1.0);
-            float R = 0.04 + 0.96 * pow(1.0 - c, 5.0); // Schlick, con el 4 % del vidrio de frente
-            // Las burbujas (esferas de material 4) son casi del todo transparentes: su color de
-            // película fina (el arcoíris de una pompa de jabón) está en lo que reflejan, que se
-            // ve sobre todo en los bordes, y no en lo que dejan pasar.
-            vec3 reflTint = vec3(1.0);
-            if (h.kind == 0 && objs[h.obj].info.z == 4u) {
-                float hue = fract(float(objs[h.obj].info.y & 1023u) / 1023.0 + 2.2 * (1.0 - c));
-                reflTint = 0.35 + 1.3 * (0.5 + 0.5 * cos(6.2831853 * (hue + vec3(0.0, 0.33, 0.67))));
-                R = max(R, 0.06);
+            bool optical = objs[h.obj].info.z == 4u;
+            if (optical && h.kind != 0) {
+                // Cristal sólido (cuarzo). Al salir, lo que absorbió por el camino dentro (el
+                // rayo salió del punto de entrada, así que h.t es lo que recorrió dentro).
+                if (!entering) throughput *= exp(-kCrystalAbsorb * h.t);
+                float eta = entering ? 1.0 / kCrystalIor : kCrystalIor;
+                float sinT2 = eta * eta * (1.0 - c * c);
+                if (sinT2 >= 1.0) {
+                    // Reflexión interna total: desde dentro, con mucha inclinación, la luz no
+                    // sale y rebota (los destellos de las aristas de un cristal de verdad).
+                    rd = reflect(rd, nf);
+                    ro = h.pos + nf * kEps;
+                    continue;
+                }
+                float cosT = sqrt(1.0 - sinT2);
+                float R = fresnelDielectric(c, cosT, eta);
+                // El reflejo exterior, con un rayo aparte; el interior (al salir) se pierde.
+                if (entering && bounce < kMaxBounces - 1)
+                    result += throughput * R * shadeOnce(h.pos + nf * kEps, reflect(rd, nf), travelled, coneWidth,
+                                                         maxc(throughput) * R, pix, uint(step) + 16u);
+                throughput *= 1.0 - R;
+                rd = refract(rd, nf, eta); // la ley de Snell
+                ro = h.pos - nf * kEps;
+                continue;
             }
+            if (optical) {
+                // Burbuja de jabón: película fina. No desvía la luz (es finísima): lo que no
+                // refleja (por canal, según el grosor y el ángulo) sigue recto.
+                vec3 Rv = thinFilmReflectance(c, bubbleThickness(normalize(h.objPos), objs[h.obj].info.y));
+                // El reflejo, con un rayo aparte, sólo donde se ve: en el centro de la burbuja la
+                // película apenas refleja (y donde es muy fina, nada).
+                if (bounce < kMaxBounces - 1 && maxc(throughput * Rv) > 0.012)
+                    result += throughput * Rv * shadeOnce(h.pos + nf * kEps, reflect(rd, nf), travelled, coneWidth,
+                                                          maxc(throughput * Rv), pix, uint(step) + 16u);
+                throughput *= 1.0 - Rv;
+                ro = h.pos - nf * kEps;
+                continue;
+            }
+            // Cristal fino del coche: lámina sin refracción, Schlick con el 4 % de frente.
+            float R = 0.04 + 0.96 * pow(1.0 - c, 5.0);
             if (bounce < kMaxBounces - 1)
-                result += throughput * R * reflTint * shadeOnce(h.pos + nf * kEps, reflect(rd, nf), travelled, coneWidth,
-                                                                maxc(throughput) * R, pix, uint(step) + 16u);
-            // Los cristales del valle (cajas de material 4) son algo opacos: un 20 % de su propio
-            // color aguamarina, iluminado por el cielo y el sol (sin sombras: es un brillo
-            // suave). Si fueran del todo transparentes se verían del color del pasto de detrás.
-            if (h.kind == 2 && objs[h.obj].info.z == 4u) {
-                const float opacity = 0.2;
-                vec3 glow = vec3(0.08, 0.40, 0.5) * (skyFill(nf) * 2.5 + F.sunColor.rgb * (0.5 * max(dot(nf, F.sunTime.xyz), 0.0)));
-                result += throughput * (1.0 - R) * opacity * glow;
-                throughput *= 1.0 - opacity;
-            }
+                result += throughput * R * shadeOnce(h.pos + nf * kEps, reflect(rd, nf), travelled, coneWidth,
+                                                     maxc(throughput) * R, pix, uint(step) + 16u);
             throughput *= (1.0 - R) * h.albedo;
             ro = h.pos - nf * kEps; // al otro lado del cristal
             continue;
