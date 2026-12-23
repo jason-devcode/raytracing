@@ -108,6 +108,24 @@ private:
     VkContext* vk = nullptr;
     uint32_t renderW = 0, renderH = 0;
     Image colorImg, depthImg, motionImg;
+    // Cielo con nubes volumétricas, horneado en texturas (ver bakeSky): la anterior y la actual
+    // (el raytracer funde las dos) y la que se está calculando, unas filas por fotograma.
+    void initSky();
+    void bakeSky(VkCommandBuffer cmd, const Vec3& sunDir, const Vec3& sunColor, bool night, float time);
+    // 4096 de ancho: ~2 píxeles de pantalla por texel (con 1024 eran ~7.5 y se veía pixelado).
+    static constexpr uint32_t kSkyW = 4096, kSkyH = 512, kSkyRowsPerFrame = 2;
+    Image skyImg[3];
+    int skyPrev = 0, skyCur = 1, skyBake = 2;
+    uint32_t bakeRow = 0;
+    float bakeTime = 0.0f, skyBlend = 1.0f;
+    Vec3 bakedSun;
+    int bakedNight = -1; // -1: todavía no hay nada horneado
+    VkSampler skySampler = VK_NULL_HANDLE;
+    VkDescriptorSetLayout cloudSetLayout = VK_NULL_HANDLE;
+    VkDescriptorPool cloudPool = VK_NULL_HANDLE;
+    VkDescriptorSet cloudSets[3] = {};
+    VkPipelineLayout cloudPipeLayout = VK_NULL_HANDLE;
+    VkPipeline cloudPipe = VK_NULL_HANDLE;
     // Reservorios de ReSTIR y luz indirecta acumulada (48 bytes por píxel), uno por fotograma
     // alternando: el fotograma escribe en uno y lee del otro (el del fotograma anterior).
     Buffer reservoirs[2];

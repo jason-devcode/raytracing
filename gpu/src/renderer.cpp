@@ -11,6 +11,9 @@
 #ifndef RT_SHADER_PATH
 #define RT_SHADER_PATH "raytrace.spv"
 #endif
+#ifndef RT_CLOUDS_SHADER_PATH
+#define RT_CLOUDS_SHADER_PATH "clouds.spv"
+#endif
 
 static constexpr uint32_t kMaxObjects = 1u << 18;
 static constexpr int kMaterialFloats = 28; // "struct Material" del shader: 7 vec4
@@ -46,6 +49,7 @@ struct FrameUBO {
     int32_t size[4];
     float sunColor[4];            // rgb = luz del sol o de la luna, w = noche
     int32_t lightInfo[4];         // x = número de luces
+    float skyInfo[4];             // x = cuánto de la textura de cielo nueva (frente a la anterior)
 };
 
 // ---------------------------------------------------------------- la plataforma y sus luces
@@ -260,7 +264,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
 
     // Descriptores: TLAS, 3 imágenes de salida, objetos, parámetros del fotograma, y los datos
     // de las mallas: normales y UVs por esquina, info por triángulo, materiales y texturas.
-    constexpr uint32_t kBindings = 17;
+    constexpr uint32_t kBindings = 19;
     VkDescriptorSetLayoutBinding b[kBindings]{};
     const VkDescriptorType types[kBindings] = {
         VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
@@ -271,7 +275,8 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER};
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER};
     for (uint32_t i = 0; i < kBindings; ++i) {
         b[i].binding = i;
         b[i].descriptorType = types[i];
@@ -287,7 +292,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
                                      {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 12},
                                      {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 32},
                                      {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4},
-                                     {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4}};
+                                     {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 8}};
     VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pci.maxSets = VkContext::kFramesInFlight;
     pci.poolSizeCount = 5;
@@ -385,6 +390,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
     sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
     sci.maxLod = VK_LOD_CLAMP_NONE;
     VK_CHECK(vkCreateSampler(vk->device, &sci, nullptr, &sampler));
+    initSky();
     // El parche de pasto del valle: un césped de 1500 briznas cortas en 1x1 m, cada una un
     // triángulo afilado (dos esquinas en la base y la punta) con altura, grosor, giro e
     // inclinación al azar. UV: v = 0 en la base y 1 en la punta (el shader la aclara arriba).
@@ -771,6 +777,127 @@ void GpuRenderer::uploadTextureArray(const std::vector<RgbaImage>& textures, boo
     vk->destroyBuffer(staging);
 }
 
+// ---------------------------------------------------------------- cielo horneado
+void GpuRenderer::initSky() {
+    // Tres texturas de 4096x512 (RGBA16F: luz dispersada por las nubes y transmitancia).
+    VkCommandBuffer cmd = vk->beginOneShot();
+    for (Image& img : skyImg) {
+        img = vk->createImage(kSkyW, kSkyH, VK_FORMAT_R16G16B16A16_SFLOAT,
+                              VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+        VkContext::imageBarrier(cmd, img.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+                                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+    }
+    vk->endOneShot(cmd);
+    // Muestreo bilineal; en horizontal (el acimut) da la vuelta, en vertical no.
+    VkSamplerCreateInfo sci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    sci.magFilter = sci.minFilter = VK_FILTER_LINEAR;
+    sci.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    VK_CHECK(vkCreateSampler(vk->device, &sci, nullptr, &skySampler));
+    // Pipeline del horneado: una imagen de salida y parámetros por push constants.
+    VkDescriptorSetLayoutBinding b{0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    VkDescriptorSetLayoutCreateInfo lci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    lci.bindingCount = 1;
+    lci.pBindings = &b;
+    VK_CHECK(vkCreateDescriptorSetLayout(vk->device, &lci, nullptr, &cloudSetLayout));
+    VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 3};
+    VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    pci.maxSets = 3;
+    pci.poolSizeCount = 1;
+    pci.pPoolSizes = &ps;
+    VK_CHECK(vkCreateDescriptorPool(vk->device, &pci, nullptr, &cloudPool));
+    VkDescriptorSetLayout layouts[3] = {cloudSetLayout, cloudSetLayout, cloudSetLayout};
+    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    ai.descriptorPool = cloudPool;
+    ai.descriptorSetCount = 3;
+    ai.pSetLayouts = layouts;
+    VK_CHECK(vkAllocateDescriptorSets(vk->device, &ai, cloudSets));
+    for (int i = 0; i < 3; ++i) {
+        VkDescriptorImageInfo ii{VK_NULL_HANDLE, skyImg[i].view, VK_IMAGE_LAYOUT_GENERAL};
+        VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w.dstSet = cloudSets[i];
+        w.dstBinding = 0;
+        w.descriptorCount = 1;
+        w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+        w.pImageInfo = &ii;
+        vkUpdateDescriptorSets(vk->device, 1, &w, 0, nullptr);
+    }
+    std::vector<uint32_t> code = readSpirv(RT_CLOUDS_SHADER_PATH);
+    VkShaderModuleCreateInfo smci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    smci.codeSize = code.size() * 4;
+    smci.pCode = code.data();
+    VkShaderModule module;
+    VK_CHECK(vkCreateShaderModule(vk->device, &smci, nullptr, &module));
+    VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, 48};
+    VkPipelineLayoutCreateInfo plci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    plci.setLayoutCount = 1;
+    plci.pSetLayouts = &cloudSetLayout;
+    plci.pushConstantRangeCount = 1;
+    plci.pPushConstantRanges = &pr;
+    VK_CHECK(vkCreatePipelineLayout(vk->device, &plci, nullptr, &cloudPipeLayout));
+    VkComputePipelineCreateInfo cpci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    cpci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    cpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    cpci.stage.module = module;
+    cpci.stage.pName = "main";
+    cpci.layout = cloudPipeLayout;
+    VK_CHECK(vkCreateComputePipelines(vk->device, VK_NULL_HANDLE, 1, &cpci, nullptr, &cloudPipe));
+    vkDestroyShaderModule(vk->device, module, nullptr);
+}
+
+// Hornea el cielo con nubes. Normalmente sólo kSkyRowsPerFrame filas por fotograma de la
+// textura que se está calculando (con el viento de cuando empezó): cuando está completa pasa a
+// ser la actual, la actual pasa a ser la anterior, y el raytracer funde de una a otra mientras
+// se calcula la siguiente, así que las nubes se mueven sin saltos. Si cambia el sol (día /
+// noche), se hornea entera en este mismo fotograma y sustituye a las dos: la luz de las nubes
+// nunca queda desfasada con la del sol.
+void GpuRenderer::bakeSky(VkCommandBuffer cmd, const Vec3& sunDir, const Vec3& sunColor, bool night, float time) {
+    struct Push {
+        float sunDir[4], sunColor[4];
+        int32_t rows[4];
+    };
+    auto dispatchRows = [&](int target, uint32_t row0, uint32_t rows, float t) {
+        Push pc{{sunDir.x, sunDir.y, sunDir.z, night ? 1.0f : 0.0f},
+                {sunColor.x, sunColor.y, sunColor.z, t},
+                {int32_t(row0), int32_t(rows), int32_t(kSkyW), int32_t(kSkyH)}};
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, cloudPipe);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, cloudPipeLayout, 0, 1, &cloudSets[target], 0,
+                                nullptr);
+        vkCmdPushConstants(cmd, cloudPipeLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
+        vkCmdDispatch(cmd, kSkyW / 64, rows, 1);
+    };
+    const bool sunChanged = bakedNight != int(night) || length(sunDir - bakedSun) > 1e-4f;
+    if (sunChanged) {
+        dispatchRows(skyCur, 0, kSkyH, time);
+        skyPrev = skyCur;
+        bakeRow = 0;
+        bakeTime = time;
+        bakedSun = sunDir;
+        bakedNight = int(night);
+        skyBlend = 1.0f;
+    } else {
+        const uint32_t rows = std::min(kSkyRowsPerFrame, kSkyH - bakeRow);
+        dispatchRows(skyBake, bakeRow, rows, bakeTime);
+        bakeRow += rows;
+        if (bakeRow >= kSkyH) {
+            const int old = skyPrev;
+            skyPrev = skyCur;
+            skyCur = skyBake;
+            skyBake = old;
+            bakeRow = 0;
+            bakeTime = time;
+        }
+        skyBlend = float(bakeRow) / float(kSkyH);
+    }
+    // Lo horneado tiene que estar escrito antes de que lo lea el raytracer.
+    VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &mb, 0,
+                         nullptr, 0, nullptr);
+}
+
 void GpuRenderer::createImages() {
     const VkImageUsageFlags u = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
@@ -1140,6 +1267,25 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     // de él (como a mediodía), y el interior de la caseta, abierta al norte, queda a la sombra.
     const Vec3 sunDir = normalize(Vec3(0.45f, 1.2f, 0.55f));
     put(u.sunTime, in.night ? moonDir : sunDir, in.scene.ocean.time);
+    {
+        const Vec3 skySun = in.night ? moonDir : sunDir;
+        const Vec3 skyLight = in.night ? Vec3(0.10f, 0.12f, 0.20f) * 0.8f : Vec3(1.0f, 0.93f, 0.82f) * 2.0f;
+        bakeSky(cmd, skySun, skyLight, in.night, in.scene.ocean.time);
+        u.skyInfo[0] = skyBlend;
+        // Las dos texturas de cielo que funde el raytracer (cambian al terminar cada horneado).
+        VkDescriptorImageInfo ii[2] = {{skySampler, skyImg[skyCur].view, VK_IMAGE_LAYOUT_GENERAL},
+                                       {skySampler, skyImg[skyPrev].view, VK_IMAGE_LAYOUT_GENERAL}};
+        VkWriteDescriptorSet w[2]{};
+        for (int k = 0; k < 2; ++k) {
+            w[k].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            w[k].dstSet = s.set;
+            w[k].dstBinding = uint32_t(17 + k);
+            w[k].descriptorCount = 1;
+            w[k].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            w[k].pImageInfo = &ii[k];
+        }
+        vkUpdateDescriptorSets(vk->device, 2, w, 0, nullptr);
+    }
     // Sol algo cálido (la luz directa del sol es más amarilla que la del cielo, que es azul) y
     // luna tenue y fría.
     put(u.sunColor, in.night ? Vec3(0.10f, 0.12f, 0.20f) : Vec3(1.0f, 0.93f, 0.82f) * 2.0f, in.night ? 1.0f : 0.0f);
@@ -1287,6 +1433,12 @@ void GpuRenderer::destroy() {
     meshes.clear();
     for (Buffer* b : {&cornerNormalBuf, &cornerUVBuf, &triInfoBuf, &materialBuf, &cornerTangentBuf})
         vk->destroyBuffer(*b);
+    for (Image& img : skyImg) vk->destroyImage(img);
+    vkDestroySampler(vk->device, skySampler, nullptr);
+    vkDestroyPipeline(vk->device, cloudPipe, nullptr);
+    vkDestroyPipelineLayout(vk->device, cloudPipeLayout, nullptr);
+    vkDestroyDescriptorPool(vk->device, cloudPool, nullptr);
+    vkDestroyDescriptorSetLayout(vk->device, cloudSetLayout, nullptr);
     destroyTextureArray(colorTex);
     destroyTextureArray(normalTex);
     vkDestroySampler(vk->device, sampler, nullptr);
