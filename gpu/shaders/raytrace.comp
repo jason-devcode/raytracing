@@ -21,14 +21,28 @@ layout(set = 0, binding = 3, rg16f) uniform writeonly image2D outMotion;
 struct Obj {
     vec4 albedoRefl;  // rgb + reflectividad
     uvec4 info;       // x = tipo (0 esfera, 1 malla, 2 caja, 3 bombilla emisiva), y = semilla de textura,
-                      // z = material (1 textura procedural, 2 mosaico de azulejos)
+                      // z = material (0 liso, 1 textura procedural, 2 mosaico, 3 materiales del .mtl),
+                      // w = primer triángulo de su malla en los arrays de abajo
     vec4 prev0, prev1, prev2; // transformación objeto->mundo del fotograma ANTERIOR (filas 3x4)
     vec4 extra;       // x = radio envolvente; yzw = centro de la malla (espacio del objeto)
 };
 layout(std430, set = 0, binding = 4) readonly buffer Objs { Obj objs[]; };
-// La malla (tetera): normales por vértice e índices de los triángulos, en el orden del BLAS.
-layout(std430, set = 0, binding = 6) readonly buffer MeshNormals { vec4 meshNormals[]; };
-layout(std430, set = 0, binding = 7) readonly buffer MeshIndices { uint meshIndices[]; };
+// Las mallas (tetera, coche), todas seguidas: normal y UV de cada esquina de triángulo, y
+// por triángulo su material y la base de su nivel de mip. El triángulo k de una instancia
+// es el info.w + k de estos arrays (k = el índice de primitiva que da el hardware).
+layout(std430, set = 0, binding = 6) readonly buffer CornerNormals { vec4 cornerNormals[]; };
+layout(std430, set = 0, binding = 7) readonly buffer CornerUVs { vec2 cornerUVs[]; };
+struct TriInfo {
+    int material;  // -1 = sin material
+    float lodBase; // 0.5·log2(área en UV / área en el objeto)
+};
+layout(std430, set = 0, binding = 8) readonly buffer TriInfos { TriInfo triInfo[]; };
+struct Material {
+    vec4 kdLayer; // rgb = color difuso (Kd), w = capa en el array de texturas (-1 = sin textura)
+    vec4 params;  // x = reflectividad
+};
+layout(std430, set = 0, binding = 9) readonly buffer Materials { Material materials[]; };
+layout(set = 0, binding = 10) uniform sampler2DArray textures;
 
 layout(std140, set = 0, binding = 5) uniform Frame {
     vec4 camPos;    // w = tan(fov/2)
@@ -124,6 +138,9 @@ struct Hit {
     int kind;   // -3 nada, -1 mar/suelo, 0 esfera, 1 malla, 2 caja, 3 bombilla
     int obj;    // índice en objs[]
     vec3 objPos; // punto del impacto en espacio del objeto (para la textura y los motion vectors)
+    vec2 uv;     // coordenadas de textura (mallas)
+    int tri;     // triángulo en los arrays globales (mallas)
+    float scale; // escala objeto -> mundo (para pasar el ray cone a espacio del objeto)
 };
 
 Hit intersectScene(vec3 ro, vec3 rd, float travelled) {
@@ -163,14 +180,18 @@ Hit intersectScene(vec3 ro, vec3 rd, float travelled) {
         } else if (h.kind == 2) {
             h.n = normalize(mat3(M) * boxNormal(h.objPos));
         } else {
-            // Triángulo: interpolar las normales de sus 3 vértices con las coordenadas
+            // Triángulo: interpolar las normales y UVs de sus 3 esquinas con las coordenadas
             // baricéntricas que da el hardware.
-            uint prim = uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, true));
+            int tri = int(o.info.w) + rayQueryGetIntersectionPrimitiveIndexEXT(q, true);
             vec2 bc = rayQueryGetIntersectionBarycentricsEXT(q, true);
-            vec3 n0 = meshNormals[meshIndices[3 * prim]].xyz, n1 = meshNormals[meshIndices[3 * prim + 1]].xyz,
-                 n2 = meshNormals[meshIndices[3 * prim + 2]].xyz;
-            vec3 nObj = n0 * (1.0 - bc.x - bc.y) + n1 * bc.x + n2 * bc.y;
-            h.n = normalize(mat3(M) * nObj);
+            vec3 w = vec3(1.0 - bc.x - bc.y, bc.x, bc.y);
+            vec3 nObj = cornerNormals[3 * tri].xyz * w.x + cornerNormals[3 * tri + 1].xyz * w.y +
+                        cornerNormals[3 * tri + 2].xyz * w.z;
+            if (dot(nObj, nObj) < 1e-12) nObj = vec3(0, 1, 0);
+            h.n = normalize(mat3(M) * nObj); // escala uniforme: no hace falta la inversa traspuesta
+            h.uv = cornerUVs[3 * tri] * w.x + cornerUVs[3 * tri + 1] * w.y + cornerUVs[3 * tri + 2] * w.z;
+            h.tri = tri;
+            h.scale = length(M[0]);
         }
         h.radius = o.extra.x;
         h.albedo = o.albedoRefl.rgb;
@@ -346,6 +367,25 @@ vec3 lighting(Hit h, vec3 p, vec3 rd, float ao) {
     return col;
 }
 
+// Material de un .mtl: color difuso por la textura, que se lee con el nivel de mip que
+// corresponde al tamaño del ray cone (Ray Tracing Gems, cap. 20):
+//   nivel = base del triángulo + log2(ancho del cono en el objeto) - log2(|cos| del ángulo)
+// La base, 0.5·log2(área UV / área del triángulo) + 0.5·log2(texels de la textura), dice
+// cuántos texels caben en una unidad de superficie.
+void shadeMeshMaterial(inout Hit h, vec3 rd, float coneWidth) {
+    TriInfo ti = triInfo[h.tri];
+    if (ti.material < 0) return;
+    Material m = materials[ti.material];
+    h.albedo = m.kdLayer.rgb;
+    h.refl = m.params.x;
+    if (m.kdLayer.w >= 0.0) {
+        vec2 ts = vec2(textureSize(textures, 0).xy);
+        float cosT = max(abs(dot(h.n, rd)), 0.05);
+        float lod = ti.lodBase + 0.5 * log2(ts.x * ts.y) + log2(max(coneWidth, 1e-7) / h.scale) - log2(cosT);
+        h.albedo *= textureLod(textures, vec3(h.uv, m.kdLayer.w), lod).rgb;
+    }
+}
+
 // Un camino completo: rayo desde la cámara en la dirección rd, con sus rebotes.
 // Devuelve el color (lineal) y el impacto primario (para la profundidad y los motion vectors).
 vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
@@ -372,6 +412,8 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
             else h.albedo = floorAlbedo(h.pos, rd, coneWidth);
         } else if (objs[h.obj].info.z == 2u) {
             shadeMosaic(h, rd, coneWidth);
+        } else if (objs[h.obj].info.z == 3u) {
+            shadeMeshMaterial(h, rd, coneWidth);
         } else if (objs[h.obj].info.z == 1u) {
             // Textura procedural, pegada al objeto: se calcula en su espacio local.
             Obj o = objs[h.obj];

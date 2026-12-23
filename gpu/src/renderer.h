@@ -6,6 +6,7 @@
 #pragma once
 #include "accel.h"
 #include "raytracer.h" // Camera, Scene: el mismo mundo que la versión CPU
+#include "tga.h"
 
 struct FrameInput {
     Camera camera, prevCamera;
@@ -32,8 +33,11 @@ class GpuRenderer {
 public:
     bool init(VkContext& vk, uint32_t renderW, uint32_t renderH, std::string& error);
     // Sube la malla (la tetera) y construye su BLAS. Todas las teteras de la escena son
-    // instancias de este mismo BLAS.
+    // instancias de este mismo BLAS. Se llama una sola vez.
     void setMesh(const Mesh& mesh);
+    // El modelo del centro de la plataforma (el coche), con sus materiales y texturas.
+    // Sin él, en la plataforma se pone la tetera.
+    bool setCenterModel(const Mesh& mesh, std::string& error);
     void destroy();
     void resize(uint32_t renderW, uint32_t renderH);
 
@@ -67,6 +71,18 @@ private:
     void createImages();
     void destroyImages();
     void writeImageDescriptors();
+
+    // Cada malla tiene su BLAS; sus normales, UVs y materiales van todos juntos en unos
+    // arrays globales, y cada instancia dice dónde empiezan sus triángulos (info.w).
+    struct MeshGPU {
+        AccelStruct blas;
+        Buffer vertices, indices;
+        uint32_t firstTriangle = 0;
+        Vec3 bmin, bmax;
+    };
+    int addMesh(const Mesh& mesh, std::string& error);
+    void uploadMeshData();     // arrays globales + texturas -> GPU
+    void uploadTextures();
     void writeMeshDescriptors();
 
     VkContext* vk = nullptr;
@@ -74,11 +90,21 @@ private:
     Image colorImg, depthImg, motionImg;
     bool imagesFresh = true; // recién creadas: su layout es UNDEFINED
 
-    AccelStruct sphereBlas, meshBlas;
-    Buffer meshVertices, meshNormals, meshIndices;
+    AccelStruct sphereBlas;
+    std::vector<MeshGPU> meshes;
+    int teapotMesh = -1, centerMesh = -1;
+    // Por esquina: normal (xyz, 0) y UV. Por triángulo: material y base del nivel de mip.
+    // Por material: color difuso + capa de textura (-1 = sin textura) y reflectividad.
+    std::vector<float> allNormals, allUVs, allTriLod, allMaterials;
+    std::vector<int32_t> allTriMat;
+    std::vector<RgbaImage> textures;
+    Buffer cornerNormalBuf, cornerUVBuf, triInfoBuf, materialBuf;
+    VkImage texImage = VK_NULL_HANDLE;
+    VkImageView texView = VK_NULL_HANDLE;
+    VkDeviceMemory texMemory = VK_NULL_HANDLE;
+    VkSampler sampler = VK_NULL_HANDLE;
     std::vector<GridObject> gridNow;
     std::vector<PointLight> lights;
-    Vec3 meshMin, meshMax;
     VkQueryPool queries = VK_NULL_HANDLE;
     float timestampPeriodNs = 1.0f;
     float gpuMs[3] = {0, 0, 0};

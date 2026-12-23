@@ -3,6 +3,7 @@
 
 #include <chrono>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -16,7 +17,7 @@ static constexpr uint32_t kMaxObjects = 1u << 18;
 // Mismo formato que "struct Obj" del shader (std430).
 struct ObjGPU {
     float albedoRefl[4];
-    uint32_t info[4];  // x = tipo (0 esfera, 1 malla), y = semilla de textura
+    uint32_t info[4];  // x = tipo, y = semilla de textura, z = material, w = primer triángulo (mallas)
     float prev[3][4];  // transformación objeto->mundo del fotograma anterior
     float extra[4];    // x = radio envolvente (ray cone y filtrado de texturas)
 };
@@ -98,6 +99,19 @@ static void meshTransform(const MeshInstance& mi, float m[3][4]) {
     }
 }
 
+// Postura del modelo del centro: de pie sobre la plataforma, girando despacio como en un
+// escaparate, y escalado para que su lado largo mida 6.2 (la plataforma mide 10).
+static MeshInstance centerPose(const Vec3& bmin, const Vec3& bmax, float t) {
+    MeshInstance mi;
+    const Vec3 size = bmax - bmin;
+    mi.scale = 6.2f / std::max(size.x, size.z);
+    mi.pivot = Vec3(0.5f * (bmin.x + bmax.x), bmin.y, 0.5f * (bmin.z + bmax.z));
+    mi.pos = Vec3(0, kPlatformTop, 0);
+    mi.yaw = 0.25f * t;
+    mi.boundRadius = 0.5f * mi.scale * length(size);
+    return mi;
+}
+
 static std::vector<uint32_t> readSpirv(const char* path) {
     std::ifstream f(path, std::ios::binary | std::ios::ate);
     if (!f) return {};
@@ -117,31 +131,36 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
     const float mn[3] = {-1, -1, -1}, mx[3] = {1, 1, 1};
     sphereBlas = buildBlasAabb(*vk, mn, mx);
 
-    // Descriptores: TLAS, 3 imágenes de salida, objetos, parámetros del fotograma, y las
-    // normales e índices de la malla.
-    VkDescriptorSetLayoutBinding b[8]{};
-    const VkDescriptorType types[8] = {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-                                       VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-                                       VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-                                       VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER};
-    for (uint32_t i = 0; i < 8; ++i) {
+    // Descriptores: TLAS, 3 imágenes de salida, objetos, parámetros del fotograma, y los datos
+    // de las mallas: normales y UVs por esquina, info por triángulo, materiales y texturas.
+    constexpr uint32_t kBindings = 11;
+    VkDescriptorSetLayoutBinding b[kBindings]{};
+    const VkDescriptorType types[kBindings] = {
+        VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,              VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER};
+    for (uint32_t i = 0; i < kBindings; ++i) {
         b[i].binding = i;
         b[i].descriptorType = types[i];
         b[i].descriptorCount = 1;
         b[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
     }
     VkDescriptorSetLayoutCreateInfo lci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    lci.bindingCount = 8;
+    lci.bindingCount = kBindings;
     lci.pBindings = b;
     VK_CHECK(vkCreateDescriptorSetLayout(vk->device, &lci, nullptr, &setLayout));
 
-    VkDescriptorPoolSize sizes[4] = {{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 4},
+    VkDescriptorPoolSize sizes[5] = {{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 4},
                                      {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 12},
-                                     {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 12},
-                                     {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4}};
+                                     {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 16},
+                                     {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4},
+                                     {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4}};
     VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pci.maxSets = VkContext::kFramesInFlight;
-    pci.poolSizeCount = 4;
+    pci.poolSizeCount = 5;
     pci.pPoolSizes = sizes;
     VK_CHECK(vkCreateDescriptorPool(vk->device, &pci, nullptr, &pool));
 
@@ -213,56 +232,253 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
     VkPhysicalDeviceProperties props;
     vkGetPhysicalDeviceProperties(vk->physical, &props);
     timestampPeriodNs = props.limits.timestampPeriod;
-    // Hasta que haya malla, unos buffers mínimos para que los descriptores sean válidos.
-    meshNormals = vk->createBuffer(16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false);
-    meshIndices = vk->createBuffer(16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false);
-    writeMeshDescriptors();
+    // Muestreador de las texturas: bilineal entre texels y lineal entre niveles de mip
+    // (trilineal), repitiendo la textura fuera de [0, 1].
+    VkSamplerCreateInfo sci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    sci.magFilter = sci.minFilter = VK_FILTER_LINEAR;
+    sci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+    sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    sci.maxLod = VK_LOD_CLAMP_NONE;
+    VK_CHECK(vkCreateSampler(vk->device, &sci, nullptr, &sampler));
+    // Hasta que haya mallas, datos mínimos para que los descriptores sean válidos.
+    uploadMeshData();
     return true;
 }
 
 void GpuRenderer::writeMeshDescriptors() {
     for (Slot& s : slots) {
-        VkDescriptorBufferInfo ni{meshNormals.buffer, 0, VK_WHOLE_SIZE}, ii{meshIndices.buffer, 0, VK_WHOLE_SIZE};
-        VkWriteDescriptorSet wr[2]{};
-        for (int i = 0; i < 2; ++i) {
+        VkDescriptorBufferInfo bi[4] = {{cornerNormalBuf.buffer, 0, VK_WHOLE_SIZE},
+                                        {cornerUVBuf.buffer, 0, VK_WHOLE_SIZE},
+                                        {triInfoBuf.buffer, 0, VK_WHOLE_SIZE},
+                                        {materialBuf.buffer, 0, VK_WHOLE_SIZE}};
+        VkDescriptorImageInfo ii{sampler, texView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkWriteDescriptorSet wr[5]{};
+        for (int i = 0; i < 5; ++i) {
             wr[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             wr[i].dstSet = s.set;
             wr[i].dstBinding = uint32_t(6 + i);
             wr[i].descriptorCount = 1;
-            wr[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            wr[i].descriptorType = i < 4 ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            if (i < 4) wr[i].pBufferInfo = &bi[i];
+            else wr[i].pImageInfo = &ii;
         }
-        wr[0].pBufferInfo = &ni;
-        wr[1].pBufferInfo = &ii;
-        vkUpdateDescriptorSets(vk->device, 2, wr, 0, nullptr);
+        vkUpdateDescriptorSets(vk->device, 5, wr, 0, nullptr);
     }
 }
 
 void GpuRenderer::setMesh(const Mesh& mesh) {
+    std::string err;
+    teapotMesh = addMesh(mesh, err);
+}
+
+bool GpuRenderer::setCenterModel(const Mesh& mesh, std::string& error) {
+    centerMesh = addMesh(mesh, error);
+    return centerMesh >= 0;
+}
+
+int GpuRenderer::addMesh(const Mesh& mesh, std::string& error) {
     vkDeviceWaitIdle(vk->device);
-    destroyAccel(*vk, meshBlas);
-    for (Buffer* b : {&meshVertices, &meshNormals, &meshIndices}) vk->destroyBuffer(*b);
-    // Posiciones (para el BLAS), normales (vec4, para el shader) e índices (para ambos).
+    MeshGPU g;
+    // Posiciones e índices: sólo para construir el BLAS (el hardware los recorre solo).
     const auto& P = mesh.positions();
-    const auto& N = mesh.normals();
     const auto& I = mesh.indices();
-    std::vector<float> pos(P.size() * 3), nrm(N.size() * 4);
+    std::vector<float> pos(P.size() * 3);
     for (size_t i = 0; i < P.size(); ++i) {
         pos[3 * i] = P[i].x; pos[3 * i + 1] = P[i].y; pos[3 * i + 2] = P[i].z;
-        nrm[4 * i] = N[i].x; nrm[4 * i + 1] = N[i].y; nrm[4 * i + 2] = N[i].z; nrm[4 * i + 3] = 0;
     }
     const VkBufferUsageFlags asInput =
         VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-    meshVertices = vk->createBuffer(pos.size() * 4, asInput, false);
-    meshIndices = vk->createBuffer(I.size() * 4, asInput | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false);
-    meshNormals = vk->createBuffer(nrm.size() * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                                   false);
-    vk->upload(meshVertices, pos.data(), pos.size() * 4);
-    vk->upload(meshNormals, nrm.data(), nrm.size() * 4);
-    vk->upload(meshIndices, I.data(), I.size() * 4);
-    meshBlas = buildBlasTriangles(*vk, meshVertices, uint32_t(P.size()), meshIndices, uint32_t(I.size() / 3));
-    meshMin = mesh.boundsMin();
-    meshMax = mesh.boundsMax();
+    g.vertices = vk->createBuffer(pos.size() * 4, asInput, false);
+    g.indices = vk->createBuffer(I.size() * 4, asInput, false);
+    vk->upload(g.vertices, pos.data(), pos.size() * 4);
+    vk->upload(g.indices, I.data(), I.size() * 4);
+    g.blas = buildBlasTriangles(*vk, g.vertices, uint32_t(P.size()), g.indices, uint32_t(I.size() / 3));
+    g.bmin = mesh.boundsMin();
+    g.bmax = mesh.boundsMax();
+    g.firstTriangle = uint32_t(allTriMat.size());
+
+    // Materiales: sus texturas pasan a ser capas del array de texturas.
+    const int firstMat = int(allMaterials.size() / 8);
+    for (const Mesh::Material& m : mesh.materials()) {
+        float layer = -1.0f;
+        if (!m.texture.empty()) {
+            RgbaImage img;
+            std::string e;
+            if (loadTga(m.texture, img, e)) {
+                layer = float(textures.size());
+                textures.push_back(std::move(img));
+            } else {
+                error += e + "\n"; // sin textura: se queda con su color difuso
+            }
+        }
+        const float mat[8] = {m.kd.x, m.kd.y, m.kd.z, layer, m.reflectivity, 0, 0, 0};
+        allMaterials.insert(allMaterials.end(), mat, mat + 8);
+    }
+    // Por esquina: normal y UV. Por triángulo: material, y cuánto mide su textura respecto a
+    // su superficie (para elegir el nivel de mip; ver el shader).
+    const auto& N = mesh.cornerNormals();
+    const auto& UV = mesh.cornerUVs();
+    for (size_t c = 0; c < N.size(); ++c) {
+        const float n[4] = {N[c].x, N[c].y, N[c].z, 0};
+        allNormals.insert(allNormals.end(), n, n + 4);
+    }
+    allUVs.insert(allUVs.end(), UV.begin(), UV.end());
+    const auto& TM = mesh.triangleMaterials();
+    for (size_t t = 0; t < TM.size(); ++t) {
+        allTriMat.push_back(TM[t] >= 0 ? firstMat + TM[t] : -1);
+        const Vec3 &a = P[I[3 * t]], &b = P[I[3 * t + 1]], &c = P[I[3 * t + 2]];
+        const float area = 0.5f * length(cross(b - a, c - a));
+        const float* u = &UV[6 * t];
+        const float uvArea = 0.5f * std::fabs((u[2] - u[0]) * (u[5] - u[1]) - (u[4] - u[0]) * (u[3] - u[1]));
+        allTriLod.push_back(area > 0 && uvArea > 0 ? 0.5f * std::log2(uvArea / area) : -20.0f);
+    }
+    meshes.push_back(g);
+    uploadMeshData();
+    return int(meshes.size()) - 1;
+}
+
+void GpuRenderer::uploadMeshData() {
+    vkDeviceWaitIdle(vk->device);
+    for (Buffer* b : {&cornerNormalBuf, &cornerUVBuf, &triInfoBuf, &materialBuf}) vk->destroyBuffer(*b);
+    // Info por triángulo, intercalada: (material, base del mip).
+    std::vector<uint32_t> tri(allTriMat.size() * 2);
+    for (size_t t = 0; t < allTriMat.size(); ++t) {
+        tri[2 * t] = uint32_t(allTriMat[t]);
+        std::memcpy(&tri[2 * t + 1], &allTriLod[t], 4);
+    }
+    auto make = [&](Buffer& buf, const void* data, size_t bytes) {
+        buf = vk->createBuffer(std::max<size_t>(bytes, 16),
+                               VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false);
+        if (bytes) vk->upload(buf, data, bytes);
+    };
+    make(cornerNormalBuf, allNormals.data(), allNormals.size() * 4);
+    make(cornerUVBuf, allUVs.data(), allUVs.size() * 4);
+    make(triInfoBuf, tri.data(), tri.size() * 4);
+    make(materialBuf, allMaterials.data(), allMaterials.size() * 4);
+    uploadTextures();
     writeMeshDescriptors();
+}
+
+// sRGB <-> lineal, para hacer las medias de los mips en el espacio correcto (si se promedian
+// los valores sRGB tal cual, los mips salen más oscuros de lo que deberían).
+static float srgbToLinear(uint8_t c) {
+    float x = c / 255.0f;
+    return x <= 0.04045f ? x / 12.92f : std::pow((x + 0.055f) / 1.055f, 2.4f);
+}
+static uint8_t linearToSrgb(float x) {
+    x = std::clamp(x, 0.0f, 1.0f);
+    float y = x <= 0.0031308f ? x * 12.92f : 1.055f * std::pow(x, 1.0f / 2.4f) - 0.055f;
+    return uint8_t(std::lround(y * 255.0f));
+}
+
+// Todas las texturas en una sola imagen con varias capas (un "array de texturas"): así el
+// shader elige la textura con un número, sin tener que cambiar de descriptor. Todas las capas
+// tienen que medir lo mismo, así que las más pequeñas se reescalan a la mayor. Cada capa lleva
+// su cadena de mipmaps, calculada aquí en la CPU.
+void GpuRenderer::uploadTextures() {
+    if (texView) vkDestroyImageView(vk->device, texView, nullptr);
+    if (texImage) vkDestroyImage(vk->device, texImage, nullptr);
+    if (texMemory) vkFreeMemory(vk->device, texMemory, nullptr);
+
+    uint32_t W = 1, H = 1;
+    for (const RgbaImage& t : textures) {
+        W = std::max(W, t.width);
+        H = std::max(H, t.height);
+    }
+    const uint32_t layers = std::max<uint32_t>(1, uint32_t(textures.size()));
+    uint32_t mips = 1;
+    while ((std::max(W, H) >> mips) > 0) ++mips;
+
+    std::vector<uint8_t> data;
+    std::vector<VkBufferImageCopy> regions;
+    for (uint32_t l = 0; l < layers; ++l) {
+        // Nivel 0, en lineal (si no hay texturas, una capa blanca de 1x1).
+        std::vector<float> lin(size_t(W) * H * 4, 1.0f);
+        if (l < textures.size()) {
+            const RgbaImage& t = textures[l];
+            for (uint32_t y = 0; y < H; ++y)
+                for (uint32_t x = 0; x < W; ++x) {
+                    const uint8_t* p = &t.pixels[4 * (size_t(y * t.height / H) * t.width + x * t.width / W)];
+                    float* q = &lin[4 * (size_t(y) * W + x)];
+                    for (int c = 0; c < 3; ++c) q[c] = srgbToLinear(p[c]);
+                    q[3] = p[3] / 255.0f;
+                }
+        }
+        uint32_t w = W, h = H;
+        for (uint32_t m = 0; m < mips; ++m) {
+            VkBufferImageCopy r{};
+            r.bufferOffset = data.size();
+            r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, m, l, 1};
+            r.imageExtent = {w, h, 1};
+            regions.push_back(r);
+            for (size_t i = 0; i < size_t(w) * h; ++i) {
+                for (int c = 0; c < 3; ++c) data.push_back(linearToSrgb(lin[4 * i + c]));
+                data.push_back(uint8_t(std::lround(std::clamp(lin[4 * i + 3], 0.0f, 1.0f) * 255.0f)));
+            }
+            // Siguiente nivel: media de cada bloque de 2x2.
+            const uint32_t nw = std::max(1u, w / 2), nh = std::max(1u, h / 2);
+            std::vector<float> next(size_t(nw) * nh * 4, 0.0f);
+            for (uint32_t y = 0; y < nh; ++y)
+                for (uint32_t x = 0; x < nw; ++x)
+                    for (uint32_t dy = 0; dy < 2; ++dy)
+                        for (uint32_t dx = 0; dx < 2; ++dx) {
+                            const uint32_t sx = std::min(w - 1, 2 * x + dx), sy = std::min(h - 1, 2 * y + dy);
+                            for (int c = 0; c < 4; ++c)
+                                next[4 * (size_t(y) * nw + x) + c] += 0.25f * lin[4 * (size_t(sy) * w + sx) + c];
+                        }
+            lin.swap(next);
+            w = nw;
+            h = nh;
+        }
+    }
+
+    VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ci.imageType = VK_IMAGE_TYPE_2D;
+    ci.format = VK_FORMAT_R8G8B8A8_SRGB; // la GPU pasa a lineal al leer
+    ci.extent = {W, H, 1};
+    ci.mipLevels = mips;
+    ci.arrayLayers = layers;
+    ci.samples = VK_SAMPLE_COUNT_1_BIT;
+    ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    VK_CHECK(vkCreateImage(vk->device, &ci, nullptr, &texImage));
+    VkMemoryRequirements req;
+    vkGetImageMemoryRequirements(vk->device, texImage, &req);
+    VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    ai.allocationSize = req.size;
+    ai.memoryTypeIndex = vk->findMemoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    VK_CHECK(vkAllocateMemory(vk->device, &ai, nullptr, &texMemory));
+    VK_CHECK(vkBindImageMemory(vk->device, texImage, texMemory, 0));
+    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    vi.image = texImage;
+    vi.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+    vi.format = ci.format;
+    vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, mips, 0, layers};
+    VK_CHECK(vkCreateImageView(vk->device, &vi, nullptr, &texView));
+
+    // Copiar desde un buffer intermedio visible por la CPU.
+    Buffer staging = vk->createBuffer(data.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
+    std::memcpy(staging.mapped, data.data(), data.size());
+    VkCommandBuffer cmd = vk->beginOneShot();
+    VkImageMemoryBarrier ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    ib.image = texImage;
+    ib.subresourceRange = vi.subresourceRange;
+    ib.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    ib.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    ib.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
+                         nullptr, 1, &ib);
+    vkCmdCopyBufferToImage(cmd, staging.buffer, texImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                           uint32_t(regions.size()), regions.data());
+    ib.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    ib.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    ib.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    ib.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0,
+                         nullptr, 1, &ib);
+    vk->endOneShot(cmd);
+    vk->destroyBuffer(staging);
 }
 
 void GpuRenderer::createImages() {
@@ -328,9 +544,9 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     instances.clear();
     auto* objs = static_cast<ObjGPU*>(s.objs.mapped);
     // kind: 0 esfera, 1 malla, 2 caja, 3 bombilla. material: 1 textura, 2 mosaico.
+    // material: 0 liso, 1 textura procedural, 2 mosaico, 3 materiales del .mtl (mallas).
     auto add = [&](const float m[3][4], const float prev[3][4], uint32_t kind, const Vec3& albedo, float refl,
-                   uint32_t seed, float boundRadius, uint32_t material, const Vec3& meshCenter) {
-        const bool isMesh = kind == 1;
+                   uint32_t seed, float boundRadius, uint32_t material, const MeshGPU* mesh) {
         if (instances.size() >= kMaxObjects) return;
         uint32_t i = uint32_t(instances.size());
         VkAccelerationStructureInstanceKHR inst{};
@@ -338,30 +554,30 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
         inst.instanceCustomIndex = i;
         inst.mask = kind == 3 ? 0x02 : 0x01; // las bombillas no hacen sombra (ver el shader)
         inst.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
-        inst.accelerationStructureReference = isMesh ? meshBlas.address : sphereBlas.address;
+        inst.accelerationStructureReference = mesh ? mesh->blas.address : sphereBlas.address;
         instances.push_back(inst);
         ObjGPU& o = objs[i];
         put(o.albedoRefl, albedo, refl);
         o.info[0] = kind;
         o.info[1] = seed;
         o.info[2] = material;
-        o.info[3] = 0;
+        o.info[3] = mesh ? mesh->firstTriangle : 0;
         std::memcpy(o.prev, prev, sizeof(float) * 12);
+        const Vec3 center = mesh ? (mesh->bmin + mesh->bmax) * 0.5f : Vec3(0, 0, 0);
         o.extra[0] = boundRadius;
-        o.extra[1] = meshCenter.x;
-        o.extra[2] = meshCenter.y;
-        o.extra[3] = meshCenter.z;
+        o.extra[1] = center.x;
+        o.extra[2] = center.y;
+        o.extra[3] = center.z;
     };
     float m[3][4], pm[3][4];
-    Vec3 meshCenter(0, 0, 0);
-    if (meshBlas.handle) meshCenter = (meshMin + meshMax) * 0.5f;
+    const MeshGPU* teapot = teapotMesh >= 0 ? &meshes[size_t(teapotMesh)] : nullptr;
     lights.clear();
     if (in.platform) {
         // Plataforma de mosaico (estática).
         const Vec3 half(kPlatformHalf, 0.5f * (kPlatformTop - kPlatformBottom), kPlatformHalf);
         const Vec3 center(0, 0.5f * (kPlatformTop + kPlatformBottom), 0);
         boxTransform(center, half, m);
-        add(m, m, 2, Vec3(0.5f, 0.5f, 0.5f), 0.2f, 0, 1e6f, 2, Vec3(0, 0, 0));
+        add(m, m, 2, Vec3(0.5f, 0.5f, 0.5f), 0.2f, 0, 1e6f, 2, nullptr);
         // Farolas (poste metálico + bombilla) y farolillos (sólo bombilla).
         lights = platformLights(in.scene.ocean.time, in.scene.ocean);
         std::vector<PointLight> prevLights = platformLights(in.prevScene.ocean.time, in.prevScene.ocean);
@@ -370,7 +586,7 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
             if (i < 4) {
                 float h = 0.5f * (L.pos.y - L.bulbRadius - kPlatformTop);
                 boxTransform(Vec3(L.pos.x, kPlatformTop + h, L.pos.z), Vec3(0.05f, h, 0.05f), m);
-                add(m, m, 2, Vec3(0.06f, 0.06f, 0.07f), 0.45f, 0, 1e6f, 0, Vec3(0, 0, 0));
+                add(m, m, 2, Vec3(0.06f, 0.06f, 0.07f), 0.45f, 0, 1e6f, 0, nullptr);
             }
             Sphere b{L.pos, L.bulbRadius, Vec3(0, 0, 0), 0}, pb{P.pos, P.bulbRadius, Vec3(0, 0, 0), 0};
             sphereTransform(b, m);
@@ -378,16 +594,22 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
             // La bombilla se ve con el color de su luz. Si su brillo fuera el de lo que emite, el
             // tonemap la dejaría blanca; con un pico de ~2.2 conserva el color.
             float peak = std::max(L.color.x, std::max(L.color.y, L.color.z));
-            add(m, pm, 3, L.color * (2.2f / peak), 0, 0, L.bulbRadius, 0, Vec3(0, 0, 0));
+            add(m, pm, 3, L.color * (2.2f / peak), 0, 0, L.bulbRadius, 0, nullptr);
         }
-        // La tetera, quieta sobre la plataforma (sólo gira).
-        if (in.scene.meshInst.mesh && meshBlas.handle) {
+        // En el centro, el coche (o, si no hay, la tetera), girando sobre sí mismo.
+        if (centerMesh >= 0) {
+            const MeshGPU& cm = meshes[size_t(centerMesh)];
+            MeshInstance mi = centerPose(cm.bmin, cm.bmax, in.scene.ocean.time);
+            meshTransform(mi, m);
+            meshTransform(centerPose(cm.bmin, cm.bmax, in.prevScene.ocean.time), pm);
+            add(m, pm, 1, Vec3(1, 1, 1), 0.25f, 0, mi.boundRadius, 3, &cm);
+        } else if (in.scene.meshInst.mesh && teapot) {
             MeshInstance mi = in.scene.meshInst, pmi = in.prevScene.meshInst.mesh ? in.prevScene.meshInst : mi;
             mi.pos = Vec3(0, kPlatformTop, 0);
             pmi.pos = mi.pos;
             meshTransform(mi, m);
             meshTransform(pmi, pm);
-            add(m, pm, 1, mi.albedo, mi.reflectivity, 0, mi.boundRadius, 0, meshCenter); // porcelana lisa
+            add(m, pm, 1, mi.albedo, mi.reflectivity, 0, mi.boundRadius, 0, teapot); // porcelana lisa
         }
     } else {
         // Plaza: esferas animadas...
@@ -397,14 +619,14 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
             sphereTransform(i < in.prevScene.spheres.size() ? in.prevScene.spheres[i] : sph[i], pm);
             // Misma semilla de textura que plazaTexSeed() en la CPU.
             add(m, pm, 0, sph[i].albedo, sph[i].reflectivity, tex::mix(uint32_t(i) * 0x9e3779b9u + 0x1234567u),
-                sph[i].radius, 1, Vec3(0, 0, 0));
+                sph[i].radius, 1, nullptr);
         }
         // ... y la tetera del centro.
-        if (in.scene.meshInst.mesh && meshBlas.handle) {
+        if (in.scene.meshInst.mesh && teapot) {
             const MeshInstance& mi = in.scene.meshInst;
             meshTransform(mi, m);
             meshTransform(in.prevScene.meshInst.mesh ? in.prevScene.meshInst : mi, pm);
-            add(m, pm, 1, mi.albedo, mi.reflectivity, 0, mi.boundRadius, 0, meshCenter); // porcelana lisa
+            add(m, pm, 1, mi.albedo, mi.reflectivity, 0, mi.boundRadius, 0, teapot); // porcelana lisa
         }
     }
     // Mundo infinito: todos los objetos a menos de la distancia de visión.
@@ -414,7 +636,7 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
         GridObject prev;
         if (!gridObjectAt(g.ix, g.iz, in.prevScene.ocean, prev) || prev.teapot != g.teapot) prev = g;
         if (g.teapot) {
-            if (!meshBlas.handle) continue;
+            if (!teapot) continue;
             meshTransform(g.inst, m);
             meshTransform(prev.inst, pm);
         } else {
@@ -422,7 +644,7 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
             sphereTransform(a, m);
             sphereTransform(b, pm);
         }
-        add(m, pm, g.teapot ? 1 : 0, g.albedo, g.reflectivity, g.texSeed, g.radius, 1, meshCenter);
+        add(m, pm, g.teapot ? 1 : 0, g.albedo, g.reflectivity, g.texSeed, g.radius, 1, g.teapot ? teapot : nullptr);
     }
     lastInstances = instances.size();
     cpuInstancesMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - c0).count();
@@ -520,8 +742,17 @@ void GpuRenderer::destroy() {
     }
     destroyImages();
     destroyAccel(*vk, sphereBlas);
-    destroyAccel(*vk, meshBlas);
-    for (Buffer* b : {&meshVertices, &meshNormals, &meshIndices}) vk->destroyBuffer(*b);
+    for (MeshGPU& g : meshes) {
+        destroyAccel(*vk, g.blas);
+        vk->destroyBuffer(g.vertices);
+        vk->destroyBuffer(g.indices);
+    }
+    meshes.clear();
+    for (Buffer* b : {&cornerNormalBuf, &cornerUVBuf, &triInfoBuf, &materialBuf}) vk->destroyBuffer(*b);
+    vkDestroyImageView(vk->device, texView, nullptr);
+    vkDestroyImage(vk->device, texImage, nullptr);
+    vkFreeMemory(vk->device, texMemory, nullptr);
+    vkDestroySampler(vk->device, sampler, nullptr);
     vkDestroyQueryPool(vk->device, queries, nullptr);
     vkDestroyPipeline(vk->device, pipeline, nullptr);
     vkDestroyPipelineLayout(vk->device, pipeLayout, nullptr);
