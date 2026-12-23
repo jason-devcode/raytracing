@@ -101,20 +101,6 @@ bool intersectWater(vec3 ro, vec3 rd, float tMax, float travelled, float time, f
 
 // ---------------------------------------------------------------- cielo y suelo
 
-// Cielo de día: azul intenso en el cenit que se aclara hacia el horizonte (el aire que se ve
-// de lado es más grueso y dispersa más luz blanca), con un halo cálido alrededor del sol y el
-// disco del sol. Bajo el horizonte (sólo se ve más allá del mar), algo más oscuro.
-vec3 sky(vec3 rd, vec3 sunDir) {
-    const vec3 zenith = vec3(0.09, 0.24, 0.60), horizon = vec3(0.55, 0.68, 0.82);
-    float up = rd.y;
-    vec3 col = up >= 0.0 ? mix(horizon, zenith, pow(up, 0.45))
-                         : mix(horizon, vec3(0.32, 0.40, 0.48), clamp(-up * 3.0, 0.0, 1.0));
-    float s = max(dot(rd, sunDir), 0.0);
-    col += vec3(1.0, 0.85, 0.6) * (0.25 * pow(s, 10.0) + 0.5 * pow(s, 300.0));
-    col += vec3(1.0, 0.96, 0.88) * (smoothstep(0.99955, 0.9998, s) * 30.0);
-    return col;
-}
-
 // Tablero filtrado (sólo con el mar desactivado), igual que floorAlbedo() de la CPU.
 float checkerFiltered(float x, float z, float wx, float wz) {
     wx = max(wx, 1e-4);
