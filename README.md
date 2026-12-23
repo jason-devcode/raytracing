@@ -15,6 +15,7 @@ DLSS, ejecutado en la GPU NVIDIA, lo reescala a la resolución de salida.
 src/math.h          vectores y secuencia de Halton
 src/mesh.*          cargador .obj + BVH (SAH) con recorrido escalar y en paquetes SIMD
 assets/teapot.obj   la tetera de Utah (Martin Newell), de alecjacobson/common-3d-test-models
+assets/redcar/      "Red car" de eubz (OpenGameArt, CC0): .obj + .mtl + texturas .tga
 src/textures.h      texturas procedurales de las esferas, filtradas con el ray cone
 src/ocean.h         el mar: suma de senos, normales filtradas, seno rápido (escalar y SIMD)
 src/simd.h          capa SIMD: el mismo código en escalar, AVX2 (8 carriles) o AVX-512 (16);
@@ -241,6 +242,7 @@ El mismo mundo, renderizado por completo en la GPU con los RT cores de la RTX:
 cmake -S . -B build && cmake --build build -j8
 ./build/gpu/raytracer_gpu              # con vsync
 ./build/gpu/raytracer_gpu --no-vsync   # para medir el rendimiento real
+./build/gpu/raytracer_gpu --centro otro.obj   # otro modelo en el centro de la plataforma
 ```
 
 Teclas: las mismas que la versión CPU (WASD, Q/E, flechas, ratón, 1–5, −/+, M, T, V, P), y además:
@@ -251,7 +253,8 @@ ventana muestra los tiempos de la GPU (TLAS, rayos, DLSS) medidos con timestamp 
 
 ```
 gpu/src/vk_context.*   Vulkan: dispositivo con ray tracing, ventana y swapchain
-gpu/src/accel.*        estructuras de aceleración: BLAS (esfera, tetera) y TLAS
+gpu/src/accel.*        estructuras de aceleración: BLAS (esfera, tetera, coche) y TLAS
+gpu/src/tga.*          lector de texturas .tga (sin comprimir y RLE)
 gpu/src/renderer.*     instancias de cada fotograma + compute shader
 gpu/src/dlss_gpu.*     DLSS sobre las imágenes de la GPU
 gpu/shaders/raytrace.comp  el raytracer: un hilo por píxel, ray query
@@ -319,7 +322,7 @@ tecla Espacio (`capturas/gpu_suavizado.png`):
 En el centro del mar hay una plataforma de 10×10 con **mosaico de azulejos** procedural
 (teselas de colores con juntas de cemento; cada tesela tiene su color y una ligera
 inclinación, como el vidriado real, y se filtra con el ray cone para que las juntas no
-parpadeen a lo lejos), con la tetera encima.
+parpadeen a lo lejos), con un coche encima girando como en un escaparate.
 
 - **Noche** (por defecto; N alterna con el día): cielo con estrellas y luna, luz de luna
   tenue y azulada y muy poca luz ambiente.
@@ -332,6 +335,32 @@ parpadeen a lo lejos), con la tetera encima.
 
 Con las 7 luces el trazado de rayos pasa de ~0.5 a ~4 ms a 960×540 (un rayo de sombra por
 luz y por rebote), y ahí DLSS empieza a tener más sentido que en la escena de día.
+
+## El coche: modelo .obj con materiales y texturas
+
+En el centro de la plataforma está "Red car" (de eubz, en OpenGameArt, dominio público
+CC0): 442 triángulos, 6 materiales en un `.mtl` y 5 texturas `.tga` de 256×256.
+
+- **Cargador .obj**: además de posiciones y normales, lee las coordenadas de textura
+  (`vt`), los grupos de material (`usemtl`) y el `.mtl` (`Kd`, `map_Kd`). Las normales y
+  UVs se guardan **por esquina** de triángulo y no por vértice, porque un vértice puede
+  tener una normal distinta en cada cara (aristas vivas) o una UV distinta a cada lado de
+  una costura de la textura. El `.mtl` del coche no dice nada del brillo, así que la
+  reflectividad se elige por el nombre del material: cristales que reflejan, neumáticos
+  mates, pintura con barniz.
+- **Varias mallas**: cada malla tiene su BLAS, y sus normales, UVs y materiales van todos
+  seguidos en unos buffers globales; cada instancia guarda dónde empiezan sus triángulos, y
+  el triángulo que da el hardware (`PrimitiveIndex`) se suma a ese desplazamiento.
+- **Texturas en un array**: todas las texturas son capas de una sola imagen
+  (`sampler2DArray`, en sRGB) y el material dice qué capa usar. Los mipmaps se calculan en
+  la CPU promediando en lineal (si se promedia en sRGB, los mips salen más oscuros).
+- **Nivel de mip con el ray cone** (Ray Tracing Gems, cap. 20): en un raytracer no hay
+  derivadas de pantalla como en la rasterización, así que el nivel sale del ancho del cono
+  en el impacto, de cuántos texels hay por unidad de superficie en ese triángulo (precalculado)
+  y del ángulo con que el rayo ve la superficie. Así las texturas no parpadean de lejos ni
+  en los reflejos.
+
+![coche](capturas/gpu_coche.png)
 
 ## Oclusión ambiental (RTAO)
 
