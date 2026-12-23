@@ -493,10 +493,12 @@ void shadeMosaic(inout Hit h, vec3 rd, float coneWidth) {
 // este tonemap salía grisáceo y con el horizonte violeta.
 vec3 srgbToLinear(vec3 c) { return pow(c, vec3(2.2)); }
 vec3 daySky(vec3 rd, vec3 sunDir) {
-    const vec3 zenith = vec3(0.034, 0.150, 0.570);  // sRGB ~ (51, 107, 199)
-    const vec3 horizon = vec3(0.475, 0.640, 0.830); // sRGB ~ (184, 209, 235)
+    // Un cielo despejado de verano: azul profundo en el cenit y muy pálido en el horizonte.
+    const vec3 zenith = vec3(0.010, 0.085, 0.47);   // sRGB ~ (25, 82, 182)
+    const vec3 mid = vec3(0.07, 0.25, 0.68);        // sRGB ~ (73, 135, 215), a media altura
+    const vec3 horizon = vec3(0.56, 0.72, 0.88);    // sRGB ~ (197, 221, 240)
     float up = rd.y;
-    vec3 col = up >= 0.0 ? mix(horizon, zenith, pow(up, 0.4))
+    vec3 col = up >= 0.0 ? (up < 0.25 ? mix(horizon, mid, pow(up / 0.25, 0.7)) : mix(mid, zenith, pow((up - 0.25) / 0.75, 0.8)))
                          : horizon * mix(1.0, 0.6, clamp(-up * 4.0, 0.0, 1.0)); // bajo el horizonte, algo más oscuro
     float cosGamma = max(dot(rd, sunDir), 0.0);
     col += vec3(1.0, 0.88, 0.70) * (0.12 * pow(cosGamma, 6.0) + 0.5 * pow(cosGamma, 120.0)); // halo
@@ -504,23 +506,57 @@ vec3 daySky(vec3 rd, vec3 sunDir) {
     return col;
 }
 
-// Capa de nubes: ruido fractal sobre un plano alto, que el viento desplaza despacio. Las
-// partes gruesas se ven más oscuras por abajo, y las que están hacia el sol, más brillantes
-// (la luz que las atraviesa hacia delante). Se filtran con el tamaño del píxel en el plano
-// para que no parpadeen cerca del horizonte, donde se aplastan. Devuelve color y cobertura.
+// Nubes: cúmulos (las de algodón de un día de verano). Sobre un plano alto que el viento
+// desplaza despacio:
+// - Forma: ruido "billow" (1 - |2·ruido - 1|, que da bultos redondeados, de coliflor) con el
+//   dominio deformado por otro ruido, y un umbral alto: nubes sueltas con bordes definidos y
+//   cielo azul limpio entre ellas.
+// - Volumen: la densidad aquí comparada con la de un poco más hacia el sol (como un relieve):
+//   la cara que mira al sol, blanca y brillante; la contraria y la base, grises.
+// - Filtradas con el tamaño del píxel en el plano, para que no parpadeen cerca del horizonte.
+float billow(vec2 p, float footprint) {
+    float sum = 0.0, amp = 0.5, norm = 0.0;
+    for (int o = 0; o < 4; ++o) {
+        if (footprint > 0.5) break;
+        sum += amp * (1.0 - abs(2.0 * valueNoise(vec3(p, 1.7 * float(o))) - 1.0));
+        norm += amp;
+        p = p * 2.07 + vec2(1.3, -0.7);
+        footprint *= 2.07;
+        amp *= 0.5;
+    }
+    return norm > 0.0 ? sum / norm : 0.6;
+}
+float cloudDensity(vec2 p, float footprint) {
+    vec2 warp = vec2(valueNoise(vec3(p * 0.35, 3.1)), valueNoise(vec3(p * 0.35 + 5.2, 1.3))) - 0.5;
+    float shape = valueNoise(vec3(p * 0.22, 9.0)); // dónde hay nubes y dónde cielo despejado
+    float d = billow(p * 0.9 + warp * 1.6, footprint * 0.9);
+    return d * smoothstep(0.2, 0.6, shape);
+}
 vec4 cloudLayer(vec3 rd, vec3 sunDir, float night) {
     if (rd.y < 0.03) return vec4(0);
     vec2 p = rd.xz / rd.y * 1.3;                         // el plano de las nubes
     float t = F.sunTime.w;
-    vec2 wind = vec2(0.010, 0.004) * t;
+    p += vec2(0.010, 0.004) * t;                         // el viento
     float footprint = F.p0.z * 1.3 / (rd.y * rd.y);      // tamaño del píxel en el plano
-    float d = fbm(vec3(p * 1.6 + wind, 0.004 * t), footprint * 1.6);
-    float cover = smoothstep(0.55, 0.75, d) * smoothstep(0.03, 0.15, rd.y);
-    float thick = clamp((d - 0.5) * 3.0, 0.0, 1.0);
-    float toSun = pow(max(dot(rd, sunDir), 0.0), 6.0);
-    vec3 dayCol = mix(vec3(1.0, 0.99, 0.97) * 0.85, vec3(0.42, 0.46, 0.52), thick) + vec3(1.0, 0.9, 0.75) * toSun * 0.3;
-    vec3 nightCol = mix(vec3(0.016, 0.019, 0.026), vec3(0.006, 0.007, 0.010), thick) + vec3(0.04, 0.045, 0.06) * toSun;
-    return vec4(mix(dayCol, nightCol, night), cover * 0.95);
+    float d = cloudDensity(p, footprint);
+    float cover = smoothstep(0.30, 0.50, d) * smoothstep(0.03, 0.12, rd.y);
+    if (cover <= 0.0) return vec4(0);
+    vec2 toSun = normalize(sunDir.xz + vec2(1e-4)) * 0.12;
+    // La muestra hacia el sol, con menos detalle (el relieve es de las formas grandes).
+    float lit = clamp(0.55 + 4.0 * (d - cloudDensity(p + toSun, max(footprint, 0.07))), 0.0, 1.0);
+    float thick = clamp((d - 0.30) * 2.5, 0.0, 1.0);
+    vec3 shadow = vec3(0.50, 0.56, 0.66), white = vec3(1.05, 1.04, 1.02);
+    vec3 dayCol = mix(shadow, white, lit) * mix(1.0, 0.82, thick * (1.0 - lit));
+    dayCol += vec3(1.0, 0.95, 0.85) * pow(max(dot(rd, sunDir), 0.0), 8.0) * 0.25 * (1.0 - thick); // borde plateado
+    vec3 nightCol = mix(vec3(0.006, 0.007, 0.010), vec3(0.018, 0.021, 0.028), lit);
+    return vec4(mix(dayCol, nightCol, night), cover);
+}
+
+// El cielo sin nubes (para reflejos débiles en vidrios, donde no se distinguirían).
+vec3 skyColorClear(vec3 rd) {
+    float night = F.sunColor.w;
+    vec3 day = daySky(rd, F.sunTime.xyz);
+    return night <= 0.0 ? day : mix(day, vec3(0.010, 0.014, 0.025), night);
 }
 
 // Cielo de día o de noche (estrellas y luna), con nubes. De noche, F.sunTime.xyz es la
@@ -866,8 +902,8 @@ void shadeSurface(inout Hit h, vec3 rd, float coneWidth) {
         else h.albedo = floorAlbedo(h.pos, rd, coneWidth);
     } else if (objs[h.obj].info.z == 5u) {
         shadeBlade(h, rd);
-    } else if (objs[h.obj].info.z == 4u) {
-        // Cristal de cuarzo o burbuja de jabón: la óptica está en tracePath.
+    } else if (objs[h.obj].info.z == 4u || objs[h.obj].info.z == 6u) {
+        // Cristal de cuarzo, burbuja de jabón o gota de vidrio de color: la óptica está en tracePath.
         h.glass = true;
         h.albedo = vec3(1.0);
         h.refl = 0.0;
@@ -1002,6 +1038,15 @@ vec3 indirectLight(Hit h, vec3 p, ivec2 pix, int sampleIndex, float travelled, f
     return L;
 }
 
+// El reflejo en un vidrio. Si es débil (de frente, un vidrio refleja ~4 %), basta el color del
+// cielo en esa dirección: es casi lo único que se distingue en un reflejo tan tenue, y ahorra
+// un rayo por cada vidrio que se atraviesa. Si es fuerte (en los bordes), se traza de verdad.
+vec3 glassReflection(vec3 ro, vec3 rd, float R, float travelled, float coneWidth, float weight, ivec2 pix,
+                     uint salt) {
+    if (R < 0.12) return skyColorClear(rd);
+    return shadeOnce(ro, rd, travelled, coneWidth, weight, pix, salt);
+}
+
 // Un camino completo: rayo desde la cámara en la dirección rd, con sus rebotes.
 // Devuelve el color (lineal) y el impacto primario (para la profundidad y los motion vectors).
 //
@@ -1033,12 +1078,16 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
             bool entering = dot(h.n, rd) < 0.0;
             vec3 nf = entering ? h.n : -h.n; // la cara que mira al rayo
             float c = clamp(-dot(rd, nf), 0.0, 1.0);
-            bool optical = objs[h.obj].info.z == 4u;
-            if (optical && h.kind != 0) {
-                // Cristal sólido (cuarzo). Al salir, lo que absorbió por el camino dentro (el
-                // rayo salió del punto de entrada, así que h.t es lo que recorrió dentro).
-                if (!entering) throughput *= exp(-kCrystalAbsorb * h.t);
-                float eta = entering ? 1.0 / kCrystalIor : kCrystalIor;
+            uint mat = objs[h.obj].info.z;
+            bool optical = mat == 4u || mat == 6u;
+            if (mat == 6u || (mat == 4u && h.kind != 0)) {
+                // Vidrio macizo: cuarzo (material 4) o gota de vidrio de color (material 6, que
+                // guarda su absorción σ en albedo). Al salir, lo que absorbió por el camino dentro
+                // (el rayo salió del punto de entrada, así que h.t es lo que recorrió dentro).
+                vec3 sigma = mat == 6u ? objs[h.obj].albedoRefl.rgb : kCrystalAbsorb;
+                if (!entering) throughput *= exp(-sigma * h.t);
+                float ior = mat == 6u ? 1.5 : kCrystalIor;
+                float eta = entering ? 1.0 / ior : ior;
                 float sinT2 = eta * eta * (1.0 - c * c);
                 if (sinT2 >= 1.0) {
                     // Reflexión interna total: desde dentro, con mucha inclinación, la luz no
@@ -1051,11 +1100,31 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
                 float R = fresnelDielectric(c, cosT, eta);
                 // El reflejo exterior, con un rayo aparte; el interior (al salir) se pierde.
                 if (entering && bounce < kMaxBounces - 1)
-                    result += throughput * R * shadeOnce(h.pos + nf * kEps, reflect(rd, nf), travelled, coneWidth,
-                                                         maxc(throughput) * R, pix, uint(step) + 16u);
+                    result += throughput * R * glassReflection(h.pos + nf * kEps, reflect(rd, nf), R, travelled, coneWidth,
+                                                               maxc(throughput) * R, pix, uint(step) + 16u);
                 throughput *= 1.0 - R;
                 rd = refract(rd, nf, eta); // la ley de Snell
                 ro = h.pos - nf * kEps;
+                if (entering && mat == 6u && h.kind == 0) {
+                    // Gota (esfera): la salida no hace falta buscarla recorriendo la escena. La
+                    // cuerda mide 2·r·cos(ángulo con la normal hacia dentro), y en una esfera el
+                    // rayo siempre puede salir (el ángulo de salida es el de entrada: no hay
+                    // reflexión interna total). Absorción, Fresnel de salida y Snell de vuelta.
+                    float r = objs[h.obj].extra.x;
+                    vec3 center = h.pos - h.n * r;
+                    float L = 2.0 * r * max(dot(rd, -h.n), 0.0);
+                    vec3 exitP = h.pos + rd * L, exitN = normalize(exitP - center);
+                    throughput *= exp(-sigma * L);
+                    float c2 = clamp(dot(rd, exitN), 0.0, 1.0); // con la normal de salida (hacia fuera)
+                    float s2 = ior * ior * (1.0 - c2 * c2);
+                    if (s2 < 1.0) {
+                        float cT2 = sqrt(1.0 - s2);
+                        throughput *= 1.0 - fresnelDielectric(c2, cT2, ior);
+                        rd = refract(rd, -exitN, ior);
+                    }
+                    ro = exitP + exitN * kEps;
+                    travelled += L;
+                }
                 continue;
             }
             if (optical) {
@@ -1065,17 +1134,32 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
                 // El reflejo, con un rayo aparte, sólo donde se ve: en el centro de la burbuja la
                 // película apenas refleja (y donde es muy fina, nada).
                 if (bounce < kMaxBounces - 1 && maxc(throughput * Rv) > 0.012)
-                    result += throughput * Rv * shadeOnce(h.pos + nf * kEps, reflect(rd, nf), travelled, coneWidth,
-                                                          maxc(throughput * Rv), pix, uint(step) + 16u);
+                    result += throughput * Rv * glassReflection(h.pos + nf * kEps, reflect(rd, nf), maxc(Rv), travelled,
+                                                                coneWidth, maxc(throughput * Rv), pix, uint(step) + 16u);
                 throughput *= 1.0 - Rv;
                 ro = h.pos - nf * kEps;
+                if (entering) {
+                    // La cara de atrás de la burbuja está en línea recta, a 2·r·cos: se aplica
+                    // aquí (su reflejo, que va hacia dentro y vuelve a salir por delante, con el
+                    // color del cielo) sin volver a recorrer la escena.
+                    float r = objs[h.obj].extra.x;
+                    vec3 center = h.pos - h.n * r;
+                    float L = 2.0 * r * c;
+                    vec3 exitP = h.pos + rd * L, exitN = normalize(exitP - center);
+                    float cb = clamp(dot(rd, exitN), 0.0, 1.0);
+                    vec3 Rb = thinFilmReflectance(cb, bubbleThickness(normalize(exitP - center), objs[h.obj].info.y));
+                    result += throughput * Rb * skyColorClear(reflect(rd, -exitN));
+                    throughput *= 1.0 - Rb;
+                    ro = exitP + exitN * kEps;
+                    travelled += L;
+                }
                 continue;
             }
             // Cristal fino del coche: lámina sin refracción, Schlick con el 4 % de frente.
             float R = 0.04 + 0.96 * pow(1.0 - c, 5.0);
             if (bounce < kMaxBounces - 1)
-                result += throughput * R * shadeOnce(h.pos + nf * kEps, reflect(rd, nf), travelled, coneWidth,
-                                                     maxc(throughput) * R, pix, uint(step) + 16u);
+                result += throughput * R * glassReflection(h.pos + nf * kEps, reflect(rd, nf), R, travelled, coneWidth,
+                                                           maxc(throughput) * R, pix, uint(step) + 16u);
             throughput *= (1.0 - R) * h.albedo;
             ro = h.pos - nf * kEps; // al otro lado del cristal
             continue;
