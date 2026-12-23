@@ -9,6 +9,7 @@
 //   - / +    resolución de salida (1080p, 900p, 720p, 540p, 360p)
 //   T        teteras en el mundo infinito: 0 % / 50 % / 100 %
 //   V        distancia de visión: 80 / 160 / 320
+//   N        día / noche
 //   M  mar / tablero   P  pausa   Esc  salir
 #include "dlss_gpu.h"
 #include "fly_camera.h"
@@ -93,8 +94,12 @@ int main(int argc, char** argv) {
 
     const float aspect = float(winW) / float(winH);
     FlyCamera fly;
+    // Empezar mirando la plataforma desde fuera, con algo de altura.
+    fly.pos = Vec3(13.0f, 3.2f, 5.0f);
+    fly.yaw = 3.51f;
+    fly.pitch = -0.18f;
     Camera prevCam = fly.toCamera(aspect);
-    bool running = true, paused = false, sea = true, reset = true;
+    bool running = true, paused = false, sea = true, reset = true, night = true;
     float t = 0.0f;
     int frame = 0;
     auto last = std::chrono::steady_clock::now();
@@ -112,6 +117,7 @@ int main(int argc, char** argv) {
             if (k == SDLK_ESCAPE) running = false;
             else if (k == SDLK_p) paused = !paused;
             else if (k == SDLK_m) { sea = !sea; reset = true; }
+            else if (k == SDLK_n) { night = !night; reset = true; }
             else if (k == SDLK_t) {
                 float r = gridTeapots();
                 setGridTeapots(r < 0.25f ? 0.5f : r < 0.75f ? 1.0f : 0.0f);
@@ -155,6 +161,7 @@ int main(int argc, char** argv) {
         // Huella de filtrado de texturas: al tamaño del píxel de salida.
         in.footprint = float(renderer.width()) / float(outW);
         in.samplesPerPixel = aa == AaMode::NativeSsaa4 ? 4 : 1;
+        in.night = night;
         ++frame;
 
         uint32_t idx;

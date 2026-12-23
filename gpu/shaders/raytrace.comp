@@ -20,7 +20,8 @@ layout(set = 0, binding = 3, rg16f) uniform writeonly image2D outMotion;
 // Datos de cada instancia (el índice es el "custom index" de la instancia en el TLAS).
 struct Obj {
     vec4 albedoRefl;  // rgb + reflectividad
-    uvec4 info;       // x = tipo (0 esfera, 1 malla), y = semilla de textura, z = 1 si lleva textura
+    uvec4 info;       // x = tipo (0 esfera, 1 malla, 2 caja, 3 bombilla emisiva), y = semilla de textura,
+                      // z = material (1 textura procedural, 2 mosaico de azulejos)
     vec4 prev0, prev1, prev2; // transformación objeto->mundo del fotograma ANTERIOR (filas 3x4)
     vec4 extra;       // x = radio envolvente; yzw = centro de la malla (espacio del objeto)
 };
@@ -41,8 +42,16 @@ layout(std140, set = 0, binding = 5) uniform Frame {
     vec4 sunTime;   // xyz = dirección hacia el sol, w = tiempo
     vec4 p0;        // x, y = jitter; z = ángulo del ray cone por píxel; w = distancia de visión
     vec4 p1;        // x = amplitud del mar (0 = tablero), y = near, z = far
-    ivec4 size;     // x, y = resolución de render
+    ivec4 size;     // x, y = resolución de render, z = rayos por píxel
+    vec4 sunColor;  // rgb = luz del sol (de día) o de la luna (de noche); w = noche (0..1)
+    ivec4 lightInfo;      // x = número de luces puntuales
+    vec4 lightPos[16];    // xyz = posición, w = radio de la bombilla
+    vec4 lightColor[16];  // rgb = color x intensidad, w = alcance
 } F;
+
+// Máscaras de instancia: las bombillas (0x02) se ven y se reflejan, pero no hacen sombra
+// (si no, cada bombilla taparía su propia luz).
+const uint kMaskSolid = 0x01u;
 
 const int kMaxBounces = 3;
 
@@ -86,11 +95,33 @@ bool unitSphere(vec3 o, vec3 d, out float t) {
     return t >= kEps;
 }
 
+// Caja [-1, 1]^3 (la plataforma y los postes, escalados por su instancia). Método de las
+// losas, con la dirección sin normalizar: la t es la del rayo original.
+bool unitBox(vec3 o, vec3 d, out float t) {
+    vec3 inv = 1.0 / d;
+    vec3 t0 = (-1.0 - o) * inv, t1 = (1.0 - o) * inv;
+    vec3 lo = min(t0, t1), hi = max(t0, t1);
+    float tn = max(max(lo.x, lo.y), lo.z), tf = min(min(hi.x, hi.y), hi.z);
+    t = tn >= kEps ? tn : tf;
+    return tn <= tf && t >= kEps;
+}
+// Normal de la caja: la cara cuyo eje está más cerca de +-1.
+vec3 boxNormal(vec3 p) {
+    vec3 a = abs(p);
+    return a.x > a.y && a.x > a.z ? vec3(sign(p.x), 0, 0) : (a.y > a.z ? vec3(0, sign(p.y), 0) : vec3(0, 0, sign(p.z)));
+}
+// Candidato de geometría procedural (caja AABB del BLAS): según el tipo de objeto, esfera o caja.
+bool proceduralHit(rayQueryEXT q, out float t) {
+    uint kind = objs[rayQueryGetIntersectionInstanceCustomIndexEXT(q, false)].info.x;
+    vec3 o = rayQueryGetIntersectionObjectRayOriginEXT(q, false), d = rayQueryGetIntersectionObjectRayDirectionEXT(q, false);
+    return kind == 2u ? unitBox(o, d, t) : unitSphere(o, d, t);
+}
+
 struct Hit {
     float t;
     vec3 pos, n, albedo;
     float refl, radius;
-    int kind;   // -3 nada, -1 mar/suelo, 0 esfera, 1 malla
+    int kind;   // -3 nada, -1 mar/suelo, 0 esfera, 1 malla, 2 caja, 3 bombilla
     int obj;    // índice en objs[]
     vec3 objPos; // punto del impacto en espacio del objeto (para la textura y los motion vectors)
 };
@@ -112,9 +143,7 @@ Hit intersectScene(vec3 ro, vec3 rd, float travelled) {
     while (rayQueryProceedEXT(q)) {
         if (rayQueryGetIntersectionTypeEXT(q, false) == gl_RayQueryCandidateIntersectionAABBEXT) {
             float t;
-            if (unitSphere(rayQueryGetIntersectionObjectRayOriginEXT(q, false),
-                           rayQueryGetIntersectionObjectRayDirectionEXT(q, false), t) &&
-                t < best) {
+            if (proceduralHit(q, t) && t < best) {
                 best = t;
                 rayQueryGenerateIntersectionEXT(q, t);
             }
@@ -129,8 +158,10 @@ Hit intersectScene(vec3 ro, vec3 rd, float travelled) {
         mat4x3 M = rayQueryGetIntersectionObjectToWorldEXT(q, true);
         Obj o = objs[h.obj];
         h.kind = int(o.info.x);
-        if (h.kind == 0) {
+        if (h.kind == 0 || h.kind == 3) {
             h.n = normalize(mat3(M) * h.objPos); // esfera unidad: la normal es el propio punto
+        } else if (h.kind == 2) {
+            h.n = normalize(mat3(M) * boxNormal(h.objPos));
         } else {
             // Triángulo: interpolar las normales de sus 3 vértices con las coordenadas
             // baricéntricas que da el hardware.
@@ -155,16 +186,14 @@ Hit intersectScene(vec3 ro, vec3 rd, float travelled) {
     return h;
 }
 
-// Rayo de sombra: basta con el primer impacto, sea cual sea.
-bool inShadow(vec3 p, vec3 L) {
+// Rayo de sombra hasta tMax: basta con el primer impacto. Las bombillas no cuentan.
+bool inShadow(vec3 p, vec3 L, float tMax) {
     rayQueryEXT q;
-    rayQueryInitializeEXT(q, tlas, gl_RayFlagsTerminateOnFirstHitEXT, 0xFF, p, kEps, L, INF);
+    rayQueryInitializeEXT(q, tlas, gl_RayFlagsTerminateOnFirstHitEXT, kMaskSolid, p, kEps, L, tMax);
     while (rayQueryProceedEXT(q)) {
         if (rayQueryGetIntersectionTypeEXT(q, false) == gl_RayQueryCandidateIntersectionAABBEXT) {
             float t;
-            if (unitSphere(rayQueryGetIntersectionObjectRayOriginEXT(q, false),
-                           rayQueryGetIntersectionObjectRayDirectionEXT(q, false), t))
-                rayQueryGenerateIntersectionEXT(q, t);
+            if (proceduralHit(q, t) && t < tMax) rayQueryGenerateIntersectionEXT(q, t);
         }
     }
     return rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
@@ -187,10 +216,87 @@ void shadeWater(inout Hit h, vec3 rd, float coneWidth) {
     h.refl *= 1.0 - foam;
 }
 
+// Mosaico de azulejos (como los de un baño o una cocina): teselas de colores con juntas de
+// cemento. Cada tesela tiene su color y una ligera inclinación aleatoria (el vidriado nunca
+// es plano del todo), así que refleja las luces a trozos. Como el tablero del suelo, se
+// filtra con el ray cone: a lo lejos las juntas se funden en el color medio en vez de
+// parpadear.
+const vec3 kTilePalette[6] = vec3[6](vec3(0.04, 0.18, 0.45), vec3(0.08, 0.35, 0.65), vec3(0.15, 0.55, 0.75),
+                                     vec3(0.75, 0.82, 0.88), vec3(0.9, 0.92, 0.94), vec3(0.05, 0.4, 0.45));
+void shadeMosaic(inout Hit h, vec3 rd, float coneWidth) {
+    const float tile = 0.2;   // lado de la tesela (unidades del mundo)
+    const float grout = 0.07; // media junta, en fracción de tesela
+    vec3 an = abs(h.n);
+    // Coordenadas sobre la cara: la de arriba usa xz; los laterales, la horizontal y la altura.
+    vec2 uv = an.y > 0.5 ? h.pos.xz : (an.x > 0.5 ? h.pos.zy : h.pos.xy);
+    vec3 t1 = an.y > 0.5 ? vec3(1, 0, 0) : (an.x > 0.5 ? vec3(0, 0, 1) : vec3(1, 0, 0));
+    vec3 t2 = an.y > 0.5 ? vec3(0, 0, 1) : vec3(0, 1, 0);
+    vec2 g = uv / tile, cell = floor(g), f = g - cell;
+    float graze = max(abs(dot(rd, h.n)), 0.15);
+    float w = coneWidth / (tile * graze);         // huella del píxel, en teselas
+    float far = clamp(w * 2.0 - 0.5, 0.0, 1.0);   // 1 = muchas teselas por píxel
+    // Dentro de la tesela (lejos de la junta), con un borde tan suave como el píxel.
+    vec2 e = min(f, 1.0 - f);
+    vec2 inside = clamp((e - grout) / max(w, 1e-3) + 0.5, 0.0, 1.0);
+    float tileMask = mix(inside.x * inside.y, (1.0 - 2.0 * grout) * (1.0 - 2.0 * grout), far);
+    uint hsh = texMix(uint(int(cell.x)) * 0x8da6b343u ^ uint(int(cell.y)) * 0xd8163841u ^ (an.y > 0.5 ? 0u : 0x51ed27u));
+    vec3 tileCol = kTilePalette[hsh % 6u] * (0.85 + 0.3 * float((hsh >> 8) & 255u) / 255.0);
+    vec3 avgCol = vec3(0);
+    for (int i = 0; i < 6; ++i) avgCol += kTilePalette[i];
+    tileCol = mix(tileCol, avgCol / 6.0, far);
+    h.albedo = mix(vec3(0.55, 0.55, 0.52), tileCol, tileMask);
+    h.refl = mix(0.02, 0.22, tileMask); // vidriado brillante, junta mate
+    vec2 tilt = (vec2(float((hsh >> 16) & 255u), float((hsh >> 24) & 255u)) / 255.0 - 0.5) * 0.08 * (1.0 - far) * tileMask;
+    h.n = normalize(h.n + t1 * tilt.x + t2 * tilt.y);
+}
+
+// Cielo de día o de noche (estrellas y luna). De noche, F.sunTime.xyz es la dirección de la luna.
+vec3 skyColor(vec3 rd) {
+    float night = F.sunColor.w;
+    vec3 day = sky(rd, F.sunTime.xyz);
+    if (night <= 0.0) return day;
+    vec3 n = mix(vec3(0.02, 0.03, 0.055), vec3(0.003, 0.005, 0.014), clamp(rd.y * 0.5 + 0.5, 0.0, 1.0));
+    if (rd.y > 0.0) { // estrellas: puntos aleatorios en una rejilla de direcciones
+        vec3 q = rd * 350.0;
+        float hs = hash3(ivec3(floor(q)));
+        if (hs > 0.9985) {
+            float sz = max(0.0, 1.0 - length(fract(q) - 0.5) * 2.5);
+            n += vec3(0.9, 0.95, 1.0) * sz * ((hs - 0.9985) / 0.0015) * 1.5 * smoothstep(0.0, 0.15, rd.y);
+        }
+    }
+    float m = dot(rd, F.sunTime.xyz); // luna: disco y halo
+    n += vec3(0.85, 0.88, 0.95) * smoothstep(0.99955, 0.9997, m) * 2.0 +
+         vec3(0.15, 0.18, 0.25) * pow(max(m, 0.0), 60.0) * 0.3;
+    return mix(day, n, night);
+}
+
+// Luz que recibe un punto: ambiente + sol/luna + cada luz puntual, con su rayo de sombra.
+vec3 lighting(Hit h, vec3 p, vec3 rd) {
+    vec3 col = h.albedo * mix(vec3(0.18, 0.2, 0.25), vec3(0.012, 0.016, 0.03), F.sunColor.w);
+    vec3 L = F.sunTime.xyz;
+    float ndl = dot(h.n, L);
+    if (ndl > 0.0 && !inShadow(p, L, INF))
+        col += h.albedo * ndl * F.sunColor.rgb + F.sunColor.rgb * (0.375 * pow64(max(0.0, dot(h.n, normalize(L - rd)))));
+    for (int i = 0; i < F.lightInfo.x; ++i) {
+        vec3 Lv = F.lightPos[i].xyz - p;
+        float d2 = dot(Lv, Lv), range = F.lightColor[i].w;
+        if (d2 > range * range) continue; // demasiado lejos: no aporta (y ahorra el rayo de sombra)
+        float d = sqrt(d2);
+        vec3 Ld = Lv / d;
+        float nl = dot(h.n, Ld);
+        if (nl <= 0.0) continue;
+        // Caída con la distancia (1/d²), suavizada a cero en el alcance.
+        float win = 1.0 - d2 / (range * range);
+        vec3 lc = F.lightColor[i].rgb * (win * win / (1.0 + d2));
+        if (inShadow(p, Ld, d - F.lightPos[i].w)) continue;
+        col += h.albedo * nl * lc + lc * (0.6 * pow64(max(0.0, dot(h.n, normalize(Ld - rd)))));
+    }
+    return col;
+}
+
 // Un camino completo: rayo desde la cámara en la dirección rd, con sus rebotes.
 // Devuelve el color (lineal) y el impacto primario (para la profundidad y los motion vectors).
 vec3 tracePath(vec3 rd, out Hit primary) {
-    const vec3 sunDir = F.sunTime.xyz;
     const float viewDist = F.p0.w;
     vec3 ro = F.camPos.xyz;
     vec3 result = vec3(0), throughput = vec3(1);
@@ -200,7 +306,11 @@ vec3 tracePath(vec3 rd, out Hit primary) {
         Hit h = intersectScene(ro, rd, travelled);
         if (bounce == 0) primary = h;
         if (h.kind == -3) {
-            result += throughput * sky(rd, sunDir);
+            result += throughput * skyColor(rd);
+            break;
+        }
+        if (h.kind == 3) { // bombilla: emite luz (su "albedo" es el color emitido)
+            result += throughput * h.albedo;
             break;
         }
         coneWidth += coneSpread * h.t;
@@ -208,27 +318,23 @@ vec3 tracePath(vec3 rd, out Hit primary) {
         if (h.kind == -1) {
             if (F.p1.x > 0.0) shadeWater(h, rd, coneWidth);
             else h.albedo = floorAlbedo(h.pos, rd, coneWidth);
+        } else if (objs[h.obj].info.z == 2u) {
+            shadeMosaic(h, rd, coneWidth);
         } else if (objs[h.obj].info.z == 1u) {
             // Textura procedural, pegada al objeto: se calcula en su espacio local.
             Obj o = objs[h.obj];
             vec3 uvDir = h.kind == 0 ? normalize(h.objPos) : normalize(h.objPos - o.extra.yzw);
             applyTexture(o.info.y, uvDir, h.n, rd, coneWidth, h.radius, h.albedo, h.refl);
         }
-        // Rayo de sombra (sólo si la cara mira al sol).
         vec3 p = h.pos + h.n * (h.kind == -1 ? 0.01 : kEps);
-        float ndl = max(0.0, dot(h.n, sunDir));
-        float shadow = (ndl > 0.0 && inShadow(p, sunDir)) ? 0.0 : 1.0;
-        vec3 halfV = normalize(sunDir - rd);
-        float spec = shadow > 0.0 ? pow64(max(0.0, dot(h.n, halfV))) : 0.0;
-        vec3 ambient = h.albedo * vec3(0.18, 0.2, 0.25);
-        vec3 direct = h.albedo * (ndl * shadow * 1.6) + vec3(spec * 0.6);
+        vec3 lit = lighting(h, p, rd);
         // Niebla hacia el color del cielo.
         float fog = clamp((h.t - 0.45 * viewDist) / (0.55 * viewDist), 0.0, 1.0);
         fog *= fog;
-        result += throughput * ((ambient + direct) * ((1.0 - h.refl) * (1.0 - fog)) + sky(rd, sunDir) * fog);
+        result += throughput * (lit * ((1.0 - h.refl) * (1.0 - fog)) + skyColor(rd) * fog);
         throughput *= h.refl * (1.0 - fog);
         if (h.refl < 0.01) break;
-        if (h.kind >= 0) coneSpread += 2.0 * coneWidth / h.radius; // espejo convexo: el cono se abre
+        if (h.kind == 0 || h.kind == 1) coneSpread += 2.0 * coneWidth / h.radius; // espejo convexo: el cono se abre
         ro = p;
         rd = reflect(rd, h.n);
     }

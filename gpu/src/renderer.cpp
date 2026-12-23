@@ -23,6 +23,7 @@ struct ObjGPU {
 static_assert(sizeof(ObjGPU) == 96, "ObjGPU debe coincidir con el shader");
 
 // Mismo formato que el uniform "Frame" del shader (std140: todo vec4).
+static constexpr int kMaxLights = 16;
 struct FrameUBO {
     float camPos[4], camFwd[4], camRight[4], camUp[4];
     float prevPos[4], prevFwd[4], prevRight[4], prevUp[4];
@@ -30,7 +31,49 @@ struct FrameUBO {
     float p0[4];
     float p1[4];
     int32_t size[4];
+    float sunColor[4];            // rgb = luz del sol o de la luna, w = noche
+    int32_t lightInfo[4];         // x = número de luces
+    float lightPos[kMaxLights][4];   // xyz, w = radio de la bombilla
+    float lightColor[kMaxLights][4]; // rgb = color x intensidad, w = alcance
 };
+
+// ---------------------------------------------------------------- la plataforma y sus luces
+//
+// Una losa de 10x10 de mosaico en el centro del mar, con una farola en cada esquina y tres
+// farolillos de colores flotando alrededor. Todo son instancias del mismo BLAS de caja que
+// las esferas: el shader decide si es una caja o una esfera según el tipo del objeto.
+static constexpr float kPlatformHalf = 5.0f;
+static constexpr float kPlatformTop = 0.8f;    // por encima de las olas más altas
+static constexpr float kPlatformBottom = -0.6f; // hundida en el agua
+
+// Las luces en el instante t: las 4 farolas son fijas; los farolillos giran despacio
+// alrededor de la plataforma y suben y bajan con las olas.
+static std::vector<PointLight> platformLights(float t, const Ocean& oc) {
+    std::vector<PointLight> L;
+    const float post = kPlatformHalf - 0.8f, lampY = kPlatformTop + 2.2f + 0.12f;
+    for (int i = 0; i < 4; ++i) {
+        float sx = (i & 1) ? 1.0f : -1.0f, sz = (i & 2) ? 1.0f : -1.0f;
+        L.push_back({Vec3(sx * post, lampY, sz * post), 0.14f, Vec3(1.0f, 0.72f, 0.42f) * 9.0f, 18.0f});
+    }
+    const Vec3 colors[3] = {Vec3(0.3f, 0.8f, 1.0f), Vec3(1.0f, 0.3f, 0.75f), Vec3(0.5f, 1.0f, 0.4f)};
+    for (int i = 0; i < 3; ++i) {
+        float a = float(i) * 2.0944f + 0.15f * t;
+        float x = std::cos(a) * 6.6f, z = std::sin(a) * 6.6f;
+        float y = ocean::height(x, z, oc) + 0.9f + 0.15f * std::sin(1.7f * t + float(i));
+        L.push_back({Vec3(x, y, z), 0.22f, colors[i] * 3.5f, 14.0f});
+    }
+    return L;
+}
+
+static void boxTransform(const Vec3& c, const Vec3& half, float m[3][4]) {
+    std::memset(m, 0, sizeof(float) * 12);
+    m[0][0] = half.x;
+    m[1][1] = half.y;
+    m[2][2] = half.z;
+    m[0][3] = c.x;
+    m[1][3] = c.y;
+    m[2][3] = c.z;
+}
 
 static void put(float* dst, const Vec3& v, float w) {
     dst[0] = v.x; dst[1] = v.y; dst[2] = v.z; dst[3] = w;
@@ -284,22 +327,24 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     //    y con qué transformación) y una entrada en objs[] (material y posición anterior).
     instances.clear();
     auto* objs = static_cast<ObjGPU*>(s.objs.mapped);
-    auto add = [&](const float m[3][4], const float prev[3][4], bool isMesh, const Vec3& albedo, float refl,
-                   uint32_t seed, float boundRadius, bool textured, const Vec3& meshCenter) {
+    // kind: 0 esfera, 1 malla, 2 caja, 3 bombilla. material: 1 textura, 2 mosaico.
+    auto add = [&](const float m[3][4], const float prev[3][4], uint32_t kind, const Vec3& albedo, float refl,
+                   uint32_t seed, float boundRadius, uint32_t material, const Vec3& meshCenter) {
+        const bool isMesh = kind == 1;
         if (instances.size() >= kMaxObjects) return;
         uint32_t i = uint32_t(instances.size());
         VkAccelerationStructureInstanceKHR inst{};
         std::memcpy(&inst.transform, m, sizeof(float) * 12);
         inst.instanceCustomIndex = i;
-        inst.mask = 0xFF;
+        inst.mask = kind == 3 ? 0x02 : 0x01; // las bombillas no hacen sombra (ver el shader)
         inst.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
         inst.accelerationStructureReference = isMesh ? meshBlas.address : sphereBlas.address;
         instances.push_back(inst);
         ObjGPU& o = objs[i];
         put(o.albedoRefl, albedo, refl);
-        o.info[0] = isMesh ? 1 : 0;
+        o.info[0] = kind;
         o.info[1] = seed;
-        o.info[2] = textured ? 1 : 0;
+        o.info[2] = material;
         o.info[3] = 0;
         std::memcpy(o.prev, prev, sizeof(float) * 12);
         o.extra[0] = boundRadius;
@@ -310,21 +355,57 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     float m[3][4], pm[3][4];
     Vec3 meshCenter(0, 0, 0);
     if (meshBlas.handle) meshCenter = (meshMin + meshMax) * 0.5f;
-    // Plaza: esferas animadas...
-    const auto& sph = in.scene.spheres;
-    for (size_t i = 0; i < sph.size(); ++i) {
-        sphereTransform(sph[i], m);
-        sphereTransform(i < in.prevScene.spheres.size() ? in.prevScene.spheres[i] : sph[i], pm);
-        // Misma semilla de textura que plazaTexSeed() en la CPU.
-        add(m, pm, false, sph[i].albedo, sph[i].reflectivity, tex::mix(uint32_t(i) * 0x9e3779b9u + 0x1234567u),
-            sph[i].radius, true, Vec3(0, 0, 0));
-    }
-    // ... y la tetera del centro.
-    if (in.scene.meshInst.mesh && meshBlas.handle) {
-        const MeshInstance& mi = in.scene.meshInst;
-        meshTransform(mi, m);
-        meshTransform(in.prevScene.meshInst.mesh ? in.prevScene.meshInst : mi, pm);
-        add(m, pm, true, mi.albedo, mi.reflectivity, 0, mi.boundRadius, false, meshCenter); // porcelana lisa
+    lights.clear();
+    if (in.platform) {
+        // Plataforma de mosaico (estática).
+        const Vec3 half(kPlatformHalf, 0.5f * (kPlatformTop - kPlatformBottom), kPlatformHalf);
+        const Vec3 center(0, 0.5f * (kPlatformTop + kPlatformBottom), 0);
+        boxTransform(center, half, m);
+        add(m, m, 2, Vec3(0.5f, 0.5f, 0.5f), 0.2f, 0, 1e6f, 2, Vec3(0, 0, 0));
+        // Farolas (poste metálico + bombilla) y farolillos (sólo bombilla).
+        lights = platformLights(in.scene.ocean.time, in.scene.ocean);
+        std::vector<PointLight> prevLights = platformLights(in.prevScene.ocean.time, in.prevScene.ocean);
+        for (size_t i = 0; i < lights.size(); ++i) {
+            const PointLight &L = lights[i], &P = prevLights[i];
+            if (i < 4) {
+                float h = 0.5f * (L.pos.y - L.bulbRadius - kPlatformTop);
+                boxTransform(Vec3(L.pos.x, kPlatformTop + h, L.pos.z), Vec3(0.05f, h, 0.05f), m);
+                add(m, m, 2, Vec3(0.06f, 0.06f, 0.07f), 0.45f, 0, 1e6f, 0, Vec3(0, 0, 0));
+            }
+            Sphere b{L.pos, L.bulbRadius, Vec3(0, 0, 0), 0}, pb{P.pos, P.bulbRadius, Vec3(0, 0, 0), 0};
+            sphereTransform(b, m);
+            sphereTransform(pb, pm);
+            // La bombilla se ve con el color de su luz. Si su brillo fuera el de lo que emite, el
+            // tonemap la dejaría blanca; con un pico de ~2.2 conserva el color.
+            float peak = std::max(L.color.x, std::max(L.color.y, L.color.z));
+            add(m, pm, 3, L.color * (2.2f / peak), 0, 0, L.bulbRadius, 0, Vec3(0, 0, 0));
+        }
+        // La tetera, quieta sobre la plataforma (sólo gira).
+        if (in.scene.meshInst.mesh && meshBlas.handle) {
+            MeshInstance mi = in.scene.meshInst, pmi = in.prevScene.meshInst.mesh ? in.prevScene.meshInst : mi;
+            mi.pos = Vec3(0, kPlatformTop, 0);
+            pmi.pos = mi.pos;
+            meshTransform(mi, m);
+            meshTransform(pmi, pm);
+            add(m, pm, 1, mi.albedo, mi.reflectivity, 0, mi.boundRadius, 0, meshCenter); // porcelana lisa
+        }
+    } else {
+        // Plaza: esferas animadas...
+        const auto& sph = in.scene.spheres;
+        for (size_t i = 0; i < sph.size(); ++i) {
+            sphereTransform(sph[i], m);
+            sphereTransform(i < in.prevScene.spheres.size() ? in.prevScene.spheres[i] : sph[i], pm);
+            // Misma semilla de textura que plazaTexSeed() en la CPU.
+            add(m, pm, 0, sph[i].albedo, sph[i].reflectivity, tex::mix(uint32_t(i) * 0x9e3779b9u + 0x1234567u),
+                sph[i].radius, 1, Vec3(0, 0, 0));
+        }
+        // ... y la tetera del centro.
+        if (in.scene.meshInst.mesh && meshBlas.handle) {
+            const MeshInstance& mi = in.scene.meshInst;
+            meshTransform(mi, m);
+            meshTransform(in.prevScene.meshInst.mesh ? in.prevScene.meshInst : mi, pm);
+            add(m, pm, 1, mi.albedo, mi.reflectivity, 0, mi.boundRadius, 0, meshCenter); // porcelana lisa
+        }
     }
     // Mundo infinito: todos los objetos a menos de la distancia de visión.
     auto c0 = std::chrono::steady_clock::now();
@@ -341,7 +422,7 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
             sphereTransform(a, m);
             sphereTransform(b, pm);
         }
-        add(m, pm, g.teapot, g.albedo, g.reflectivity, g.texSeed, g.radius, true, meshCenter);
+        add(m, pm, g.teapot ? 1 : 0, g.albedo, g.reflectivity, g.texSeed, g.radius, 1, meshCenter);
     }
     lastInstances = instances.size();
     cpuInstancesMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - c0).count();
@@ -357,7 +438,15 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     put(u.prevFwd, p.forward, p.aspect);
     put(u.prevRight, p.right, 0);
     put(u.prevUp, p.up, 0);
-    put(u.sunTime, in.scene.sunDir, in.scene.ocean.time);
+    // De noche la luz direccional es la luna: más débil, azulada y desde otro sitio.
+    const Vec3 moonDir = normalize(Vec3(-0.8f, 0.35f, 0.3f));
+    put(u.sunTime, in.night ? moonDir : in.scene.sunDir, in.scene.ocean.time);
+    put(u.sunColor, in.night ? Vec3(0.10f, 0.12f, 0.20f) : Vec3(1.6f, 1.6f, 1.6f), in.night ? 1.0f : 0.0f);
+    u.lightInfo[0] = int32_t(std::min<size_t>(lights.size(), kMaxLights));
+    for (int i = 0; i < u.lightInfo[0]; ++i) {
+        put(u.lightPos[i], lights[i].pos, lights[i].bulbRadius);
+        put(u.lightColor[i], lights[i].color, lights[i].range);
+    }
     u.p0[0] = in.jitterX;
     u.p0[1] = in.jitterY;
     u.p0[2] = 2.0f * c.tanHalfFovY / float(renderH) * in.footprint; // ángulo del ray cone por píxel

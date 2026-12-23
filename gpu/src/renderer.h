@@ -14,6 +14,16 @@ struct FrameInput {
     float footprint = 1.0f; // huella del ray cone respecto al píxel de render
     float viewDist = 80.0f;
     int samplesPerPixel = 1; // 1, o 4 para el supermuestreo (SSAA x4)
+    bool night = true;       // noche: luna, estrellas y poca luz ambiente
+    bool platform = true;    // plataforma de mosaico con farolas en el centro (sustituye a la plaza)
+};
+
+// Luz puntual (farolas y farolillos): se ve como una bombilla y hace sombras.
+struct PointLight {
+    Vec3 pos;
+    float bulbRadius;
+    Vec3 color; // color x intensidad
+    float range; // más allá no ilumina (y no se gasta su rayo de sombra)
 };
 
 class GpuRenderer {
@@ -65,6 +75,7 @@ private:
     AccelStruct sphereBlas, meshBlas;
     Buffer meshVertices, meshNormals, meshIndices;
     std::vector<GridObject> gridNow;
+    std::vector<PointLight> lights;
     Vec3 meshMin, meshMax;
     VkQueryPool queries = VK_NULL_HANDLE;
     float timestampPeriodNs = 1.0f;
