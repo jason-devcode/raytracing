@@ -1310,3 +1310,32 @@ void countGridObjects(const Vec3& c, float radius, long& spheres, long& teapots)
             if (gridSphereAt(ix, iz, oc, g)) (g.teapot ? teapots : spheres)++;
         }
 }
+
+bool gridObjectAt(int ix, int iz, const Ocean& oc, GridObject& o) {
+    GridSphere g;
+    if (!gridSphereAt(ix, iz, oc, g)) return false;
+    gridSphereMaterial(ix, iz, g);
+    o.teapot = g.teapot;
+    o.center = g.center;
+    o.radius = g.radius;
+    o.inst = g.inst;
+    o.albedo = g.albedo;
+    o.reflectivity = g.reflectivity;
+    o.texSeed = cellHash(ix, iz);
+    o.ix = ix;
+    o.iz = iz;
+    return true;
+}
+
+void collectGridObjects(const Vec3& c, float radius, const Ocean& oc, std::vector<GridObject>& out) {
+    out.clear();
+    int i0 = int(std::floor((c.x - radius) / kCell)), i1 = int(std::floor((c.x + radius) / kCell));
+    int k0 = int(std::floor((c.z - radius) / kCell)), k1 = int(std::floor((c.z + radius) / kCell));
+    for (int iz = k0; iz <= k1; ++iz)
+        for (int ix = i0; ix <= i1; ++ix) {
+            float dx = (float(ix) + 0.5f) * kCell - c.x, dz = (float(iz) + 0.5f) * kCell - c.z;
+            if (dx * dx + dz * dz > radius * radius) continue;
+            GridObject o;
+            if (gridObjectAt(ix, iz, oc, o)) out.push_back(o);
+        }
+}

@@ -34,6 +34,11 @@ public:
     // vista desde arriba al girar alrededor de c.
     float maxRadiusXZ(const Vec3& c) const;
 
+    // Datos crudos (para subirlos a la GPU). Los triángulos están en el orden del BVH.
+    const std::vector<Vec3>& positions() const { return pos; }
+    const std::vector<Vec3>& normals() const { return nrm; }
+    const std::vector<uint32_t>& indices() const { return idx; }
+
     Vec3 boundsMin() const { return bmin; }
     Vec3 boundsMax() const { return bmax; }
     size_t triangleCount() const { return idx.size() / 3; }

@@ -76,6 +76,23 @@ float gridTeapots();
 void setViewDistance(float d);
 float viewDistance();
 
+// Objeto de una casilla del mundo infinito, tal como lo ve el raytracer (para la versión
+// GPU, que construye con ellos las instancias del TLAS).
+struct GridObject {
+    bool teapot = false;
+    Vec3 center;          // esfera: centro; tetera: centro de su esfera envolvente
+    float radius = 0;     // esfera: radio; tetera: radio de la envolvente
+    MeshInstance inst;    // tetera: colocación (posición, giro, escala)
+    Vec3 albedo;
+    float reflectivity = 0;
+    uint32_t texSeed = 0;
+    int ix = 0, iz = 0;
+};
+// ¿Hay objeto en la casilla (ix, iz) con las olas `oc`? Mismo resultado que en la CPU.
+bool gridObjectAt(int ix, int iz, const Ocean& oc, GridObject& out);
+// Todos los objetos de las casillas a menos de `radius` de `c`.
+void collectGridObjects(const Vec3& c, float radius, const Ocean& oc, std::vector<GridObject>& out);
+
 // Cuenta los objetos del mundo infinito a menos de `radius` de `c` (para el contador).
 void countGridObjects(const Vec3& c, float radius, long& spheres, long& teapots);
 
