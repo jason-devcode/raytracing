@@ -12,6 +12,15 @@
 
 static const char* kProjectId = "6d1f3a52-8c4e-4b7a-9e21-3f0c5d8a7b14";
 
+const char* dlssPresetName(DlssPreset p) {
+    switch (p) {
+        case DlssPreset::K: return "K (transformer)";
+        case DlssPreset::M: return "M (transformer nuevo)";
+        case DlssPreset::E: return "E (CNN)";
+    }
+    return "?";
+}
+
 const char* dlssModeName(DlssMode m) {
     switch (m) {
         case DlssMode::UltraPerformance: return "Ultra Performance";
@@ -97,6 +106,15 @@ bool DlssGpu::configure(uint32_t outW, uint32_t outH, DlssMode mode, std::string
     cp.Feature.InTargetHeight = outH;
     cp.Feature.InPerfQualityValue = toNgx(mode);
     cp.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_MVLowRes;
+    {
+        const unsigned v = preset == DlssPreset::K   ? NVSDK_NGX_DLSS_Hint_Render_Preset_K
+                           : preset == DlssPreset::M ? NVSDK_NGX_DLSS_Hint_Render_Preset_M
+                                                     : NVSDK_NGX_DLSS_Hint_Render_Preset_E;
+        for (const char* k : {NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality,
+                              NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance,
+                              NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraPerformance})
+            NVSDK_NGX_Parameter_SetUI(params, k, v);
+    }
     VkCommandBuffer cmd = vk->beginOneShot();
     r = NGX_VULKAN_CREATE_DLSS_EXT1(vk->device, cmd, 1, 1, &feature, params, &cp);
     vk->endOneShot(cmd);

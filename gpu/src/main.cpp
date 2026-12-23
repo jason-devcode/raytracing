@@ -21,7 +21,10 @@
 #include "vk_context.h"
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
+#include <cstring>
+#include <vector>
 
 // Formas de obtener la imagen final, para comparar con la tecla Espacio.
 enum class AaMode { Dlss, Native, NativeTaa, NativeSsaa4 };
@@ -35,14 +38,83 @@ static const char* aaName(AaMode m) {
     return "?";
 }
 
+// half (float de 16 bits) -> float, para leer la imagen RGBA16F de la GPU.
+static float halfToFloat(uint16_t h) {
+    const uint32_t sign = uint32_t(h >> 15) << 31, exp = (h >> 10) & 0x1f, man = h & 0x3ff;
+    uint32_t bits;
+    if (exp == 0) {
+        if (man == 0) bits = sign;
+        else { // subnormal
+            float f = std::ldexp(float(man), -24);
+            return (h >> 15) ? -f : f;
+        }
+    } else if (exp == 31) {
+        bits = sign | 0x7f800000u | (man << 13);
+    } else {
+        bits = sign | ((exp + 112) << 23) | (man << 13);
+    }
+    float f;
+    std::memcpy(&f, &bits, 4);
+    return f;
+}
+
+// Copia una imagen RGBA16F (en layout GENERAL) a la CPU y la guarda como PPM de 8 bits.
+// Sólo para el benchmark: espera a que la GPU termine.
+static bool saveImagePpm(VkContext& vk, const Image& img, const std::string& path) {
+    vkDeviceWaitIdle(vk.device);
+    const size_t bytes = size_t(img.width) * img.height * 8;
+    Buffer buf = vk.createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
+    VkCommandBuffer cmd = vk.beginOneShot();
+    VkContext::imageBarrier(cmd, img.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                            VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                            VK_ACCESS_TRANSFER_READ_BIT);
+    VkBufferImageCopy r{};
+    r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    r.imageExtent = {img.width, img.height, 1};
+    vkCmdCopyImageToBuffer(cmd, img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buf.buffer, 1, &r);
+    VkContext::imageBarrier(cmd, img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+                            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+    vk.endOneShot(cmd);
+    const uint16_t* px = static_cast<const uint16_t*>(buf.mapped);
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) {
+        vk.destroyBuffer(buf);
+        return false;
+    }
+    std::fprintf(f, "P6\n%u %u\n255\n", img.width, img.height);
+    std::vector<uint8_t> row(size_t(img.width) * 3);
+    for (uint32_t y = 0; y < img.height; ++y) {
+        for (uint32_t x = 0; x < img.width; ++x)
+            for (int c = 0; c < 3; ++c) {
+                float v = halfToFloat(px[(size_t(y) * img.width + x) * 4 + size_t(c)]);
+                row[size_t(x) * 3 + size_t(c)] = uint8_t(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
+            }
+        std::fwrite(row.data(), 1, row.size(), f);
+    }
+    std::fclose(f);
+    vk.destroyBuffer(buf);
+    return true;
+}
+
 int main(int argc, char** argv) {
     const int winW = 1920, winH = 1080;
     bool vsync = true;
+    bool bench = false;
+    std::string benchDir;
     std::string centerModel = RT_ASSETS_DIR "/carconcept/CarConcept.glb"; // --centro otro.obj/.glb para cambiarlo
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--no-vsync") vsync = false;
         else if (arg == "--centro" && i + 1 < argc) centerModel = argv[++i];
+        else if (arg == "--bench") {
+            // Benchmark: vistas fijas, animación determinista, sin vsync. Imprime los tiempos
+            // medios de la GPU y guarda una imagen de cada vista (para comprobar que una
+            // optimización no cambia el resultado) en la carpeta indicada.
+            bench = true;
+            vsync = false;
+            if (i + 1 < argc && argv[i + 1][0] != '-') benchDir = argv[++i];
+        }
     }
     VkContext vk;
     std::string err;
@@ -61,6 +133,7 @@ int main(int argc, char** argv) {
     int outIndex = 0;
     uint32_t outW = winW, outH = winH;
     DlssMode mode = DlssMode::Performance;
+    DlssPreset preset = DlssPreset::K;
     AaMode aa = AaMode::Dlss;
     if (!dlss.configure(outW, outH, mode, err)) {
         std::fprintf(stderr, "Error: %s\n", err.c_str());
@@ -117,6 +190,85 @@ int main(int argc, char** argv) {
     }
 
     const float aspect = float(winW) / float(winH);
+    if (bench) {
+        struct View {
+            const char* name;
+            Vec3 pos;
+            float yaw, pitch;
+            bool night;
+        };
+        const View views[] = {{"plataforma", Vec3(7.2f, 3.0f, 2.1f), 3.43f, -0.2f, true},
+                              {"coche", Vec3(4.3f, 2.0f, 1.25f), 3.43f, -0.22f, true},
+                              {"mar_dia", Vec3(7.2f, 3.0f, 2.1f), 0.3f, -0.08f, false}};
+        const AaMode modes[] = {AaMode::Dlss, AaMode::Native};
+        const int warm = 60, measured = 300;
+        std::printf("\n%-11s %-7s %9s %9s %9s %9s %9s\n", "vista", "modo", "TLAS", "rayos", "post", "GPU tot",
+                    "CPU inst");
+        double sumRays[2] = {0, 0};
+        for (const View& v : views) {
+            for (AaMode m : modes) {
+                aa = m;
+                reconfigure();
+                FlyCamera cam;
+                cam.pos = v.pos;
+                cam.yaw = v.yaw;
+                cam.pitch = v.pitch;
+                double acc[4] = {0, 0, 0, 0};
+                for (int f = 0; f < warm + measured; ++f) {
+                    // Animación fija a 60 Hz desde t = 10 s: misma escena en cada ejecución.
+                    const float tt = 10.0f + float(f) / 60.0f;
+                    FrameInput in;
+                    in.camera = cam.toCamera(aspect);
+                    in.prevCamera = in.camera;
+                    in.scene = Scene::at(tt, true);
+                    in.prevScene = Scene::at(tt - 1.0f / 60.0f, true);
+                    in.viewDist = viewDistance();
+                    if (m == AaMode::Dlss) {
+                        int i = (f % 32) + 1;
+                        in.jitterX = halton(i, 2) - 0.5f;
+                        in.jitterY = halton(i, 3) - 0.5f;
+                    }
+                    in.footprint = float(renderer.width()) / float(outW);
+                    in.night = v.night;
+                    in.frameIndex = f;
+                    uint32_t idx;
+                    if (!vk.beginFrame(idx)) continue;
+                    VkCommandBuffer cmd = vk.frame().cmd;
+                    renderer.record(cmd, vk.slot(), in);
+                    const Image* out = &renderer.color();
+                    if (m == AaMode::Dlss) {
+                        dlss.evaluate(cmd, renderer.color(), renderer.depth(), renderer.motion(), -in.jitterX,
+                                      -in.jitterY, f == 0);
+                        out = &dlss.output();
+                    }
+                    renderer.markPostProcessDone(cmd);
+                    overlay.setContent("", {});
+                    overlay.present(cmd, *out, vk.swapchainImage(idx), vk.swapchainExtent());
+                    vk.endFrame(idx);
+                    if (f >= warm + VkContext::kFramesInFlight) {
+                        acc[0] += renderer.gpuTlasMs();
+                        acc[1] += renderer.gpuRaysMs();
+                        acc[2] += renderer.gpuPostMs();
+                        acc[3] += renderer.cpuInstanceMs();
+                    }
+                }
+                const double n = measured - VkContext::kFramesInFlight;
+                std::printf("%-11s %-7s %9.3f %9.3f %9.3f %9.3f %9.3f\n", v.name, m == AaMode::Dlss ? "DLSS-P" : "nativo",
+                            acc[0] / n, acc[1] / n, acc[2] / n, (acc[0] + acc[1] + acc[2]) / n, acc[3] / n);
+                sumRays[m == AaMode::Dlss ? 0 : 1] += acc[1] / n;
+                // Imagen de referencia: nativo, último fotograma (t y número de fotograma fijos).
+                if (m == AaMode::Native && !benchDir.empty())
+                    saveImagePpm(vk, renderer.color(), benchDir + "/" + v.name + ".ppm");
+            }
+        }
+        std::printf("suma de rayos: DLSS-P %.3f ms, nativo %.3f ms\n", sumRays[0], sumRays[1]);
+        overlay.destroy();
+        taa.destroy();
+        renderer.destroy();
+        dlss.destroy();
+        vk.destroy();
+        return 0;
+    }
     FlyCamera fly;
     // Empezar mirando la plataforma con algo de altura, desde dentro de la plaza (a 7.5 del
     // centro): el mundo infinito la deja libre, así que no puede haber una esfera encima de la
@@ -149,6 +301,12 @@ int main(int argc, char** argv) {
             else if (k == SDLK_n) { night = !night; reset = true; }
             else if (k == SDLK_o) ao = !ao;
             else if (k == SDLK_b) normalMaps = !normalMaps;
+            else if (k == SDLK_l) {
+                preset = DlssPreset((int(preset) + 1) % 3);
+                dlss.setPreset(preset);
+                if (aa == AaMode::Dlss) reconfigure();
+                reset = true;
+            }
             else if (k == SDLK_h) helpOpen = !helpOpen;
             else if (k == SDLK_t) {
                 float r = gridTeapots();
@@ -214,6 +372,7 @@ int main(int argc, char** argv) {
                                     {"Flechas, ratón", "mirar", ""},
                                     {"Espacio", "suavizado", aaName(aa)},
                                     {"1 … 5", "calidad DLSS", dlssModeName(mode)},
+                                    {"L", "red de DLSS", dlssPresetName(preset)},
                                     {"− / +", "resolución", res},
                                     {"N", "día / noche", night ? "noche" : "día"},
                                     {"O", "oclusión ambiental", ao ? "sí" : "no"},
