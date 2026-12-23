@@ -214,7 +214,24 @@ private:
 
     void addGrass(const FrameInput& in, const SceneAssets& assets, InstanceBuilder& out) {
         if (!assets.grass[0]) return;
-        const Vec3 cp = in.camera.pos, cf = in.camera.forward;
+        const Camera& cam = in.camera;
+        const Vec3 cp = cam.pos;
+        // Recorte por el campo de visión (con margen): fuera de él, el pasto no se ve y apenas
+        // influye en lo que se ve (sus sombras miden centímetros; los rayos de GI y los reflejos
+        // que llegan hasta allí ven el suelo, que ya tiene el color del césped). Cerca de la
+        // cámara (kAlwaysNear) se pone siempre: por las sombras y la luz rebotada de alrededor, y
+        // porque las gotas y burbujas, al refractar, enseñan lo que hay detrás de la cámara.
+        // Así hay la mitad de instancias: menos TLAS que construir y menos que recorrer.
+        const float kAlwaysNear = 14.0f;
+        const float margin = 0.2f; // radianes de más a cada lado
+        const float tanX = std::tan(std::atan(cam.tanHalfFovY * cam.aspect) + margin);
+        const float tanY = std::tan(std::atan(cam.tanHalfFovY) + margin);
+        const float secX = std::sqrt(1.0f + tanX * tanX), secY = std::sqrt(1.0f + tanY * tanY);
+        auto visible = [&](float px, float py, float pz, float radius) {
+            const Vec3 d(px - cp.x, py - cp.y, pz - cp.z);
+            const float x = dot(d, cam.right), y = dot(d, cam.up), z = dot(d, cam.forward);
+            return std::fabs(x) - z * tanX <= radius * secX && std::fabs(y) - z * tanY <= radius * secY;
+        };
         for (int ri = 0; ri < 2; ++ri) {
             const Ring& rg = kRings[ri];
             const float S = rg.cell;
@@ -230,12 +247,14 @@ private:
                     // arcos sin pasto en el borde (un parche grande con el centro justo antes de r0
                     // se descartaba, y los pequeños del anillo interior no llegaban hasta él).
                     if (d + 0.75f * S < rg.r0 || d >= rg.r1) continue;
-                    // Los que quedan detrás de la cámara (lejos) no aportan a la imagen.
-                    if (d > 6.0f + 2.0f * S && (dx * cf.x + dz * cf.z) < -0.3f * d) continue;
                     float k = rg.height;
                     if (ri == 1) k *= std::clamp((rg.r1 - d) / 40.0f, 0.0f, 1.0f); // se desvanece al final
                     if (k <= 0.02f) continue;
                     const Cell& c = cell(ri, ix, iz);
+                    // La esfera que envuelve el parche: media diagonal de la celda, y el desnivel
+                    // de la pendiente en ella (las briznas miden poco más de 10 cm).
+                    const float slope = 0.5f * S * (std::fabs(c.gx) + std::fabs(c.gz));
+                    if (d > kAlwaysNear && !visible(px, c.h + 0.1f, pz, 0.71f * S + slope + 0.2f)) continue;
                     // Giro de 0, 90, 180 o 270° y a veces en espejo: el parche cuadrado sigue
                     // cubriendo su celda entera (con un giro cualquiera quedaban calvas en las
                     // esquinas) y aun así hay 8 variantes para que no se note la repetición.
