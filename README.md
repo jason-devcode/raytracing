@@ -249,7 +249,7 @@ cmake -S . -B build && cmake --build build -j8
 
 Teclas: las mismas que la versión CPU (WASD, Q/E, flechas, ratón, 1–5, −/+, M, T, V, P), y además:
 **Espacio** recorre los modos de suavizado (DLSS / nativo / nativo + TAA / nativo + SSAA ×4),
-**N** cambia entre día y noche, **O** activa la oclusión ambiental, **B** los mapas de normales del coche y **H** despliega un panel flotante con todos los atajos y el
+**N** cambia entre día y noche, **O** activa la oclusión ambiental, **B** los mapas de normales del coche, **L** la red de DLSS (K / M / E) y **H** despliega un panel flotante con todos los atajos y el
 estado actual de cada opción. El título de la
 ventana muestra los tiempos de la GPU (TLAS, rayos, DLSS) medidos con timestamp queries.
 
@@ -297,6 +297,46 @@ rayo es caro (más rebotes, iluminación global, escenas más pesadas), no aquí
 La CPU sigue generando la lista de instancias (~3 ms con 16.000 objetos); con distancias
 de visión enormes eso sería el siguiente cuello de botella (se podría generar en un compute
 shader).
+
+## Optimización de la versión GPU (escena actual: noche, 7 luces, coche de 213k triángulos)
+
+`./build/gpu/raytracer_gpu --bench [carpeta]` mide sin vsync 3 vistas fijas (plataforma,
+coche de cerca, mar de día) con la animación determinista, en DLSS Performance y en nativo
+1080p, y guarda una imagen de cada vista para comprobar que una optimización no cambia el
+resultado. Cada cambio se midió 3 veces (el ruido entre ejecuciones es de ±5–10 %).
+
+Lo primero fue ver **dónde se va el tiempo**, quitando cada parte una a una (vista del
+coche, nativo 1080p, 12.1 ms de rayos): los rayos de sombra de las 7 luces puntuales,
+~5.7 ms; los rebotes 2 y 3, ~4.4 ms; la oclusión ambiental, ~2.6 ms; la sombra de la luna,
+~0.6 ms; el reflejo del cristal, ~0.1 ms. Lo que funcionó:
+
+| Cambio | Efecto | Imagen |
+|---|---|---|
+| DLSS con la red **K** en vez de la que elige el SDK en modo Performance (M) | 3.4 → 1.9 ms | otra red (tecla L) |
+| No lanzar el rayo de sombra de una luz cuyo aporte no cambiaría el píxel (< 0.2 niveles de 255) | −10 % en rayos | idéntica |
+| La plataforma y los postes como 12 triángulos en vez de caja procedural: el hardware no tiene que volver al shader en cada candidato | −8 % en rayos | idéntica |
+| La oclusión ambiental sólo donde se notaría | ~0 | idéntica |
+
+Lo que se probó y **no** mejoró nada (y se descartó o se dejó por neutro): recorrer los
+objetos antes que el mar, otros tamaños de grupo (8×4, 16×8, 4×8), `spirv-opt -O`, el TLAS
+construido para trazar rápido en vez de para construirse rápido, y una sola luz al azar en
+los reflejos (−0.6 ms pero con ruido visible en nativo).
+
+| Vista | Antes (rayos + DLSS) | Después | |
+|---|---|---|---|
+| Plataforma, DLSS-P | 2.66 + 3.60 = 6.25 ms | 1.97 + 1.91 = 3.88 ms | −38 % |
+| Coche, DLSS-P | 3.62 + 3.49 = 7.11 ms | 2.96 + 1.93 = 4.89 ms | −31 % |
+| Mar de día, DLSS-P | 1.19 + 3.64 = 4.83 ms | 1.11 + 2.07 = 3.18 ms | −34 % |
+| Coche, nativo 1080p | 12.01 ms | 9.98 ms | −17 % |
+
+"Imagen idéntica" quiere decir dentro de lo que ya varía entre dos ejecuciones iguales: el
+render no es determinista al 100 % (un 0.01 % de los píxeles cambia de una ejecución a otra,
+por empates en el recorrido del BVH, que se reconstruye cada vez).
+
+Lo que queda es casi todo rayos de sombra del primer impacto (7 por píxel, casi todos sin
+obstáculo, así que recorren el TLAS entero). Bajar de ahí ya pasa por técnicas estadísticas
+(muestrear pocas luces por píxel y reutilizar entre píxeles y fotogramas, tipo ReSTIR) que
+cambian la imagen por ruido que luego hay que limpiar.
 
 ## Suavizado sin DLSS: TAA y supermuestreo
 
