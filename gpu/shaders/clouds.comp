@@ -66,14 +66,14 @@ float density(vec3 p, bool cheap) {
     vec3 q = p + vec3(14.0, 0.0, 6.0) * P.sunColor.w; // el viento, en m/s
     // Cobertura: dónde hay nubes y dónde cielo despejado.
     float cov = 0.65 * valueNoise(vec3(q.xz / 9000.0, 0.0)) + 0.35 * valueNoise(vec3(q.xz / 3500.0, 3.0));
-    cov = smoothstep(0.38, 0.72, cov);
+    cov = smoothstep(0.22, 0.58, cov); // cielo más bien nuboso, con claros
     if (cov <= 0.0) return 0.0;
     // Perfil vertical de un cúmulo: base plana y cima redondeada (más estrecho arriba).
     float profile = smoothstep(0.0, 0.07, hf) * smoothstep(1.0, 0.45, hf);
     // Forma: ruido fractal en 3D.
     vec3 s = q / 1400.0;
     float base = 0.55 * valueNoise(s) + 0.3 * valueNoise(s * 2.1 + 7.3) + 0.15 * valueNoise(s * 4.3 + 1.7);
-    float d = remap(base * profile, 1.0 - cov * 0.85, 1.0, 0.0, 1.0);
+    float d = remap(base * profile, 1.0 - cov * 0.95, 1.0, 0.0, 1.0);
     if (d <= 0.0) return 0.0;
     if (!cheap) {
         // Erosión de los bordes con ruido fino: bordes deshilachados, no esferas lisas.
