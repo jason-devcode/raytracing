@@ -245,7 +245,7 @@ cmake -S . -B build && cmake --build build -j8
 
 Teclas: las mismas que la versión CPU (WASD, Q/E, flechas, ratón, 1–5, −/+, M, T, V, P), y además:
 **Espacio** recorre los modos de suavizado (DLSS / nativo / nativo + TAA / nativo + SSAA ×4),
-**N** cambia entre día y noche y **H** despliega un panel flotante con todos los atajos y el
+**N** cambia entre día y noche, **O** activa la oclusión ambiental y **H** despliega un panel flotante con todos los atajos y el
 estado actual de cada opción. El título de la
 ventana muestra los tiempos de la GPU (TLAS, rayos, DLSS) medidos con timestamp queries.
 
@@ -332,3 +332,13 @@ parpadeen a lo lejos), con la tetera encima.
 
 Con las 7 luces el trazado de rayos pasa de ~0.5 a ~4 ms a 960×540 (un rayo de sombra por
 luz y por rebote), y ahí DLSS empieza a tener más sentido que en la escena de día.
+
+## Oclusión ambiental (RTAO)
+
+En el primer impacto de cada píxel se lanzan 4 rayos cortos (radio 1.2) al azar en el
+hemisferio de la normal; la fracción que choca con algo cercano es la oclusión, y oscurece
+la luz ambiente (y a medias la de las luces): el interior del asa, la base de la tetera
+sobre los azulejos, la parte de abajo de las esferas. Es lo que el SSAO de los juegos
+aproxima con el buffer de profundidad, pero aquí con la geometría de verdad. Con 4 rayos
+sale ruido, pero las direcciones cambian en cada fotograma y TAA o DLSS lo promedian.
+Cuesta menos de 0.5 ms a 1080p (`capturas/gpu_oclusion_ambiental.png`).
