@@ -75,10 +75,14 @@ private:
 
     // Cada malla tiene su BLAS; sus normales, UVs y materiales van todos juntos en unos
     // arrays globales, y cada instancia dice dónde empiezan sus triángulos (info.w).
+    // Los triángulos de cristal van aparte, en su propio BLAS y en una instancia con otra
+    // máscara: así los rayos de sombra y de oclusión ni los ven (la luz pasa) y todo lo demás
+    // sigue siendo opaco para el hardware (sin preguntar al shader en cada impacto).
     struct MeshGPU {
-        AccelStruct blas;
-        Buffer vertices, indices;
-        uint32_t firstTriangle = 0;
+        AccelStruct blas, glassBlas;
+        Buffer vertices, indices, glassIndices;
+        uint32_t firstTriangle = 0;      // primero los opacos...
+        uint32_t firstGlassTriangle = 0; // ... y luego los de cristal
         Vec3 bmin, bmax;
     };
     int addMesh(const Mesh& mesh, std::string& error);

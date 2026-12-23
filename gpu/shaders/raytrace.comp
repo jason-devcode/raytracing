@@ -41,7 +41,7 @@ struct Material {
     vec4 kdLayer; // rgb = color difuso (Kd), w = capa en el array de texturas (-1 = sin textura)
     vec4 params;  // x = reflectividad, y = capa del mapa de normales (-1 = no tiene), z = su intensidad,
                   // w = barniz (1: los reflejos usan la normal sin el mapa)
-    vec4 emission; // rgb = luz que emite (faros, pilotos)
+    vec4 emission; // rgb = luz que emite (faros, pilotos), w = cristal (1: la luz lo atraviesa)
     vec4 baseU, baseV;     // UV de la textura de color: u' = dot(baseU.xyz, (u, v, 1)), v' igual
     vec4 normalU, normalV; // UV del mapa de normales (cada textura se repite a su manera)
 };
@@ -71,7 +71,7 @@ layout(std140, set = 0, binding = 5) uniform Frame {
 } F;
 
 // Máscaras de instancia: las bombillas (0x02) se ven y se reflejan, pero no hacen sombra
-// (si no, cada bombilla taparía su propia luz).
+// (si no, cada bombilla taparía su propia luz). El cristal (0x04) tampoco: la luz lo atraviesa.
 const uint kMaskSolid = 0x01u;
 
 const int kMaxBounces = 3;
@@ -152,6 +152,7 @@ struct Hit {
     vec4 tangent;  // tangente en el mundo (xyz) y signo de la bitangente (w); mallas
     vec3 nRefl;    // normal para el reflejo (la del barniz en la pintura); si no, la misma que n
     bool coat;     // hay barniz: reflejar con nRefl
+    bool glass;    // cristal: el rayo sigue a través
 };
 
 Hit intersectScene(vec3 ro, vec3 rd, float travelled) {
@@ -160,6 +161,7 @@ Hit intersectScene(vec3 ro, vec3 rd, float travelled) {
     h.kind = -3;
     h.emission = vec3(0);
     h.coat = false;
+    h.glass = false;
     h.obj = -1;
     float tw;
     bool water = intersectWater(ro, rd, INF, travelled, F.sunTime.w, F.p1.x, tw);
@@ -403,6 +405,7 @@ void shadeMeshMaterial(inout Hit h, vec3 rd, float coneWidth) {
     h.albedo = m.kdLayer.rgb;
     h.refl = m.params.x;
     h.emission = m.emission.rgb;
+    h.glass = m.emission.w > 0.5;
     float cosT = max(abs(dot(h.n, rd)), 0.05);
     float coneTerm = ti.lodBase + log2(max(coneWidth, 1e-7) / h.scale) - log2(cosT);
     vec3 uv1 = vec3(h.uv, 1.0);
@@ -440,17 +443,57 @@ void shadeMeshMaterial(inout Hit h, vec3 rd, float coneWidth) {
     }
 }
 
+// Color y material del punto de impacto según de qué sea (mar, mosaico, malla, textura...).
+void shadeSurface(inout Hit h, vec3 rd, float coneWidth) {
+    if (h.kind == -1) {
+        if (F.p1.x > 0.0) shadeWater(h, rd, coneWidth);
+        else h.albedo = floorAlbedo(h.pos, rd, coneWidth);
+    } else if (objs[h.obj].info.z == 2u) {
+        shadeMosaic(h, rd, coneWidth);
+    } else if (objs[h.obj].info.z == 3u) {
+        shadeMeshMaterial(h, rd, coneWidth);
+    } else if (objs[h.obj].info.z == 1u) {
+        // Textura procedural, pegada al objeto: se calcula en su espacio local.
+        Obj o = objs[h.obj];
+        vec3 uvDir = h.kind == 0 ? normalize(h.objPos) : normalize(h.objPos - o.extra.yzw);
+        applyTexture(o.info.y, uvDir, h.n, rd, coneWidth, h.radius, h.albedo, h.refl);
+    }
+}
+
+float fogAmount(float t) {
+    float fog = clamp((t - 0.45 * F.p0.w) / (0.55 * F.p0.w), 0.0, 1.0);
+    return fog * fog;
+}
+
+// Lo que se ve en una dirección con un solo impacto y sin más rebotes: para el reflejo del
+// cristal, que es un rayo aparte del camino principal (el principal sigue a través).
+vec3 shadeOnce(vec3 ro, vec3 rd, float travelled, float coneWidth) {
+    Hit h = intersectScene(ro, rd, travelled);
+    if (h.kind == -3) return skyColor(rd);
+    if (h.kind == 3) return h.albedo;
+    shadeSurface(h, rd, coneWidth + F.p0.z * h.t);
+    if (h.glass) return vec3(0.02); // cristal visto en el reflejo de otro cristal: casi negro
+    vec3 p = h.pos + h.n * (h.kind == -1 ? 0.01 : kEps);
+    vec3 c = lighting(h, p, rd, 1.0) + h.emission;
+    return mix(c, skyColor(rd), fogAmount(h.t));
+}
+
 // Un camino completo: rayo desde la cámara en la dirección rd, con sus rebotes.
 // Devuelve el color (lineal) y el impacto primario (para la profundidad y los motion vectors).
+//
+// Cristal: es una lámina fina, así que el rayo lo atraviesa sin desviarse (sin refracción).
+// Una parte de la luz se refleja según el ángulo (Fresnel: poco de frente, casi todo de
+// refilón) con un rayo aparte; el resto sigue a través, con el tinte del cristal. Atravesar
+// un cristal no cuenta como rebote.
 vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
-    const float viewDist = F.p0.w;
     vec3 ro = F.camPos.xyz;
     vec3 result = vec3(0), throughput = vec3(1);
     float coneWidth = 0.0, coneSpread = F.p0.z, travelled = 0.0;
+    int bounce = 0;
 
-    for (int bounce = 0; bounce < kMaxBounces; ++bounce) {
+    for (int step = 0; step < kMaxBounces + 6; ++step) {
         Hit h = intersectScene(ro, rd, travelled);
-        if (bounce == 0) primary = h;
+        if (step == 0) primary = h;
         if (h.kind == -3) {
             result += throughput * skyColor(rd);
             break;
@@ -461,29 +504,26 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
         }
         coneWidth += coneSpread * h.t;
         travelled += h.t;
-        if (h.kind == -1) {
-            if (F.p1.x > 0.0) shadeWater(h, rd, coneWidth);
-            else h.albedo = floorAlbedo(h.pos, rd, coneWidth);
-        } else if (objs[h.obj].info.z == 2u) {
-            shadeMosaic(h, rd, coneWidth);
-        } else if (objs[h.obj].info.z == 3u) {
-            shadeMeshMaterial(h, rd, coneWidth);
-        } else if (objs[h.obj].info.z == 1u) {
-            // Textura procedural, pegada al objeto: se calcula en su espacio local.
-            Obj o = objs[h.obj];
-            vec3 uvDir = h.kind == 0 ? normalize(h.objPos) : normalize(h.objPos - o.extra.yzw);
-            applyTexture(o.info.y, uvDir, h.n, rd, coneWidth, h.radius, h.albedo, h.refl);
+        shadeSurface(h, rd, coneWidth);
+        if (h.glass) {
+            vec3 nf = dot(h.n, rd) < 0.0 ? h.n : -h.n; // la cara que mira al rayo
+            float c = clamp(-dot(rd, nf), 0.0, 1.0);
+            float R = 0.04 + 0.96 * pow(1.0 - c, 5.0); // Schlick, con el 4 % del vidrio de frente
+            if (bounce < kMaxBounces - 1)
+                result += throughput * R * shadeOnce(h.pos + nf * kEps, reflect(rd, nf), travelled, coneWidth);
+            throughput *= (1.0 - R) * h.albedo;
+            ro = h.pos - nf * kEps; // al otro lado del cristal
+            continue;
         }
         vec3 p = h.pos + h.n * (h.kind == -1 ? 0.01 : kEps);
         // Oclusión ambiental sólo en el primer impacto (en los reflejos apenas se notaría).
         float ao = (bounce == 0 && F.p1.w > 0.5) ? ambientOcclusion(p, h.n, pix, sampleIndex) : 1.0;
         vec3 lit = lighting(h, p, rd, ao);
         // Niebla hacia el color del cielo.
-        float fog = clamp((h.t - 0.45 * viewDist) / (0.55 * viewDist), 0.0, 1.0);
-        fog *= fog;
+        float fog = fogAmount(h.t);
         result += throughput * ((lit + h.emission) * ((1.0 - h.refl) * (1.0 - fog)) + skyColor(rd) * fog);
         throughput *= h.refl * (1.0 - fog);
-        if (h.refl < 0.01) break;
+        if (h.refl < 0.01 || ++bounce >= kMaxBounces) break;
         if (h.kind == 0 || h.kind == 1) coneSpread += 2.0 * coneWidth / h.radius; // espejo convexo: el cono se abre
         ro = p;
         rd = reflect(rd, h.coat ? h.nRefl : h.n);

@@ -290,7 +290,31 @@ int GpuRenderer::addMesh(const Mesh& mesh, std::string& error) {
     MeshGPU g;
     // Posiciones e índices: sólo para construir el BLAS (el hardware los recorre solo).
     const auto& P = mesh.positions();
-    const auto& I = mesh.indices();
+    // Reordenar los triángulos: primero los opacos y al final los de cristal, con todos sus
+    // datos por esquina y por triángulo.
+    const auto& mats = mesh.materials();
+    auto isGlass = [&](int m) { return m >= 0 && mats[size_t(m)].transmission > 0.0f; };
+    const auto& TM0 = mesh.triangleMaterials();
+    std::vector<uint32_t> order;
+    for (int pass = 0; pass < 2; ++pass)
+        for (uint32_t t = 0; t < TM0.size(); ++t)
+            if (isGlass(TM0[t]) == (pass == 1)) order.push_back(t);
+    uint32_t solidCount = 0;
+    while (solidCount < order.size() && !isGlass(TM0[order[solidCount]])) ++solidCount;
+    std::vector<uint32_t> I(order.size() * 3);
+    std::vector<Vec3> N(order.size() * 3);
+    std::vector<float> UV(order.size() * 6), TG(order.size() * 12);
+    std::vector<int> TM(order.size());
+    for (size_t k = 0; k < order.size(); ++k) {
+        const size_t t = order[k];
+        TM[k] = TM0[t];
+        for (size_t c = 0; c < 3; ++c) {
+            I[3 * k + c] = mesh.indices()[3 * t + c];
+            N[3 * k + c] = mesh.cornerNormals()[3 * t + c];
+            for (size_t j = 0; j < 2; ++j) UV[6 * k + 2 * c + j] = mesh.cornerUVs()[6 * t + 2 * c + j];
+            for (size_t j = 0; j < 4; ++j) TG[12 * k + 4 * c + j] = mesh.cornerTangents()[12 * t + 4 * c + j];
+        }
+    }
     std::vector<float> pos(P.size() * 3);
     for (size_t i = 0; i < P.size(); ++i) {
         pos[3 * i] = P[i].x; pos[3 * i + 1] = P[i].y; pos[3 * i + 2] = P[i].z;
@@ -298,13 +322,22 @@ int GpuRenderer::addMesh(const Mesh& mesh, std::string& error) {
     const VkBufferUsageFlags asInput =
         VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     g.vertices = vk->createBuffer(pos.size() * 4, asInput, false);
-    g.indices = vk->createBuffer(I.size() * 4, asInput, false);
     vk->upload(g.vertices, pos.data(), pos.size() * 4);
-    vk->upload(g.indices, I.data(), I.size() * 4);
-    g.blas = buildBlasTriangles(*vk, g.vertices, uint32_t(P.size()), g.indices, uint32_t(I.size() / 3));
+    const uint32_t glassCount = uint32_t(order.size()) - solidCount;
+    if (solidCount) {
+        g.indices = vk->createBuffer(size_t(solidCount) * 12, asInput, false);
+        vk->upload(g.indices, I.data(), size_t(solidCount) * 12);
+        g.blas = buildBlasTriangles(*vk, g.vertices, uint32_t(P.size()), g.indices, solidCount);
+    }
+    if (glassCount) {
+        g.glassIndices = vk->createBuffer(size_t(glassCount) * 12, asInput, false);
+        vk->upload(g.glassIndices, I.data() + size_t(solidCount) * 3, size_t(glassCount) * 12);
+        g.glassBlas = buildBlasTriangles(*vk, g.vertices, uint32_t(P.size()), g.glassIndices, glassCount);
+    }
     g.bmin = mesh.boundsMin();
     g.bmax = mesh.boundsMax();
     g.firstTriangle = uint32_t(allTriMat.size());
+    g.firstGlassTriangle = g.firstTriangle + solidCount;
 
     // Materiales: sus texturas pasan a ser capas del array de texturas.
     const int firstMat = int(allMaterials.size() / kMaterialFloats);
@@ -337,7 +370,7 @@ int GpuRenderer::addMesh(const Mesh& mesh, std::string& error) {
         const float* nu = m.normalUV;
         const float mat[kMaterialFloats] = {m.kd.x, m.kd.y, m.kd.z, layer,
                                             m.reflectivity, normalLayer, m.normalScale, m.clearcoat ? 1.0f : 0.0f,
-                                            m.emission.x, m.emission.y, m.emission.z, 0,
+                                            m.emission.x, m.emission.y, m.emission.z, m.transmission > 0 ? 1.0f : 0.0f,
                                             bu[0], bu[1], bu[2], 0,
                                             bu[3], bu[4], bu[5], 0,
                                             nu[0], nu[1], nu[2], 0,
@@ -346,16 +379,12 @@ int GpuRenderer::addMesh(const Mesh& mesh, std::string& error) {
     }
     // Por esquina: normal y UV. Por triángulo: material, y cuánto mide su textura respecto a
     // su superficie (para elegir el nivel de mip; ver el shader).
-    const auto& N = mesh.cornerNormals();
-    const auto& UV = mesh.cornerUVs();
     for (size_t c = 0; c < N.size(); ++c) {
         const float n[4] = {N[c].x, N[c].y, N[c].z, 0};
         allNormals.insert(allNormals.end(), n, n + 4);
     }
     allUVs.insert(allUVs.end(), UV.begin(), UV.end());
-    const auto& TG = mesh.cornerTangents();
     allTangents.insert(allTangents.end(), TG.begin(), TG.end());
-    const auto& TM = mesh.triangleMaterials();
     for (size_t t = 0; t < TM.size(); ++t) {
         allTriMat.push_back(TM[t] >= 0 ? firstMat + TM[t] : -1);
         const Vec3 &a = P[I[3 * t]], &b = P[I[3 * t + 1]], &c = P[I[3 * t + 2]];
@@ -604,22 +633,27 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     // kind: 0 esfera, 1 malla, 2 caja, 3 bombilla. material: 1 textura, 2 mosaico.
     // material: 0 liso, 1 textura procedural, 2 mosaico, 3 materiales del .mtl (mallas).
     auto add = [&](const float m[3][4], const float prev[3][4], uint32_t kind, const Vec3& albedo, float refl,
-                   uint32_t seed, float boundRadius, uint32_t material, const MeshGPU* mesh) {
+                   uint32_t seed, float boundRadius, uint32_t material, const MeshGPU* mesh,
+                   bool glassPart = false) {
         if (instances.size() >= kMaxObjects) return;
+        const AccelStruct* blas = mesh ? (glassPart ? &mesh->glassBlas : &mesh->blas) : &sphereBlas;
+        if (!blas->handle) return;
         uint32_t i = uint32_t(instances.size());
         VkAccelerationStructureInstanceKHR inst{};
         std::memcpy(&inst.transform, m, sizeof(float) * 12);
         inst.instanceCustomIndex = i;
-        inst.mask = kind == 3 ? 0x02 : 0x01; // las bombillas no hacen sombra (ver el shader)
+        // Las bombillas (0x02) y el cristal (0x04) no hacen sombra: los rayos de sombra y de
+        // oclusión sólo miran 0x01 (ver el shader).
+        inst.mask = glassPart ? 0x04 : (kind == 3 ? 0x02 : 0x01);
         inst.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
-        inst.accelerationStructureReference = mesh ? mesh->blas.address : sphereBlas.address;
+        inst.accelerationStructureReference = blas->address;
         instances.push_back(inst);
         ObjGPU& o = objs[i];
         put(o.albedoRefl, albedo, refl);
         o.info[0] = kind;
         o.info[1] = seed;
         o.info[2] = material;
-        o.info[3] = mesh ? mesh->firstTriangle : 0;
+        o.info[3] = mesh ? (glassPart ? mesh->firstGlassTriangle : mesh->firstTriangle) : 0;
         std::memcpy(o.prev, prev, sizeof(float) * 12);
         const Vec3 center = mesh ? (mesh->bmin + mesh->bmax) * 0.5f : Vec3(0, 0, 0);
         o.extra[0] = boundRadius;
@@ -661,6 +695,7 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
             meshTransform(mi, m);
             meshTransform(centerPose(cm.bmin, cm.bmax, in.prevScene.ocean.time), pm);
             add(m, pm, 1, Vec3(1, 1, 1), 0.25f, 0, mi.boundRadius, 3, &cm);
+            add(m, pm, 1, Vec3(1, 1, 1), 0.25f, 0, mi.boundRadius, 3, &cm, true); // sus cristales
         } else if (in.scene.meshInst.mesh && teapot) {
             MeshInstance mi = in.scene.meshInst, pmi = in.prevScene.meshInst.mesh ? in.prevScene.meshInst : mi;
             mi.pos = Vec3(0, kPlatformTop, 0);
@@ -803,8 +838,10 @@ void GpuRenderer::destroy() {
     destroyAccel(*vk, sphereBlas);
     for (MeshGPU& g : meshes) {
         destroyAccel(*vk, g.blas);
+        destroyAccel(*vk, g.glassBlas);
         vk->destroyBuffer(g.vertices);
         vk->destroyBuffer(g.indices);
+        vk->destroyBuffer(g.glassIndices);
     }
     meshes.clear();
     for (Buffer* b : {&cornerNormalBuf, &cornerUVBuf, &triInfoBuf, &materialBuf, &cornerTangentBuf})
