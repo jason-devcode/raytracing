@@ -1,0 +1,25 @@
+#version 460
+// Pega el panel de atajos (RGBA8 con transparencia, dibujado en la CPU) sobre la imagen
+// final, que ya está a la resolución de la ventana. Un hilo por píxel del panel.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, rgba16f) uniform image2D target;
+layout(set = 0, binding = 1, rgba8) uniform readonly image2D panel;
+
+layout(push_constant) uniform Params {
+    ivec2 offset;     // esquina superior izquierda del panel en la imagen final
+    ivec2 panelSize;
+    ivec2 targetSize;
+} P;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= P.panelSize.x || p.y >= P.panelSize.y) return;
+    ivec2 q = p + P.offset;
+    if (q.x < 0 || q.y < 0 || q.x >= P.targetSize.x || q.y >= P.targetSize.y) return;
+    vec4 o = imageLoad(panel, p);
+    if (o.a <= 0.0) return;
+    vec4 dst = imageLoad(target, q);
+    imageStore(target, q, vec4(mix(dst.rgb, o.rgb, o.a), 1.0));
+}

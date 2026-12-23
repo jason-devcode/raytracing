@@ -10,10 +10,12 @@
 //   T        teteras en el mundo infinito: 0 % / 50 % / 100 %
 //   V        distancia de visión: 80 / 160 / 320
 //   N        día / noche
+//   H        desplegar / plegar el panel de atajos
 //   M  mar / tablero   P  pausa   Esc  salir
 #include "dlss_gpu.h"
 #include "fly_camera.h"
 #include "renderer.h"
+#include "overlay.h"
 #include "taa.h"
 #include "vk_context.h"
 
@@ -91,6 +93,11 @@ int main(int argc, char** argv) {
         taa.setInputs(renderer.color(), renderer.motion());
     };
     taa.setInputs(renderer.color(), renderer.motion());
+    Overlay overlay;
+    if (!overlay.init(vk, err)) {
+        std::fprintf(stderr, "Error: %s\n", err.c_str());
+        return 1;
+    }
 
     const float aspect = float(winW) / float(winH);
     FlyCamera fly;
@@ -100,6 +107,7 @@ int main(int argc, char** argv) {
     fly.pitch = -0.18f;
     Camera prevCam = fly.toCamera(aspect);
     bool running = true, paused = false, sea = true, reset = true, night = true;
+    bool helpOpen = false; // panel de atajos: plegado (sólo una etiqueta) o desplegado
     float t = 0.0f;
     int frame = 0;
     auto last = std::chrono::steady_clock::now();
@@ -118,6 +126,7 @@ int main(int argc, char** argv) {
             else if (k == SDLK_p) paused = !paused;
             else if (k == SDLK_m) { sea = !sea; reset = true; }
             else if (k == SDLK_n) { night = !night; reset = true; }
+            else if (k == SDLK_h) helpOpen = !helpOpen;
             else if (k == SDLK_t) {
                 float r = gridTeapots();
                 setGridTeapots(r < 0.25f ? 0.5f : r < 0.75f ? 1.0f : 0.0f);
@@ -164,6 +173,30 @@ int main(int argc, char** argv) {
         in.night = night;
         ++frame;
 
+        // Panel de atajos con el estado actual de cada opción (sólo se redibuja si cambia).
+        {
+            char res[32], tp[16], vd[16];
+            std::snprintf(res, sizeof res, "%ux%u", outW, outH);
+            std::snprintf(tp, sizeof tp, "%.0f %%", gridTeapots() * 100.0f);
+            std::snprintf(vd, sizeof vd, "%.0f", viewDistance());
+            if (!helpOpen)
+                overlay.setContent("H · ver atajos", {});
+            else
+                overlay.setContent("Atajos  (H para plegar)",
+                                   {{"W A S D", "moverse (Shift corre)", ""},
+                                    {"Q / E", "bajar / subir", ""},
+                                    {"Flechas, ratón", "mirar", ""},
+                                    {"Espacio", "suavizado", aaName(aa)},
+                                    {"1 … 5", "calidad DLSS", dlssModeName(mode)},
+                                    {"− / +", "resolución", res},
+                                    {"N", "día / noche", night ? "noche" : "día"},
+                                    {"M", "mar / tablero", sea ? "mar" : "tablero"},
+                                    {"T", "teteras", tp},
+                                    {"V", "visión", vd},
+                                    {"P", "pausa", paused ? "sí" : ""},
+                                    {"Esc", "salir", ""}});
+        }
+
         uint32_t idx;
         if (!vk.beginFrame(idx)) continue;
         VkCommandBuffer cmd = vk.frame().cmd;
@@ -172,14 +205,14 @@ int main(int argc, char** argv) {
             // DLSS espera el jitter con el signo contrario al desplazamiento del rayo.
             dlss.evaluate(cmd, renderer.color(), renderer.depth(), renderer.motion(), -in.jitterX, -in.jitterY, reset);
             renderer.markPostProcessDone(cmd);
-            renderer.blitToSwapchain(cmd, vk.swapchainImage(idx), vk.swapchainExtent(), dlss.output());
+            overlay.present(cmd, dlss.output(), vk.swapchainImage(idx), vk.swapchainExtent());
         } else if (aa == AaMode::NativeTaa) {
             const Image& out = taa.record(cmd, reset);
             renderer.markPostProcessDone(cmd);
-            renderer.blitToSwapchain(cmd, vk.swapchainImage(idx), vk.swapchainExtent(), out);
+            overlay.present(cmd, out, vk.swapchainImage(idx), vk.swapchainExtent());
         } else {
             renderer.markPostProcessDone(cmd);
-            renderer.blitToSwapchain(cmd, vk.swapchainImage(idx), vk.swapchainExtent(), renderer.color());
+            overlay.present(cmd, renderer.color(), vk.swapchainImage(idx), vk.swapchainExtent());
         }
         vk.endFrame(idx);
         reset = false;
@@ -200,6 +233,7 @@ int main(int argc, char** argv) {
             fpsFrames = 0;
         }
     }
+    overlay.destroy();
     taa.destroy();
     renderer.destroy();
     dlss.destroy();

@@ -17,7 +17,17 @@ add_custom_command(
   COMMAND ${GLSLANG} --target-env vulkan1.2 -V ${TAA_SRC} -o ${TAA_SPV}
   DEPENDS ${TAA_SRC}
   COMMENT "Compilando el shader de TAA")
-add_custom_target(gpu_shaders DEPENDS ${SHADER_SPV} ${TAA_SPV})
+set(OVERLAY_SRC ${CMAKE_CURRENT_SOURCE_DIR}/shaders/overlay.comp)
+set(OVERLAY_SPV ${CMAKE_CURRENT_BINARY_DIR}/overlay.spv)
+add_custom_command(
+  OUTPUT ${OVERLAY_SPV}
+  COMMAND ${GLSLANG} --target-env vulkan1.2 -V ${OVERLAY_SRC} -o ${OVERLAY_SPV}
+  DEPENDS ${OVERLAY_SRC}
+  COMMENT "Compilando el shader del panel")
+add_custom_target(gpu_shaders DEPENDS ${SHADER_SPV} ${TAA_SPV} ${OVERLAY_SPV})
+
+# FreeType: el texto del panel de atajos.
+find_package(Freetype REQUIRED)
 
 add_executable(raytracer_gpu
   src/main.cpp
@@ -26,6 +36,7 @@ add_executable(raytracer_gpu
   src/renderer.cpp
   src/dlss_gpu.cpp
   src/taa.cpp
+  src/overlay.cpp
   # El mundo (escena, cámara, olas, mallas) es el mismo que el de la versión CPU.
   ${CMAKE_SOURCE_DIR}/src/raytracer.cpp
   ${CMAKE_SOURCE_DIR}/src/mesh.cpp)
@@ -33,11 +44,11 @@ add_dependencies(raytracer_gpu gpu_shaders)
 
 target_include_directories(raytracer_gpu PRIVATE ${CMAKE_SOURCE_DIR}/src ${VULKAN_INCLUDE} ${DLSS_SDK_DIR}/include
                            ${SDL2_INCLUDE_DIRS})
-target_compile_definitions(raytracer_gpu PRIVATE RT_SHADER_PATH="${SHADER_SPV}" RT_TAA_SHADER_PATH="${TAA_SPV}"
+target_compile_definitions(raytracer_gpu PRIVATE RT_SHADER_PATH="${SHADER_SPV}" RT_TAA_SHADER_PATH="${TAA_SPV}" RT_OVERLAY_SHADER_PATH="${OVERLAY_SPV}"
                            RT_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets" DLSS_SNIPPET_DIR=L"${DLSS_SNIPPET_DIR}")
 target_link_libraries(raytracer_gpu PRIVATE
   ${DLSS_SDK_DIR}/lib/Linux_x86_64/libnvsdk_ngx.a
-  ${VULKAN_LIB} ${SDL2_LIBRARIES} OpenMP::OpenMP_CXX dl pthread)
+  ${VULKAN_LIB} ${SDL2_LIBRARIES} Freetype::Freetype OpenMP::OpenMP_CXX dl pthread)
 
 # NGX busca el "snippet" de DLSS junto al ejecutable.
 add_custom_command(TARGET raytracer_gpu POST_BUILD
