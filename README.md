@@ -249,7 +249,7 @@ cmake -S . -B build && cmake --build build -j8
 
 Teclas: las mismas que la versión CPU (WASD, Q/E, flechas, ratón, 1–5, −/+, M, T, V, P), y además:
 **Espacio** recorre los modos de suavizado (DLSS / nativo / nativo + TAA / nativo + SSAA ×4),
-**N** cambia entre día y noche, **O** activa la oclusión ambiental y **H** despliega un panel flotante con todos los atajos y el
+**N** cambia entre día y noche, **O** activa la oclusión ambiental, **B** los mapas de normales del coche y **H** despliega un panel flotante con todos los atajos y el
 estado actual de cada opción. El título de la
 ventana muestra los tiempos de la GPU (TLAS, rayos, DLSS) medidos con timestamp queries.
 
@@ -380,6 +380,28 @@ texturas `.tga`), sigue en `assets/redcar/` y se puede poner con `--centro`.
   en el impacto, de cuántos texels hay por unidad de superficie en ese triángulo (precalculado)
   y del ángulo con que el rayo ve la superficie. Así las texturas no parpadean de lejos ni
   en los reflejos.
+
+### Mapas de normales
+
+Una textura cuyos texels no son colores sino **normales**: inclinan la superficie a escala
+de píxel sin añadir triángulos. Así el neumático tiene dibujo en la banda de rodadura, la
+tapicería tiene trama y la pintura tiene copos metálicos. Tecla **B** para compararlo.
+
+- Cada texel es una normal en el **espacio tangente** (x hacia donde crece u, y hacia donde
+  crece v, z hacia fuera). Para pasarla al mundo hace falta la base tangente-bitangente-normal
+  en cada punto: las tangentes vienen en el glTF (y si no, se calculan con cómo cambian las
+  UV sobre el triángulo) y se interpolan por esquina como las normales.
+- Cada textura tiene su propia **transformación de UV** (`KHR_texture_transform`): la
+  tapicería repite su mapa ×200, la pintura ×30. Las UV se guardan tal cual y cada material
+  lleva sus dos transformaciones (color y normales); el nivel de mip suma el log2 de cuánto
+  se repite la textura, y si está girada la base tangente se gira con ella.
+- Los mapas de normales van en un **segundo array de texturas lineal** (`UNORM`): si fueran
+  sRGB como los de color, la GPU "corregiría" las normales y saldrían torcidas.
+- **Pintura con barniz**: los copos están debajo del barniz, así que inclinan la luz difusa y
+  el brillo, pero el reflejo sale del barniz liso de encima. Si el reflejo también usa la
+  normal con copos, la pintura parece arena (fue lo primero que salió).
+
+![sin y con mapas de normales](capturas/gpu_mapas_normales.png)
 
 Pasar de 442 a 213.000 triángulos **no cambia el tiempo de los rayos** (~1.7–2 ms a
 960×540): el BLAS es un BVH, así que cada rayo hace ~log₂(n) pasos y no n, y lo recorren los
