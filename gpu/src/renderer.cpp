@@ -417,6 +417,36 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
         std::string err;
         grassMeshes[variant] = addMesh(patch, err);
     }
+    // Un cristal de cuarzo: prisma hexagonal de radio 1 (de y = -1 a 0.55) con punta piramidal
+    // hasta y = 1, en el espacio [-1, 1] como la caja (se coloca con la misma transformación).
+    // Caras planas: cada triángulo con su normal de cara, hacia fuera.
+    {
+        std::vector<Vec3> P;
+        std::vector<uint32_t> I;
+        auto tri = [&](Vec3 a, Vec3 b, Vec3 c) {
+            const Vec3 n = cross(b - a, c - a), centroid = (a + b + c) * (1.0f / 3.0f);
+            if (dot(n, centroid - Vec3(0, -0.1f, 0)) < 0.0f) std::swap(b, c); // que mire hacia fuera
+            const uint32_t i0 = uint32_t(P.size());
+            P.push_back(a);
+            P.push_back(b);
+            P.push_back(c);
+            I.insert(I.end(), {i0, i0 + 1, i0 + 2});
+        };
+        const Vec3 apex(0, 1, 0), bottom(0, -1, 0);
+        for (int i = 0; i < 6; ++i) {
+            const float a0 = float(i) * 1.0471976f, a1 = float(i + 1) * 1.0471976f;
+            const Vec3 b0(std::cos(a0), -1, std::sin(a0)), b1(std::cos(a1), -1, std::sin(a1));
+            const Vec3 t0(std::cos(a0), 0.55f, std::sin(a0)), t1(std::cos(a1), 0.55f, std::sin(a1));
+            tri(b0, b1, t1);
+            tri(b0, t1, t0);
+            tri(t0, t1, apex);
+            tri(b0, b1, bottom);
+        }
+        Mesh crystal;
+        crystal.setTriangles(std::move(P), std::move(I), {});
+        std::string err;
+        crystalMesh = addMesh(crystal, err);
+    }
     return true;
 }
 
@@ -827,7 +857,7 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     // material: 0 liso, 1 textura procedural, 2 mosaico, 3 materiales del .mtl (mallas).
     auto add = [&](const float m[3][4], const float prev[3][4], uint32_t kind, const Vec3& albedo, float refl,
                    uint32_t seed, float boundRadius, uint32_t material, const MeshGPU* mesh,
-                   bool glassPart = false) {
+                   bool glassPart = false, bool glassMask = false) {
         if (instances.size() >= kMaxObjects) return;
         const AccelStruct* blas = mesh ? (glassPart ? &mesh->glassBlas : &mesh->blas) : (kind == 2 ? &boxBlas : &sphereBlas);
         if (!blas->handle) return;
@@ -837,7 +867,7 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
         inst.instanceCustomIndex = i;
         // Las bombillas (0x02) y el cristal (0x04) no hacen sombra: los rayos de sombra y de
         // oclusión sólo miran 0x01 (ver el shader).
-        inst.mask = glassPart ? 0x04 : (kind == 3 ? 0x02 : 0x01);
+        inst.mask = (glassPart || glassMask) ? 0x04 : (kind == 3 ? 0x02 : 0x01);
         inst.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
         inst.accelerationStructureReference = blas->address;
         instances.push_back(inst);
@@ -882,12 +912,13 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
         boxTransform(Vec3(0, 0.5f * (kValleyTop + kValleyBottom), 0),
                      Vec3(kValleyHalf, 0.5f * (kValleyTop - kValleyBottom), kValleyHalf), m);
         add(m, m, 2, Vec3(0.92f, 0.93f, 0.95f), 0.12f, 0, 1e6f, 0, nullptr);
-        // Cuatro pilares de cristal aguamarina en las esquinas, girados 45°. material 4 =
-        // cristal (como el del coche: se ve a través y no hace sombra, máscara 0x04).
-        for (int i = 0; i < 4; ++i) {
+        // Cuatro cristales de cuarzo en las esquinas. material 4 = cristal sólido (refracta,
+        // ver el shader), con la máscara 0x04 del cristal: no hace sombra.
+        const MeshGPU* crystal = crystalMesh >= 0 ? &meshes[size_t(crystalMesh)] : nullptr;
+        for (int i = 0; crystal && i < 4; ++i) {
             const float sx = (i & 1) ? 1.0f : -1.0f, sz = (i & 2) ? 1.0f : -1.0f;
-            rotatedBox(Vec3(sx * 5.1f, kValleyTop + 1.4f, sz * 5.1f), Vec3(0.3f, 1.4f, 0.3f), 0.785f, 0.0f, m);
-            add(m, m, 2, Vec3(1, 1, 1), 0, 0xA0u + uint32_t(i), 1e6f, 4, nullptr, true);
+            rotatedBox(Vec3(sx * 5.1f, kValleyTop + 1.4f, sz * 5.1f), Vec3(0.38f, 1.4f, 0.38f), 0.3f * float(i), 0.0f, m);
+            add(m, m, 1, Vec3(1, 1, 1), 0, 0xA0u + uint32_t(i), 1.5f, 4, crystal, false, true);
         }
         // Racimos de cristales en las laderas: 3 por racimo, inclinados en distintas direcciones.
         for (int c = 0; c < 12; ++c) {
@@ -901,15 +932,15 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
                 const float ground = valleyHeight(cx + ox, cz + oz);
                 rotatedBox(Vec3(cx + ox, ground + hy * 0.75f, cz + oz), Vec3(w, hy, w), hash01(kj + 5) * 6.28f,
                            (hash01(kj + 6) - 0.5f) * 0.9f, m);
-                add(m, m, 2, Vec3(1, 1, 1), 0, kj, 1e6f, 4, nullptr, true);
+                if (crystal) add(m, m, 1, Vec3(1, 1, 1), 0, kj, hy * 1.2f, 4, crystal, false, true);
             }
         }
-        // Burbujas iridiscentes flotando, que suben y bajan despacio.
+        // Burbujas de jabón flotando cerca del suelo, que suben y bajan despacio.
         for (int b = 0; b < 18; ++b) {
             const uint32_t k = 0x9000u + uint32_t(b) * 8u;
-            const float r = 8.5f + hash01(k) * 32.0f, a = hash01(k + 1) * 6.2831853f, rad = 0.25f + 0.65f * hash01(k + 2);
+            const float r = 7.5f + hash01(k) * 22.0f, a = hash01(k + 1) * 6.2831853f, rad = 0.5f + 0.9f * hash01(k + 2);
             const float x = std::cos(a) * r, z = std::sin(a) * r, ph = hash01(k + 3) * 6.2831853f;
-            const float y0 = valleyHeight(x, z) + rad + 1.0f + hash01(k + 4) * 6.0f;
+            const float y0 = valleyHeight(x, z) + rad + 0.25f + hash01(k + 4) * 2.2f;
             Sphere sb{Vec3(x, y0 + 0.35f * std::sin(0.6f * t + ph), z), rad, Vec3(1, 1, 1), 0};
             Sphere sp{Vec3(x, y0 + 0.35f * std::sin(0.6f * pt + ph), z), rad, Vec3(1, 1, 1), 0};
             sphereTransform(sb, m);
