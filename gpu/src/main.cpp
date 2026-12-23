@@ -128,6 +128,7 @@ int main(int argc, char** argv) {
     bool running = true, paused = false, sea = true, reset = true, night = true;
     bool helpOpen = false; // panel de atajos: plegado (sólo una etiqueta) o desplegado
     bool ao = true;
+    bool normalMaps = true; // B: mapas de normales del coche
     float t = 0.0f;
     int frame = 0;
     auto last = std::chrono::steady_clock::now();
@@ -147,6 +148,7 @@ int main(int argc, char** argv) {
             else if (k == SDLK_m) { sea = !sea; reset = true; }
             else if (k == SDLK_n) { night = !night; reset = true; }
             else if (k == SDLK_o) ao = !ao;
+            else if (k == SDLK_b) normalMaps = !normalMaps;
             else if (k == SDLK_h) helpOpen = !helpOpen;
             else if (k == SDLK_t) {
                 float r = gridTeapots();
@@ -193,6 +195,7 @@ int main(int argc, char** argv) {
         in.samplesPerPixel = aa == AaMode::NativeSsaa4 ? 4 : 1;
         in.night = night;
         in.ambientOcclusion = ao;
+        in.normalMaps = normalMaps;
         in.frameIndex = frame;
         ++frame;
 
@@ -214,6 +217,7 @@ int main(int argc, char** argv) {
                                     {"− / +", "resolución", res},
                                     {"N", "día / noche", night ? "noche" : "día"},
                                     {"O", "oclusión ambiental", ao ? "sí" : "no"},
+                                    {"B", "mapas de normales del coche", normalMaps ? "sí" : "no"},
                                     {"M", "mar / tablero", sea ? "mar" : "tablero"},
                                     {"T", "teteras", tp},
                                     {"V", "visión", vd},

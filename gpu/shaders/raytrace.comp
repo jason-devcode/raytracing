@@ -39,11 +39,17 @@ struct TriInfo {
 layout(std430, set = 0, binding = 8) readonly buffer TriInfos { TriInfo triInfo[]; };
 struct Material {
     vec4 kdLayer; // rgb = color difuso (Kd), w = capa en el array de texturas (-1 = sin textura)
-    vec4 params;  // x = reflectividad
+    vec4 params;  // x = reflectividad, y = capa del mapa de normales (-1 = no tiene), z = su intensidad,
+                  // w = barniz (1: los reflejos usan la normal sin el mapa)
     vec4 emission; // rgb = luz que emite (faros, pilotos)
+    vec4 baseU, baseV;     // UV de la textura de color: u' = dot(baseU.xyz, (u, v, 1)), v' igual
+    vec4 normalU, normalV; // UV del mapa de normales (cada textura se repite a su manera)
 };
 layout(std430, set = 0, binding = 9) readonly buffer Materials { Material materials[]; };
 layout(set = 0, binding = 10) uniform sampler2DArray textures;
+// Tangente (xyz) y signo de la bitangente (w) de cada esquina: la base del mapa de normales.
+layout(std430, set = 0, binding = 11) readonly buffer CornerTangents { vec4 cornerTangents[]; };
+layout(set = 0, binding = 12) uniform sampler2DArray normalMaps; // lineales, no sRGB
 
 layout(std140, set = 0, binding = 5) uniform Frame {
     vec4 camPos;    // w = tan(fov/2)
@@ -59,7 +65,7 @@ layout(std140, set = 0, binding = 5) uniform Frame {
     vec4 p1;        // x = amplitud del mar (0 = tablero), y = near, z = far, w = oclusión ambiental (0/1)
     ivec4 size;     // x, y = resolución de render, z = rayos por píxel, w = número de fotograma
     vec4 sunColor;  // rgb = luz del sol (de día) o de la luna (de noche); w = noche (0..1)
-    ivec4 lightInfo;      // x = número de luces puntuales
+    ivec4 lightInfo;      // x = número de luces puntuales, y = mapas de normales (0/1)
     vec4 lightPos[16];    // xyz = posición, w = radio de la bombilla
     vec4 lightColor[16];  // rgb = color x intensidad, w = alcance
 } F;
@@ -143,6 +149,9 @@ struct Hit {
     int tri;     // triángulo en los arrays globales (mallas)
     float scale; // escala objeto -> mundo (para pasar el ray cone a espacio del objeto)
     vec3 emission; // luz propia de la superficie (faros)
+    vec4 tangent;  // tangente en el mundo (xyz) y signo de la bitangente (w); mallas
+    vec3 nRefl;    // normal para el reflejo (la del barniz en la pintura); si no, la misma que n
+    bool coat;     // hay barniz: reflejar con nRefl
 };
 
 Hit intersectScene(vec3 ro, vec3 rd, float travelled) {
@@ -150,6 +159,7 @@ Hit intersectScene(vec3 ro, vec3 rd, float travelled) {
     h.t = INF;
     h.kind = -3;
     h.emission = vec3(0);
+    h.coat = false;
     h.obj = -1;
     float tw;
     bool water = intersectWater(ro, rd, INF, travelled, F.sunTime.w, F.p1.x, tw);
@@ -193,6 +203,8 @@ Hit intersectScene(vec3 ro, vec3 rd, float travelled) {
             if (dot(nObj, nObj) < 1e-12) nObj = vec3(0, 1, 0);
             h.n = normalize(mat3(M) * nObj); // escala uniforme: no hace falta la inversa traspuesta
             h.uv = cornerUVs[3 * tri] * w.x + cornerUVs[3 * tri + 1] * w.y + cornerUVs[3 * tri + 2] * w.z;
+            vec4 tg = cornerTangents[3 * tri] * w.x + cornerTangents[3 * tri + 1] * w.y + cornerTangents[3 * tri + 2] * w.z;
+            h.tangent = vec4(mat3(M) * tg.xyz, cornerTangents[3 * tri].w);
             h.tri = tri;
             h.scale = length(M[0]);
         }
@@ -370,11 +382,20 @@ vec3 lighting(Hit h, vec3 p, vec3 rd, float ao) {
     return col;
 }
 
-// Material de un .mtl: color difuso por la textura, que se lee con el nivel de mip que
-// corresponde al tamaño del ray cone (Ray Tracing Gems, cap. 20):
+// Material de una malla (.mtl o glTF): color, reflectividad y emisión, la textura de color
+// y el mapa de normales.
+//
+// El nivel de mip sale del tamaño del ray cone (Ray Tracing Gems, cap. 20):
 //   nivel = base del triángulo + log2(ancho del cono en el objeto) - log2(|cos| del ángulo)
-// La base, 0.5·log2(área UV / área del triángulo) + 0.5·log2(texels de la textura), dice
-// cuántos texels caben en una unidad de superficie.
+//           + 0.5·log2(texels de la textura) + 0.5·log2(cuánto se repite la textura)
+// La base, 0.5·log2(área UV / área del triángulo), dice cuánta UV cabe en una unidad de
+// superficie; el último término es el determinante de la transformación de UV del material
+// (una textura repetida x30 tiene 30 veces más texels por unidad en cada eje).
+float textureLodFor(float coneTerm, vec2 texSize, vec4 tu, vec4 tv) {
+    float det = abs(tu.x * tv.y - tu.y * tv.x);
+    return coneTerm + 0.5 * log2(texSize.x * texSize.y * max(det, 1e-12));
+}
+
 void shadeMeshMaterial(inout Hit h, vec3 rd, float coneWidth) {
     TriInfo ti = triInfo[h.tri];
     if (ti.material < 0) return;
@@ -382,11 +403,40 @@ void shadeMeshMaterial(inout Hit h, vec3 rd, float coneWidth) {
     h.albedo = m.kdLayer.rgb;
     h.refl = m.params.x;
     h.emission = m.emission.rgb;
+    float cosT = max(abs(dot(h.n, rd)), 0.05);
+    float coneTerm = ti.lodBase + log2(max(coneWidth, 1e-7) / h.scale) - log2(cosT);
+    vec3 uv1 = vec3(h.uv, 1.0);
     if (m.kdLayer.w >= 0.0) {
-        vec2 ts = vec2(textureSize(textures, 0).xy);
-        float cosT = max(abs(dot(h.n, rd)), 0.05);
-        float lod = ti.lodBase + 0.5 * log2(ts.x * ts.y) + log2(max(coneWidth, 1e-7) / h.scale) - log2(cosT);
-        h.albedo *= textureLod(textures, vec3(h.uv, m.kdLayer.w), lod).rgb;
+        vec2 uv = vec2(dot(m.baseU.xyz, uv1), dot(m.baseV.xyz, uv1));
+        float lod = textureLodFor(coneTerm, vec2(textureSize(textures, 0).xy), m.baseU, m.baseV);
+        h.albedo *= textureLod(textures, vec3(uv, m.kdLayer.w), lod).rgb;
+    }
+    if (m.params.y >= 0.0 && F.lightInfo.y != 0) {
+        // Mapa de normales: cada texel es una normal en el "espacio tangente" de la superficie
+        // (x hacia donde crece u, y hacia donde crece v, z hacia fuera). Con la tangente T, la
+        // bitangente B y la normal N se pasa al mundo: n = x·T + y·B + z·N.
+        vec2 uv = vec2(dot(m.normalU.xyz, uv1), dot(m.normalV.xyz, uv1));
+        float lod = textureLodFor(coneTerm, vec2(textureSize(normalMaps, 0).xy), m.normalU, m.normalV);
+        vec3 tn = textureLod(normalMaps, vec3(uv, m.params.y), lod).xyz * 2.0 - 1.0;
+        tn.xy *= m.params.z;
+        vec3 N = h.n;
+        vec3 T = h.tangent.xyz - N * dot(N, h.tangent.xyz);
+        if (dot(T, T) > 1e-12) {
+            T = normalize(T);
+            vec3 B = cross(N, T) * h.tangent.w;
+            // Si la textura está girada o estirada (transformación de UV), los ejes x e y del
+            // texel ya no son T y B: son [T B] · inversa(A).
+            mat2 Ai = inverse(mat2(m.normalU.x, m.normalV.x, m.normalU.y, m.normalV.y));
+            vec3 T2 = T * Ai[0].x + B * Ai[0].y, B2 = T * Ai[1].x + B * Ai[1].y;
+            vec3 n = normalize(tn.x * normalize(T2) + tn.y * normalize(B2) + tn.z * N);
+            // Con la normal muy inclinada el reflejo podría apuntar hacia dentro: se queda la
+            // de la geometría.
+            if (dot(n, N) > 0.1) {
+                h.coat = m.params.w > 0.5;
+                h.nRefl = N;
+                h.n = n;
+            }
+        }
     }
 }
 
@@ -436,7 +486,7 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
         if (h.refl < 0.01) break;
         if (h.kind == 0 || h.kind == 1) coneSpread += 2.0 * coneWidth / h.radius; // espejo convexo: el cono se abre
         ro = p;
-        rd = reflect(rd, h.n);
+        rd = reflect(rd, h.coat ? h.nRefl : h.n);
     }
     return result;
 }

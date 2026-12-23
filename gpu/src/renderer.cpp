@@ -13,7 +13,7 @@
 #endif
 
 static constexpr uint32_t kMaxObjects = 1u << 18;
-static constexpr int kMaterialFloats = 12; // "struct Material" del shader: 3 vec4
+static constexpr int kMaterialFloats = 28; // "struct Material" del shader: 7 vec4
 
 // Mismo formato que "struct Obj" del shader (std430).
 struct ObjGPU {
@@ -134,7 +134,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
 
     // Descriptores: TLAS, 3 imágenes de salida, objetos, parámetros del fotograma, y los datos
     // de las mallas: normales y UVs por esquina, info por triángulo, materiales y texturas.
-    constexpr uint32_t kBindings = 11;
+    constexpr uint32_t kBindings = 13;
     VkDescriptorSetLayoutBinding b[kBindings]{};
     const VkDescriptorType types[kBindings] = {
         VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
@@ -142,6 +142,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER};
     for (uint32_t i = 0; i < kBindings; ++i) {
         b[i].binding = i;
@@ -156,7 +157,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
 
     VkDescriptorPoolSize sizes[5] = {{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 4},
                                      {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 12},
-                                     {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 16},
+                                     {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 20},
                                      {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4},
                                      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4}};
     VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
@@ -252,18 +253,25 @@ void GpuRenderer::writeMeshDescriptors() {
                                         {cornerUVBuf.buffer, 0, VK_WHOLE_SIZE},
                                         {triInfoBuf.buffer, 0, VK_WHOLE_SIZE},
                                         {materialBuf.buffer, 0, VK_WHOLE_SIZE}};
-        VkDescriptorImageInfo ii{sampler, texView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        VkWriteDescriptorSet wr[5]{};
-        for (int i = 0; i < 5; ++i) {
+        VkDescriptorBufferInfo ti{cornerTangentBuf.buffer, 0, VK_WHOLE_SIZE};
+        VkDescriptorImageInfo ii[2] = {{sampler, colorTex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+                                       {sampler, normalTex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+        // Bindings 6..12: normales, UVs, info de triángulos, materiales, texturas de color,
+        // tangentes, mapas de normales.
+        VkWriteDescriptorSet wr[7]{};
+        for (int i = 0; i < 7; ++i) {
             wr[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             wr[i].dstSet = s.set;
             wr[i].dstBinding = uint32_t(6 + i);
             wr[i].descriptorCount = 1;
-            wr[i].descriptorType = i < 4 ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-            if (i < 4) wr[i].pBufferInfo = &bi[i];
-            else wr[i].pImageInfo = &ii;
+            const bool image = i == 4 || i == 6;
+            wr[i].descriptorType = image ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         }
-        vkUpdateDescriptorSets(vk->device, 5, wr, 0, nullptr);
+        for (int i = 0; i < 4; ++i) wr[i].pBufferInfo = &bi[i];
+        wr[4].pImageInfo = &ii[0];
+        wr[5].pBufferInfo = &ti;
+        wr[6].pImageInfo = &ii[1];
+        vkUpdateDescriptorSets(vk->device, 7, wr, 0, nullptr);
     }
 }
 
@@ -314,9 +322,26 @@ int GpuRenderer::addMesh(const Mesh& mesh, std::string& error) {
                 error += m.name + ": " + e + "\n"; // sin textura: se queda con su color difuso
             }
         }
-        const float mat[kMaterialFloats] = {m.kd.x,       m.kd.y,       m.kd.z,       layer,
-                                            m.reflectivity, 0,          0,            0,
-                                            m.emission.x, m.emission.y, m.emission.z, 0};
+        float normalLayer = -1.0f;
+        if (!m.normalTextureData.empty() && m.normalScale != 0.0f) {
+            RgbaImage img;
+            std::string e;
+            if (decodePng(m.normalTextureData.data(), m.normalTextureData.size(), img, e)) {
+                normalLayer = float(normalMaps.size());
+                normalMaps.push_back(std::move(img));
+            } else {
+                error += m.name + " (normales): " + e + "\n";
+            }
+        }
+        const float* bu = m.baseUV;
+        const float* nu = m.normalUV;
+        const float mat[kMaterialFloats] = {m.kd.x, m.kd.y, m.kd.z, layer,
+                                            m.reflectivity, normalLayer, m.normalScale, m.clearcoat ? 1.0f : 0.0f,
+                                            m.emission.x, m.emission.y, m.emission.z, 0,
+                                            bu[0], bu[1], bu[2], 0,
+                                            bu[3], bu[4], bu[5], 0,
+                                            nu[0], nu[1], nu[2], 0,
+                                            nu[3], nu[4], nu[5], 0};
         allMaterials.insert(allMaterials.end(), mat, mat + kMaterialFloats);
     }
     // Por esquina: normal y UV. Por triángulo: material, y cuánto mide su textura respecto a
@@ -328,6 +353,8 @@ int GpuRenderer::addMesh(const Mesh& mesh, std::string& error) {
         allNormals.insert(allNormals.end(), n, n + 4);
     }
     allUVs.insert(allUVs.end(), UV.begin(), UV.end());
+    const auto& TG = mesh.cornerTangents();
+    allTangents.insert(allTangents.end(), TG.begin(), TG.end());
     const auto& TM = mesh.triangleMaterials();
     for (size_t t = 0; t < TM.size(); ++t) {
         allTriMat.push_back(TM[t] >= 0 ? firstMat + TM[t] : -1);
@@ -344,7 +371,8 @@ int GpuRenderer::addMesh(const Mesh& mesh, std::string& error) {
 
 void GpuRenderer::uploadMeshData() {
     vkDeviceWaitIdle(vk->device);
-    for (Buffer* b : {&cornerNormalBuf, &cornerUVBuf, &triInfoBuf, &materialBuf}) vk->destroyBuffer(*b);
+    for (Buffer* b : {&cornerNormalBuf, &cornerUVBuf, &triInfoBuf, &materialBuf, &cornerTangentBuf})
+        vk->destroyBuffer(*b);
     // Info por triángulo, intercalada: (material, base del mip).
     std::vector<uint32_t> tri(allTriMat.size() * 2);
     for (size_t t = 0; t < allTriMat.size(); ++t) {
@@ -360,7 +388,9 @@ void GpuRenderer::uploadMeshData() {
     make(cornerUVBuf, allUVs.data(), allUVs.size() * 4);
     make(triInfoBuf, tri.data(), tri.size() * 4);
     make(materialBuf, allMaterials.data(), allMaterials.size() * 4);
-    uploadTextures();
+    make(cornerTangentBuf, allTangents.data(), allTangents.size() * 4);
+    uploadTextureArray(textures, true, colorTex);
+    uploadTextureArray(normalMaps, false, normalTex);
     writeMeshDescriptors();
 }
 
@@ -380,10 +410,17 @@ static uint8_t linearToSrgb(float x) {
 // shader elige la textura con un número, sin tener que cambiar de descriptor. Todas las capas
 // tienen que medir lo mismo, así que las más pequeñas se reescalan a la mayor. Cada capa lleva
 // su cadena de mipmaps, calculada aquí en la CPU.
-void GpuRenderer::uploadTextures() {
-    if (texView) vkDestroyImageView(vk->device, texView, nullptr);
-    if (texImage) vkDestroyImage(vk->device, texImage, nullptr);
-    if (texMemory) vkFreeMemory(vk->device, texMemory, nullptr);
+void GpuRenderer::destroyTextureArray(TexArray& t) {
+    if (t.view) vkDestroyImageView(vk->device, t.view, nullptr);
+    if (t.image) vkDestroyImage(vk->device, t.image, nullptr);
+    if (t.memory) vkFreeMemory(vk->device, t.memory, nullptr);
+    t = TexArray{};
+}
+
+void GpuRenderer::uploadTextureArray(const std::vector<RgbaImage>& textures, bool srgb, TexArray& out) {
+    destroyTextureArray(out);
+    // Sin texturas, una capa de 1x1: blanca (color) o "normal sin tocar" (0.5, 0.5, 1).
+    const float empty[4] = {srgb ? 1.0f : 0.5f, srgb ? 1.0f : 0.5f, 1.0f, 1.0f};
 
     uint32_t W = 1, H = 1;
     for (const RgbaImage& t : textures) {
@@ -398,15 +435,29 @@ void GpuRenderer::uploadTextures() {
     std::vector<VkBufferImageCopy> regions;
     for (uint32_t l = 0; l < layers; ++l) {
         // Nivel 0, en lineal (si no hay texturas, una capa blanca de 1x1).
-        std::vector<float> lin(size_t(W) * H * 4, 1.0f);
+        std::vector<float> lin(size_t(W) * H * 4);
+        for (size_t i = 0; i < size_t(W) * H; ++i)
+            for (int c = 0; c < 4; ++c) lin[4 * i + c] = empty[c];
         if (l < textures.size()) {
+            // Reescalar a W x H con interpolación bilineal, repitiendo la textura en los bordes
+            // (casi todas se usan en mosaico).
             const RgbaImage& t = textures[l];
+            auto texel = [&](int x, int y, int c) {
+                x = ((x % int(t.width)) + int(t.width)) % int(t.width);
+                y = ((y % int(t.height)) + int(t.height)) % int(t.height);
+                uint8_t v = t.pixels[4 * (size_t(y) * t.width + size_t(x)) + size_t(c)];
+                return (srgb && c < 3) ? srgbToLinear(v) : v / 255.0f;
+            };
             for (uint32_t y = 0; y < H; ++y)
                 for (uint32_t x = 0; x < W; ++x) {
-                    const uint8_t* p = &t.pixels[4 * (size_t(y * t.height / H) * t.width + x * t.width / W)];
+                    const float fx = (x + 0.5f) * float(t.width) / float(W) - 0.5f;
+                    const float fy = (y + 0.5f) * float(t.height) / float(H) - 0.5f;
+                    const int x0 = int(std::floor(fx)), y0 = int(std::floor(fy));
+                    const float ax = fx - float(x0), ay = fy - float(y0);
                     float* q = &lin[4 * (size_t(y) * W + x)];
-                    for (int c = 0; c < 3; ++c) q[c] = srgbToLinear(p[c]);
-                    q[3] = p[3] / 255.0f;
+                    for (int c = 0; c < 4; ++c)
+                        q[c] = (texel(x0, y0, c) * (1 - ax) + texel(x0 + 1, y0, c) * ax) * (1 - ay) +
+                               (texel(x0, y0 + 1, c) * (1 - ax) + texel(x0 + 1, y0 + 1, c) * ax) * ay;
                 }
         }
         uint32_t w = W, h = H;
@@ -417,7 +468,9 @@ void GpuRenderer::uploadTextures() {
             r.imageExtent = {w, h, 1};
             regions.push_back(r);
             for (size_t i = 0; i < size_t(w) * h; ++i) {
-                for (int c = 0; c < 3; ++c) data.push_back(linearToSrgb(lin[4 * i + c]));
+                for (int c = 0; c < 3; ++c)
+                    data.push_back(srgb ? linearToSrgb(lin[4 * i + c])
+                                        : uint8_t(std::lround(std::clamp(lin[4 * i + c], 0.0f, 1.0f) * 255.0f)));
                 data.push_back(uint8_t(std::lround(std::clamp(lin[4 * i + 3], 0.0f, 1.0f) * 255.0f)));
             }
             // Siguiente nivel: media de cada bloque de 2x2.
@@ -439,27 +492,27 @@ void GpuRenderer::uploadTextures() {
 
     VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ci.imageType = VK_IMAGE_TYPE_2D;
-    ci.format = VK_FORMAT_R8G8B8A8_SRGB; // la GPU pasa a lineal al leer
+    ci.format = srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
     ci.extent = {W, H, 1};
     ci.mipLevels = mips;
     ci.arrayLayers = layers;
     ci.samples = VK_SAMPLE_COUNT_1_BIT;
     ci.tiling = VK_IMAGE_TILING_OPTIMAL;
     ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    VK_CHECK(vkCreateImage(vk->device, &ci, nullptr, &texImage));
+    VK_CHECK(vkCreateImage(vk->device, &ci, nullptr, &out.image));
     VkMemoryRequirements req;
-    vkGetImageMemoryRequirements(vk->device, texImage, &req);
+    vkGetImageMemoryRequirements(vk->device, out.image, &req);
     VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     ai.allocationSize = req.size;
     ai.memoryTypeIndex = vk->findMemoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    VK_CHECK(vkAllocateMemory(vk->device, &ai, nullptr, &texMemory));
-    VK_CHECK(vkBindImageMemory(vk->device, texImage, texMemory, 0));
+    VK_CHECK(vkAllocateMemory(vk->device, &ai, nullptr, &out.memory));
+    VK_CHECK(vkBindImageMemory(vk->device, out.image, out.memory, 0));
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-    vi.image = texImage;
+    vi.image = out.image;
     vi.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
     vi.format = ci.format;
     vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, mips, 0, layers};
-    VK_CHECK(vkCreateImageView(vk->device, &vi, nullptr, &texView));
+    VK_CHECK(vkCreateImageView(vk->device, &vi, nullptr, &out.view));
 
     // Copiar desde un buffer intermedio visible por la CPU.
     Buffer staging = vk->createBuffer(data.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
@@ -467,14 +520,14 @@ void GpuRenderer::uploadTextures() {
     VkCommandBuffer cmd = vk->beginOneShot();
     VkImageMemoryBarrier ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    ib.image = texImage;
+    ib.image = out.image;
     ib.subresourceRange = vi.subresourceRange;
     ib.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     ib.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     ib.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
                          nullptr, 1, &ib);
-    vkCmdCopyBufferToImage(cmd, staging.buffer, texImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+    vkCmdCopyBufferToImage(cmd, staging.buffer, out.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                            uint32_t(regions.size()), regions.data());
     ib.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     ib.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -686,6 +739,7 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     u.size[2] = in.samplesPerPixel;
     u.size[3] = in.frameIndex;
     u.p1[3] = in.ambientOcclusion ? 1.0f : 0.0f;
+    u.lightInfo[1] = in.normalMaps ? 1 : 0;
     std::memcpy(s.ubo.mapped, &u, sizeof u);
 
     // 3) Construir el TLAS y esperar a que termine antes de trazar.
@@ -753,10 +807,10 @@ void GpuRenderer::destroy() {
         vk->destroyBuffer(g.indices);
     }
     meshes.clear();
-    for (Buffer* b : {&cornerNormalBuf, &cornerUVBuf, &triInfoBuf, &materialBuf}) vk->destroyBuffer(*b);
-    vkDestroyImageView(vk->device, texView, nullptr);
-    vkDestroyImage(vk->device, texImage, nullptr);
-    vkFreeMemory(vk->device, texMemory, nullptr);
+    for (Buffer* b : {&cornerNormalBuf, &cornerUVBuf, &triInfoBuf, &materialBuf, &cornerTangentBuf})
+        vk->destroyBuffer(*b);
+    destroyTextureArray(colorTex);
+    destroyTextureArray(normalTex);
     vkDestroySampler(vk->device, sampler, nullptr);
     vkDestroyQueryPool(vk->device, queries, nullptr);
     vkDestroyPipeline(vk->device, pipeline, nullptr);

@@ -18,6 +18,7 @@ struct FrameInput {
     bool night = true;       // noche: luna, estrellas y poca luz ambiente
     bool platform = true;    // plataforma de mosaico con farolas en el centro (sustituye a la plaza)
     bool ambientOcclusion = true; // oclusión ambiental trazada (RTAO)
+    bool normalMaps = true;       // mapas de normales de las mallas (el coche)
     int frameIndex = 0;      // para que los rayos de AO cambien de dirección en cada fotograma
 };
 
@@ -82,7 +83,15 @@ private:
     };
     int addMesh(const Mesh& mesh, std::string& error);
     void uploadMeshData();     // arrays globales + texturas -> GPU
-    void uploadTextures();
+    // Un array de texturas en la GPU: todas las capas del mismo tamaño, con sus mipmaps.
+    struct TexArray {
+        VkImage image = VK_NULL_HANDLE;
+        VkImageView view = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+    };
+    // srgb: color (la GPU pasa a lineal al leer). Si no, datos (mapas de normales) tal cual.
+    void uploadTextureArray(const std::vector<RgbaImage>& images, bool srgb, TexArray& out);
+    void destroyTextureArray(TexArray& t);
     void writeMeshDescriptors();
 
     VkContext* vk = nullptr;
@@ -94,14 +103,13 @@ private:
     std::vector<MeshGPU> meshes;
     int teapotMesh = -1, centerMesh = -1;
     // Por esquina: normal (xyz, 0) y UV. Por triángulo: material y base del nivel de mip.
-    // Por material: color difuso + capa de textura (-1 = sin textura), reflectividad y emisión.
-    std::vector<float> allNormals, allUVs, allTriLod, allMaterials;
+    // Por material: color difuso + capa de textura (-1 = sin textura), reflectividad, emisión,
+    // mapa de normales y las transformaciones de UV de cada textura.
+    std::vector<float> allNormals, allTangents, allUVs, allTriLod, allMaterials;
     std::vector<int32_t> allTriMat;
-    std::vector<RgbaImage> textures;
-    Buffer cornerNormalBuf, cornerUVBuf, triInfoBuf, materialBuf;
-    VkImage texImage = VK_NULL_HANDLE;
-    VkImageView texView = VK_NULL_HANDLE;
-    VkDeviceMemory texMemory = VK_NULL_HANDLE;
+    std::vector<RgbaImage> textures, normalMaps;
+    Buffer cornerNormalBuf, cornerUVBuf, triInfoBuf, materialBuf, cornerTangentBuf;
+    TexArray colorTex, normalTex;
     VkSampler sampler = VK_NULL_HANDLE;
     std::vector<GridObject> gridNow;
     std::vector<PointLight> lights;
