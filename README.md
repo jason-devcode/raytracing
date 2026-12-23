@@ -1,4 +1,12 @@
-# Raytracer por CPU + DLSS
+# Raytracer + DLSS: versión CPU y versión GPU
+
+Dos versiones del mismo mundo (mar con olas, esferas y teteras texturizadas, mundo
+infinito, DLSS):
+
+- **Versión 1 — CPU** (`raytracer`, etiqueta `v1-cpu`): todo el trazado de rayos en la
+  CPU (SIMD + OpenMP); la GPU sólo hace DLSS.
+- **Versión 2 — GPU** (`raytracer_gpu`, carpeta `gpu/`): todo en la GPU con los RT cores
+  (Vulkan ray query); DLSS lee directamente las imágenes del shader. Ver más abajo.
 
 Un raytracer escrito a mano en C++ que renderiza en la CPU a baja resolución.
 DLSS, ejecutado en la GPU NVIDIA, lo reescala a la resolución de salida.
@@ -222,3 +230,63 @@ el raytracer escala ×2.4 con 8 hilos.
 - PSNR frente a la referencia de 16 muestras/píxel:
   - escena quieta: bilineal 23.5 dB, DLSS 33.3 dB.
   - escena animada: bilineal 23.4 dB, DLSS 30.2 dB.
+
+---
+
+# Versión 2: raytracer por GPU (`gpu/`)
+
+El mismo mundo, renderizado por completo en la GPU con los RT cores de la RTX:
+
+```bash
+cmake -S . -B build && cmake --build build -j8
+./build/gpu/raytracer_gpu              # con vsync
+./build/gpu/raytracer_gpu --no-vsync   # para medir el rendimiento real
+```
+
+Teclas: las mismas que la versión CPU (WASD, Q/E, flechas, ratón, 1–5, −/+, M, T, V, P), y
+**Espacio** cambia entre DLSS y render **nativo** a resolución completa. El título de la
+ventana muestra los tiempos de la GPU (TLAS, rayos, DLSS) medidos con timestamp queries.
+
+```
+gpu/src/vk_context.*   Vulkan: dispositivo con ray tracing, ventana y swapchain
+gpu/src/accel.*        estructuras de aceleración: BLAS (esfera, tetera) y TLAS
+gpu/src/renderer.*     instancias de cada fotograma + compute shader
+gpu/src/dlss_gpu.*     DLSS sobre las imágenes de la GPU
+gpu/shaders/raytrace.comp  el raytracer: un hilo por píxel, ray query
+gpu/shaders/common.glsl    mar, cielo, tablero (traducidos de la versión CPU)
+gpu/shaders/textures.glsl  texturas procedurales (traducidas de src/textures.h)
+```
+
+## Cómo funciona
+
+- **Ray query en un compute shader**: cada hilo es un píxel y hace lo mismo que
+  `renderPixel()` de la CPU (jitter, 3 rebotes, sombras, niebla, motion vectors,
+  profundidad), pero la búsqueda del objeto más cercano la hacen los RT cores.
+- **BLAS**: uno con una caja para la esfera unidad (geometría procedural: el shader calcula
+  la intersección exacta) y uno de triángulos para la tetera. Se construyen una vez.
+- **TLAS**: se reconstruye cada fotograma con todas las instancias (plaza + mundo infinito
+  dentro de la distancia de visión), porque todo se mece con las olas. Es el mismo esquema
+  de dos niveles que la rejilla + BVH de la versión CPU, ahora en hardware.
+- **El mundo es el mismo**: la escena, la cámara, las olas y los objetos de cada casilla
+  vienen del código de la versión CPU (`Scene::at`, `collectGridObjects`). El mar (pasos
+  seguros + regula falsi) y las texturas están traducidos a GLSL con las mismas constantes.
+- **DLSS sin pasar por la CPU**: el shader escribe color, profundidad y motion vectors en
+  imágenes de la GPU; DLSS las lee de ahí y su salida se copia a la swapchain.
+
+## Rendimiento (RTX 3060 Laptop, 1920×1080, sin vsync)
+
+| Modo | Instancias | TLAS | Rayos | DLSS | fps |
+|---|---|---|---|---|---|
+| DLSS Performance (960×540) | 985 | 0.2 ms | 0.5 ms | ~3.5 ms | ~215 |
+| DLSS Performance (960×540) | 16.162 | 0.9 ms | 0.6 ms | ~3.5 ms | ~190 |
+| DLSS Ultra Performance (640×360) | 16.162 | 0.9 ms | 0.3 ms | ~2.5 ms | ~240 |
+| **Nativo 1920×1080** | 16.162 | 0.9 ms | ~1.8 ms | — | **~320** |
+
+Comparado con la versión CPU (a la que DLSS salvaba: ~15–25 ms de raytracer a 960×540), los
+RT cores trazan los rayos en ~0.5 ms. Tanto, que **en esta escena DLSS cuesta más que el
+propio ray tracing** y el render nativo a 1080p es más rápido. DLSS compensa cuando cada
+rayo es caro (más rebotes, iluminación global, escenas más pesadas), no aquí.
+
+La CPU sigue generando la lista de instancias (~3 ms con 16.000 objetos); con distancias
+de visión enormes eso sería el siguiente cuello de botella (se podría generar en un compute
+shader).
