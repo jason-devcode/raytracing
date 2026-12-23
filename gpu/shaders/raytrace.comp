@@ -53,9 +53,13 @@ layout(set = 0, binding = 12) uniform sampler2DArray normalMaps; // lineales, no
 // ReSTIR: el reservorio de cada píxel. a = (luz elegida, W, M, -), b = (normal, distancia a la
 // cámara) del punto, para saber si el reservorio de un píxel vecino sirve aquí. Se lee el del
 // fotograma anterior y se escribe el de este.
+//
+// gi: la luz indirecta acumulada en este punto (rgb) y cuántos fotogramas resume (w), para la
+// iluminación global (ver indirectLight); usa la misma normal y distancia (b) para reproyectar.
 struct Reservoir {
     vec4 a;
     vec4 b;
+    vec4 gi;
 };
 layout(std430, set = 0, binding = 13) readonly buffer PrevReservoirs { Reservoir prevRes[]; };
 layout(std430, set = 0, binding = 14) writeonly buffer CurReservoirs { Reservoir curRes[]; };
@@ -573,7 +577,10 @@ void restirLights(Hit h, vec3 p, vec3 rd, float weight, ivec2 pix, bool reuse, u
     const float sumP = wSum; // p̂ de todas las luces juntas, sin sombra
     // Ninguna luz llega aquí (lejos de la plataforma): no hay nada que estimar ni que reusar.
     if (wSum * weight <= kInvisible) {
-        if (reuse) curRes[pix.y * F.size.x + pix.x] = Reservoir(vec4(-1, 0, 0, 0), vec4(h.n, camDist));
+        if (reuse) {
+            curRes[pix.y * F.size.x + pix.x].a = vec4(-1, 0, 0, 0);
+            curRes[pix.y * F.size.x + pix.x].b = vec4(h.n, camDist);
+        }
         diffuse += allDif;
         col += allSpec;
         return;
@@ -628,7 +635,10 @@ void restirLights(Hit h, vec3 p, vec3 rd, float weight, ivec2 pix, bool reuse, u
     diffuse += allDif;
     col += allSpec;
     if (reuse)
-        curRes[pix.y * F.size.x + pix.x] = Reservoir(vec4(float(y), W, min(M, kRestirMaxM), 0.0), vec4(h.n, camDist));
+    {
+        curRes[pix.y * F.size.x + pix.x].a = vec4(float(y), W, min(M, kRestirMaxM), 0.0);
+        curRes[pix.y * F.size.x + pix.x].b = vec4(h.n, camDist);
+    }
 }
 
 // Material de una malla (.mtl o glTF): color, reflectividad y emisión, la textura de color
@@ -740,6 +750,74 @@ vec3 shadeOnce(vec3 ro, vec3 rd, float travelled, float coneWidth, float weight,
     return mix(c, fogColor(rd), fog);
 }
 
+// ---------------------------------------------------------------- iluminación global
+//
+// Un rebote difuso: desde el primer punto que ve la cámara salen kGiRays rayos en direcciones
+// al azar repartidas como la luz difusa (más hacia la normal). Si chocan con algo (el suelo al
+// sol, una columna, la pared que ilumina una lámpara), traen la luz directa de ese punto por
+// su color: la luz que rebota. Si escapan, traen la del cielo (la "ambiente" de antes, algo más
+// fuerte desde arriba). Así, bajo un techo, llega la luz que rebota del suelo soleado de
+// alrededor, y los rincones se oscurecen solos (ya no hace falta la oclusión ambiental).
+//
+// Con 2 rayos por píxel sale mucho ruido, así que se acumula en el tiempo: se mezcla con lo que
+// tenía este mismo punto en los fotogramas anteriores (reproyectado con el movimiento; si la
+// superficie no coincide, se empieza de cero), hasta 16 fotogramas.
+const int kGiRays = 1;
+const float kGiMaxHistory = 16.0;
+
+vec3 skyFill(vec3 dir) {
+    // La luz del cielo que llega por una dirección: la ambiente de siempre, más fuerte desde
+    // arriba que desde el horizonte.
+    vec3 ambient = mix(vec3(0.17, 0.22, 0.32), vec3(0.03, 0.035, 0.06), F.sunColor.w);
+    return ambient * (0.6 + 0.8 * max(dir.y, 0.0));
+}
+
+vec3 indirectLight(Hit h, vec3 p, ivec2 pix, int sampleIndex, float travelled, float coneWidth, float weight) {
+    uint seed = pcg(uint(pix.x) * 0x2545f491u + pcg(uint(pix.y) + pcg(uint(F.size.w) * 4u + uint(sampleIndex) + 0x7f4a7c15u)));
+    vec3 t = normalize(cross(abs(h.n.y) < 0.99 ? vec3(0, 1, 0) : vec3(1, 0, 0), h.n));
+    vec3 b = cross(h.n, t);
+    float w = weight * maxc(h.albedo); // cuánto pesa en el píxel lo que traiga cada rayo
+    vec3 L = vec3(0);
+    for (int k = 0; k < kGiRays; ++k) {
+        float u1 = rand01(seed), u2 = rand01(seed);
+        float r = sqrt(u1), phi = 6.2831853 * u2;
+        vec3 dir = t * (r * cos(phi)) + b * (r * sin(phi)) + h.n * sqrt(max(0.0, 1.0 - u1));
+        Hit g = intersectScene(p, dir, travelled);
+        if (g.kind == -3) { L += skyFill(dir); continue; } // al cielo
+        if (g.kind == 3) { L += g.albedo; continue; }       // una bombilla
+        shadeSurface(g, dir, coneWidth + 0.5 * g.t);
+        if (g.glass) { L += skyFill(dir) * 0.8; continue; } // a través del cristal
+        vec3 gp = g.pos + g.n * (g.kind == -1 ? 0.01 : kEps);
+        vec3 amb, dif;
+        bool restir = F.lightInfo.z != 0;
+        vec3 lit = lighting(g, gp, dir, w, !restir, amb, dif);
+        if (restir) restirLights(g, gp, dir, w, pix, false, uint(16 + k), dif, lit);
+        // amb (sin oclusión) aproxima los rebotes siguientes.
+        L += (lit + amb + dif) * (1.0 - g.refl) + g.emission;
+    }
+    L /= float(kGiRays);
+
+    // Acumulación en el tiempo (sólo con 1 rayo por píxel; el supermuestreo x4 no tiene historia).
+    if (F.size.z != 4) {
+        const float camDist = length(h.pos - F.camPos.xyz);
+        float n = 0.0;
+        vec2 pp;
+        if (F.lightInfo.w != 0 && previousPixel(h, pp)) {
+            ivec2 q = ivec2(floor(pp));
+            if (all(greaterThanEqual(q, ivec2(0))) && all(lessThan(q, F.size.xy))) {
+                Reservoir r = prevRes[q.y * F.size.x + q.x];
+                if (r.gi.w > 0.0 && dot(r.b.xyz, h.n) > 0.9 && abs(r.b.w - camDist) < 0.1 * camDist) {
+                    n = min(r.gi.w, kGiMaxHistory - 1.0);
+                    L = mix(r.gi.rgb, L, 1.0 / (n + 1.0));
+                }
+            }
+        }
+        curRes[pix.y * F.size.x + pix.x].gi = vec4(L, n + 1.0);
+        curRes[pix.y * F.size.x + pix.x].b = vec4(h.n, camDist);
+    }
+    return L;
+}
+
 // Un camino completo: rayo desde la cámara en la dirección rd, con sus rebotes.
 // Devuelve el color (lineal) y el impacto primario (para la profundidad y los motion vectors).
 //
@@ -788,12 +866,19 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
         bool restir = F.lightInfo.z != 0;
         vec3 lit = lighting(h, p, rd, weight, !restir, amb, dif);
         if (restir) restirLights(h, p, rd, weight, pix, bounce == 0, uint(bounce), dif, lit);
-        // Oclusión ambiental sólo en el primer impacto (en los reflejos apenas se notaría), y
-        // sólo si puede cambiar el píxel: en algo casi negro o tapado por la niebla, no.
-        float ao = 1.0;
-        if (bounce == 0 && F.p1.w > 0.5 && maxc(amb + 0.5 * dif) * weight > kInvisible)
-            ao = ambientOcclusion(p, h.n, pix, sampleIndex);
-        lit += amb * ao + dif * mix(1.0, ao, 0.5);
+        if (bounce == 0 && F.camUp.w > 0.5 && h.kind != -1 && maxc(h.albedo) * weight > kInvisible) {
+            // Iluminación global: la luz que llega rebotada (y la del cielo) en vez de la
+            // ambiente constante y la oclusión ambiental (que ya va incluida: lo que tapa el
+            // cielo ya no deja pasar su luz). En el mar no: casi no difunde luz.
+            lit += dif + h.albedo * indirectLight(h, p, pix, sampleIndex, travelled, coneWidth, weight);
+        } else {
+            // Oclusión ambiental sólo en el primer impacto (en los reflejos apenas se notaría),
+            // y sólo si puede cambiar el píxel: en algo casi negro o tapado por la niebla, no.
+            float ao = 1.0;
+            if (bounce == 0 && F.p1.w > 0.5 && maxc(amb + 0.5 * dif) * weight > kInvisible)
+                ao = ambientOcclusion(p, h.n, pix, sampleIndex);
+            lit += amb * ao + dif * mix(1.0, ao, 0.5);
+        }
         result += throughput * ((lit + h.emission) * ((1.0 - h.refl) * (1.0 - fog)) + fogColor(rd) * fog);
         throughput *= h.refl * (1.0 - fog);
         if (h.refl < 0.01 || ++bounce >= kMaxBounces) break;
@@ -825,7 +910,7 @@ void main() {
     // 1 rayo por píxel (con el jitter del fotograma) o 4 (supermuestreo, F.size.z = 4).
     const int spp = F.size.z == 4 ? 4 : 1;
     // Reservorio vacío por si este píxel no llega a tener uno (cielo, niebla...).
-    if (F.lightInfo.z != 0) curRes[pix.y * F.size.x + pix.x] = Reservoir(vec4(-1, 0, 0, 0), vec4(0));
+    curRes[pix.y * F.size.x + pix.x] = Reservoir(vec4(-1, 0, 0, 0), vec4(0), vec4(0));
     vec3 c = vec3(0);
     Hit primary;
     for (int s = 0; s < spp; ++s) {

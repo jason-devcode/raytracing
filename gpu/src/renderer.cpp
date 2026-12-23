@@ -669,7 +669,7 @@ void GpuRenderer::createImages() {
     depthImg = vk->createImage(renderW, renderH, VK_FORMAT_R32_SFLOAT, u);
     motionImg = vk->createImage(renderW, renderH, VK_FORMAT_R16G16_SFLOAT, u);
     for (Buffer& r : reservoirs)
-        r = vk->createBuffer(size_t(renderW) * renderH * 32, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false);
+        r = vk->createBuffer(size_t(renderW) * renderH * 48, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false);
     historyFrames = 0;
     imagesFresh = true;
     writeImageDescriptors();
@@ -873,7 +873,7 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     put(u.camPos, c.pos, c.tanHalfFovY);
     put(u.camFwd, c.forward, c.aspect);
     put(u.camRight, c.right, 0);
-    put(u.camUp, c.up, 0);
+    put(u.camUp, c.up, in.gi ? 1.0f : 0.0f); // w = iluminación global
     put(u.prevPos, p.pos, p.tanHalfFovY);
     put(u.prevFwd, p.forward, p.aspect);
     put(u.prevRight, p.right, 0);
@@ -943,10 +943,10 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     // ReSTIR sólo con 1 rayo por píxel (el supermuestreo x4 se queda exacto, de referencia), y
     // la historia sólo si el fotograma anterior se hizo igual.
     const bool restir = in.restir && in.samplesPerPixel == 1;
-    if (!restir || in.resetHistory) historyFrames = 0;
+    if (in.resetHistory) historyFrames = 0;
     u.lightInfo[2] = restir ? 1 : 0;
     u.lightInfo[3] = historyFrames > 0 ? 1 : 0;
-    historyFrames = restir ? historyFrames + 1 : 0;
+    ++historyFrames;
     std::memcpy(s.ubo.mapped, &u, sizeof u);
 
     // 3) Construir el TLAS y esperar a que termine antes de trazar.

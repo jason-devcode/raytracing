@@ -21,7 +21,8 @@ struct FrameInput {
     bool normalMaps = true;       // mapas de normales de las mallas (el coche)
     bool restir = true;           // ReSTIR: un solo rayo de sombra por píxel para las luces puntuales
     bool resetHistory = false;    // la imagen anterior no vale (cambio de modo, de escena...)
-    int lanterns = 0;             // farolillos flotando en el mar alrededor de la plataforma (muchas luces)
+    int lanterns = 0;
+    bool gi = true;               // iluminación global (un rebote difuso) en vez de ambiente + AO             // farolillos flotando en el mar alrededor de la plataforma (muchas luces)
     int frameIndex = 0;      // para que los rayos de AO cambien de dirección en cada fotograma
 };
 
@@ -106,8 +107,8 @@ private:
     VkContext* vk = nullptr;
     uint32_t renderW = 0, renderH = 0;
     Image colorImg, depthImg, motionImg;
-    // Reservorios de ReSTIR (32 bytes por píxel), uno por fotograma alternando: el fotograma
-    // escribe en uno y lee del otro (el del fotograma anterior).
+    // Reservorios de ReSTIR y luz indirecta acumulada (48 bytes por píxel), uno por fotograma
+    // alternando: el fotograma escribe en uno y lee del otro (el del fotograma anterior).
     Buffer reservoirs[2];
     int historyFrames = 0; // fotogramas seguidos con reservorios válidos
     bool imagesFresh = true; // recién creadas: su layout es UNDEFINED
