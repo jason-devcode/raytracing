@@ -8,6 +8,8 @@
 // franjas finas sería ruido que parpadea (y DLSS lo empeoraría).
 #pragma once
 #include "math.h"
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 namespace tex {
@@ -68,9 +70,24 @@ inline float fbm(Vec3 p, float footprint) {
 
 enum Kind { Bands, BeachBall, Checker, Dots, Marble, GasGiant, kNumKinds };
 
-inline Vec3 hueColor(float h) {
-    h *= 6.2831853f;
-    return Vec3(0.55f + 0.45f * std::cos(h), 0.55f + 0.45f * std::cos(h + 2.094f), 0.55f + 0.45f * std::cos(h + 4.189f));
+// Color de una paleta de pigmentos naturales (h en [0, 1) elige uno). Antes era un tono
+// cualquiera mezclado con mucho gris claro (0.55 + 0.45·cos), que daba colores caramelo
+// pastel. Valores de albedo en lineal. Igual que naturalColor() en textures.glsl.
+inline Vec3 naturalColor(float h) {
+    static const Vec3 kPalette[10] = {
+        Vec3(0.55f, 0.20f, 0.10f), // terracota
+        Vec3(0.65f, 0.45f, 0.12f), // ocre
+        Vec3(0.30f, 0.36f, 0.12f), // oliva
+        Vec3(0.38f, 0.48f, 0.36f), // salvia
+        Vec3(0.08f, 0.14f, 0.32f), // azul marino
+        Vec3(0.06f, 0.30f, 0.32f), // verde azulado
+        Vec3(0.38f, 0.06f, 0.10f), // burdeos
+        Vec3(0.80f, 0.74f, 0.60f), // crema
+        Vec3(0.28f, 0.32f, 0.38f), // pizarra
+        Vec3(0.60f, 0.28f, 0.12f), // óxido
+    };
+    h -= std::floor(h);
+    return kPalette[std::min(9, int(h * 10.0f))];
 }
 
 // Aplica la textura de la esfera `seed` en el punto con normal `n` (mundo).
@@ -108,7 +125,7 @@ inline void apply(uint32_t seed, const Vec3& uvDir, const Vec3& n, const Vec3& r
     float pick = rnd(seed, 3);
     if (pick < 0.35f) c2 = Vec3(0.92f, 0.92f, 0.9f);
     else if (pick < 0.6f) c2 = Vec3(0.08f, 0.08f, 0.1f);
-    else c2 = hueColor(rnd(seed, 4));
+    else c2 = naturalColor(rnd(seed, 4));
 
     // 5) El patrón: m en [0, 1], 0 = color 1, 1 = color 2.
     float m = 0.0f;

@@ -256,10 +256,8 @@ static bool gridSphereAt(int ix, int iz, const Ocean& oc, GridSphere& s) {
 static void gridSphereMaterial(int ix, int iz, GridSphere& s) {
     const uint32_t base = cellHash(ix, iz);
     auto rnd = [base](uint32_t seed) { return rndFrom(base, seed); };
-    // Color: tonos saturados a partir de un "matiz" aleatorio.
-    float hue = rnd(7) * 6.2831853f;
-    s.albedo = Vec3(0.55f + 0.4f * std::cos(hue), 0.55f + 0.4f * std::cos(hue + 2.094f),
-                    0.55f + 0.4f * std::cos(hue + 4.189f));
+    // Color: uno de la paleta de pigmentos naturales.
+    s.albedo = tex::naturalColor(rnd(7));
     float m = rnd(8);
     s.reflectivity = m < 0.25f ? 0.85f : 0.05f + 0.2f * m; // una de cada cuatro, espejo
     if (s.reflectivity > 0.5f) s.albedo = Vec3(0.9f, 0.9f, 0.9f);

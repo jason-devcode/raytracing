@@ -45,10 +45,13 @@ float fbm(vec3 p, float footprint) {
     return norm > 0.0 ? sum / norm : 0.5;
 }
 
-vec3 hueColor(float h) {
-    h *= 6.2831853;
-    return vec3(0.55 + 0.45 * cos(h), 0.55 + 0.45 * cos(h + 2.094), 0.55 + 0.45 * cos(h + 4.189));
-}
+// Paleta de pigmentos naturales (h en [0, 1) elige uno), igual que naturalColor() de la CPU:
+// terracota, ocre, oliva, salvia, azul marino, verde azulado, burdeos, crema, pizarra, óxido.
+const vec3 kNaturalPalette[10] = vec3[10](vec3(0.55, 0.20, 0.10), vec3(0.65, 0.45, 0.12), vec3(0.30, 0.36, 0.12),
+                                          vec3(0.38, 0.48, 0.36), vec3(0.08, 0.14, 0.32), vec3(0.06, 0.30, 0.32),
+                                          vec3(0.38, 0.06, 0.10), vec3(0.80, 0.74, 0.60), vec3(0.28, 0.32, 0.38),
+                                          vec3(0.60, 0.28, 0.12));
+vec3 naturalColor(float h) { return kNaturalPalette[min(9, int(fract(h) * 10.0))]; }
 
 // uvDir: dirección (desde el centro del objeto, en su espacio) que se proyecta sobre la
 // textura esférica. n: normal del impacto. Modifica albedo y reflectividad.
@@ -75,7 +78,7 @@ void applyTexture(uint seed, vec3 uvDir, vec3 n, vec3 rd, float coneWidth, float
     float pick = texRnd(seed, 3u);
     if (pick < 0.35) c2 = vec3(0.92, 0.92, 0.9);
     else if (pick < 0.6) c2 = vec3(0.08, 0.08, 0.1);
-    else c2 = hueColor(texRnd(seed, 4u));
+    else c2 = naturalColor(texRnd(seed, 4u));
 
     float m = 0.0;
     uint kind = texMix(seed ^ 0xabcdu) % 6u;
