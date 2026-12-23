@@ -104,6 +104,10 @@ private:
     bool imagesFresh = true; // recién creadas: su layout es UNDEFINED
 
     AccelStruct sphereBlas;
+    // Caja [-1, 1]^3 en triángulos (plataforma, postes): el hardware la resuelve solo, sin
+    // pasar por el shader como haría con una caja procedural.
+    AccelStruct boxBlas;
+    Buffer boxVertices, boxIndices;
     std::vector<MeshGPU> meshes;
     int teapotMesh = -1, centerMesh = -1;
     // Por esquina: normal (xyz, 0) y UV. Por triángulo: material y base del nivel de mip.

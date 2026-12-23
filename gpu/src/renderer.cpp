@@ -131,6 +131,18 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
     // BLAS compartido por todas las esferas: una caja que envuelve a la esfera unidad.
     const float mn[3] = {-1, -1, -1}, mx[3] = {1, 1, 1};
     sphereBlas = buildBlasAabb(*vk, mn, mx);
+    {
+        const float v[24] = {-1, -1, -1, 1, -1, -1, -1, 1, -1, 1, 1, -1, -1, -1, 1, 1, -1, 1, -1, 1, 1, 1, 1, 1};
+        const uint32_t idx[36] = {0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4,
+                                  2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5};
+        const VkBufferUsageFlags asInput =
+            VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        boxVertices = vk->createBuffer(sizeof v, asInput, false);
+        boxIndices = vk->createBuffer(sizeof idx, asInput, false);
+        vk->upload(boxVertices, v, sizeof v);
+        vk->upload(boxIndices, idx, sizeof idx);
+        boxBlas = buildBlasTriangles(*vk, boxVertices, 8, boxIndices, 12);
+    }
 
     // Descriptores: TLAS, 3 imágenes de salida, objetos, parámetros del fotograma, y los datos
     // de las mallas: normales y UVs por esquina, info por triángulo, materiales y texturas.
@@ -636,7 +648,7 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
                    uint32_t seed, float boundRadius, uint32_t material, const MeshGPU* mesh,
                    bool glassPart = false) {
         if (instances.size() >= kMaxObjects) return;
-        const AccelStruct* blas = mesh ? (glassPart ? &mesh->glassBlas : &mesh->blas) : &sphereBlas;
+        const AccelStruct* blas = mesh ? (glassPart ? &mesh->glassBlas : &mesh->blas) : (kind == 2 ? &boxBlas : &sphereBlas);
         if (!blas->handle) return;
         uint32_t i = uint32_t(instances.size());
         VkAccelerationStructureInstanceKHR inst{};
@@ -836,6 +848,9 @@ void GpuRenderer::destroy() {
     }
     destroyImages();
     destroyAccel(*vk, sphereBlas);
+    destroyAccel(*vk, boxBlas);
+    vk->destroyBuffer(boxVertices);
+    vk->destroyBuffer(boxIndices);
     for (MeshGPU& g : meshes) {
         destroyAccel(*vk, g.blas);
         destroyAccel(*vk, g.glassBlas);
