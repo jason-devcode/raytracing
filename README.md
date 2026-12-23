@@ -451,6 +451,21 @@ ilumina las paredes, que a su vez iluminan el suelo.
   los reservorios de ReSTIR.
 - Con 2 rayos había algo menos de grano, pero costaba bastante más; con 1 y la acumulación
   (y DLSS encima) apenas se nota la diferencia.
+- **Menos grano sin más rayos**, medido contra una referencia casi sin ruido (32 rayos y 64
+  fotogramas de historia): de 35.3 dB a 38.4–39.6 dB de PSNR, es decir, más o menos la mitad
+  del error (a un tercio en la caseta).
+  - Las direcciones de los rayos siguen en el tiempo una **secuencia de baja discrepancia**
+    (R2, de Martin Roberts) desde un punto al azar por píxel, en vez de números independientes
+    en cada fotograma: al acumular, los puntos quedan bien repartidos, sin huecos ni
+    repeticiones, y la media converge antes.
+  - Al reproyectar, la historia se toma del píxel y de sus **4 vecinos en cruz**, sólo de los
+    que eran la misma superficie (normal y distancia parecidas). Con los 9 de un 3×3 quitaba
+    casi lo mismo y costaba ~0.4 ms más con DLSS; con la cruz, el coste queda dentro del ruido de
+    medida.
+
+  Antes (izquierda) y después (derecha), el mismo fotograma:
+
+  ![menos grano](capturas/gpu_gi_grano.png)
 
 | Vista, DLSS Performance (rayos) | Sin GI | GI, 2 rayos | GI, 1 rayo |
 |---|---|---|---|

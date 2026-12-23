@@ -778,8 +778,15 @@ vec3 indirectLight(Hit h, vec3 p, ivec2 pix, int sampleIndex, float travelled, f
     vec3 b = cross(h.n, t);
     float w = weight * maxc(h.albedo); // cuánto pesa en el píxel lo que traiga cada rayo
     vec3 L = vec3(0);
+    // Números "al azar" de baja discrepancia en el tiempo: cada píxel parte de un punto al azar
+    // y avanza por la secuencia R2 (Roberts), que reparte los puntos de fotograma en fotograma
+    // sin huecos ni repeticiones. Al acumular 16 fotogramas, la media converge mucho antes que
+    // con números independientes, con los mismos rayos.
+    vec2 start = vec2(rand01(seed), rand01(seed));
     for (int k = 0; k < kGiRays; ++k) {
-        float u1 = rand01(seed), u2 = rand01(seed);
+        float i = float(F.size.w * kGiRays + k);
+        vec2 u = fract(start + i * vec2(0.7548776662, 0.5698402910));
+        float u1 = u.x, u2 = u.y;
         float r = sqrt(u1), phi = 6.2831853 * u2;
         vec3 dir = t * (r * cos(phi)) + b * (r * sin(phi)) + h.n * sqrt(max(0.0, 1.0 - u1));
         Hit g = intersectScene(p, dir, travelled);
@@ -803,13 +810,29 @@ vec3 indirectLight(Hit h, vec3 p, ivec2 pix, int sampleIndex, float travelled, f
         float n = 0.0;
         vec2 pp;
         if (F.lightInfo.w != 0 && previousPixel(h, pp)) {
-            ivec2 q = ivec2(floor(pp));
-            if (all(greaterThanEqual(q, ivec2(0))) && all(lessThan(q, F.size.xy))) {
-                Reservoir r = prevRes[q.y * F.size.x + q.x];
-                if (r.gi.w > 0.0 && dot(r.b.xyz, h.n) > 0.9 && abs(r.b.w - camDist) < 0.1 * camDist) {
-                    n = min(r.gi.w, kGiMaxHistory - 1.0);
-                    L = mix(r.gi.rgb, L, 1.0 / (n + 1.0));
+            // La historia del píxel donde estaba este punto y de sus 4 vecinos en cruz, sólo de
+            // los que eran la misma superficie (normal y distancia parecidas: no se mezcla a
+            // través de un borde). Promediar 5 historias en vez de 1 quita mucho grano sin lanzar
+            // más rayos; como se acumula la luz que llega y no el color, las texturas no se
+            // emborronan. El centro pesa más.
+            ivec2 q0 = ivec2(floor(pp));
+            vec3 hist = vec3(0);
+            float wsum = 0.0, nCenter = 0.0;
+            const ivec2 kTaps[5] = ivec2[5](ivec2(0, 0), ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1));
+            for (int k = 0; k < 5; ++k) {
+                    int dx = kTaps[k].x, dy = kTaps[k].y;
+                    ivec2 q = q0 + kTaps[k];
+                    if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, F.size.xy))) continue;
+                    Reservoir r = prevRes[q.y * F.size.x + q.x];
+                    if (r.gi.w <= 0.0 || dot(r.b.xyz, h.n) < 0.9 || abs(r.b.w - camDist) > 0.05 * camDist) continue;
+                    float wk = (dx == 0 && dy == 0) ? 2.0 : 1.0;
+                    hist += r.gi.rgb * wk;
+                    wsum += wk;
+                    if (dx == 0 && dy == 0) nCenter = r.gi.w;
                 }
+            if (wsum > 0.0) {
+                n = min(max(nCenter, 1.0), kGiMaxHistory - 1.0);
+                L = mix(hist / wsum, L, 1.0 / (n + 1.0));
             }
         }
         curRes[pix.y * F.size.x + pix.x].gi = vec4(L, n + 1.0);
