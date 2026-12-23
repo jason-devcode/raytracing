@@ -113,7 +113,7 @@ private:
     void initSky();
     void bakeSky(VkCommandBuffer cmd, const Vec3& sunDir, const Vec3& sunColor, bool night, float time);
     // 4096 de ancho: ~2 píxeles de pantalla por texel (con 1024 eran ~7.5 y se veía pixelado).
-    static constexpr uint32_t kSkyW = 4096, kSkyH = 512, kSkyRowsPerFrame = 2;
+    static constexpr uint32_t kSkyW = 4096, kSkyH = 512, kSkyRowsPerFrame = 1;
     Image skyImg[3];
     int skyPrev = 0, skyCur = 1, skyBake = 2;
     uint32_t bakeRow = 0;

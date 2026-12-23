@@ -590,8 +590,8 @@ Sin (izquierda) y con (derecha) iluminación global:
 ## Cielo con nubes
 
 - **Cielo de día** con los colores de uno despejado de verano (sacados de fotos, en sRGB y
-  pasados a lineal): azul profundo en el cenit, más claro a media altura y muy pálido en el
-  horizonte, halo cálido alrededor del sol (dispersión de Mie) y el disco del sol. Se probó el modelo
+  pasados a lineal): azul profundo e intenso en el cenit, más claro a media altura y azul
+  pálido en el horizonte, halo cálido alrededor del sol (dispersión de Mie) y el disco del sol. Se probó el modelo
   analítico de Preetham (1999), pero con este tonemap salía grisáceo y con el horizonte
   violeta.
 - **Nubes volumétricas horneadas en una textura** (`gpu/shaders/clouds.comp`). Las nubes no
@@ -599,16 +599,21 @@ Sin (izquierda) y con (derecha) iluminación global:
   textura de 4096×512 que cubre todo el cielo (u = acimut, v = raíz del seno de la altura, con
   más resolución cerca del horizonte), y el raytracer sólo la lee. Eso permite nubes de verdad,
   mucho más caras de calcular:
-  - Una capa entre 1500 y 4000 m sobre la curvatura de la Tierra (las nubes lejanas convergen
+  - Una capa entre 1400 y 3400 m sobre la curvatura de la Tierra (las nubes lejanas convergen
     en el horizonte en vez de estirarse).
-  - Densidad: un mapa de cobertura dice dónde hay nubes, la forma es ruido fractal 3D con el
-    perfil de un cúmulo (base plana, cima redondeada) y un ruido fino erosiona los bordes.
+  - Densidad: un mapa de cobertura reparte muchas nubes medianas y pequeñas por todo el cielo
+    (con claros azules entre ellas), la forma es ruido fractal 3D con el perfil de un cúmulo
+    (base plana, cima redondeada) y un ruido fino erosiona los bordes: abajo en bultos, arriba
+    en hebras.
+  - **Turbulencia** (domain warping): antes de calcular la forma se deforma el espacio con un
+    ruido vectorial, así que cada nube se retuerce y se deshilacha como un gas en vez de ser
+    una bola de algodón; y una extinción baja deja los bordes translúcidos, como humo.
   - Luz: 56 pasos a través de la nube y, desde cada uno, 5 hacia el sol sumando cuánta nube hay
     por medio (se sombrea a sí misma: base gris, cima blanca), fase de Henyey-Greenstein (la
     luz la atraviesa sobre todo hacia delante: bordes plateados a contraluz) y una aproximación
     de la dispersión múltiple (sin ella, las nubes gruesas se verían negras por dentro).
-  - Se rehace poco a poco: 2 filas por fotograma (~0.25 ms) de una textura nueva con el viento
-    avanzado; al completarse sustituye a la actual y el raytracer funde de una a otra, así que
+  - Se rehace poco a poco: 1 fila por fotograma (~0.2–0.25 ms) de una textura nueva con el
+    viento avanzado (una textura entera cada ~4 s); al completarse sustituye a la actual y el raytracer funde de una a otra, así que
     las nubes se mueven sin saltos. Cuando cambia el sol (día / noche) se hornea entera en ese
     mismo fotograma (~16 ms, una vez), así que la luz de las nubes nunca queda desfasada con la
     del sol. (No hacen falta normales para reiluminarla: en una nube la luz depende de cuánta
@@ -620,6 +625,7 @@ Sin (izquierda) y con (derecha) iluminación global:
   - Leerlas en vez de calcularlas dejó el valle en ~6–7 ms de rayos con DLSS (antes ~8).
 
 ![nubes volumétricas](capturas/gpu_nubes.png)
+![nubes sobre el mar](capturas/gpu_nubes_mar.png)
 
 ![día](capturas/gpu_dia.png)
 ![noche](capturas/gpu_noche.png)

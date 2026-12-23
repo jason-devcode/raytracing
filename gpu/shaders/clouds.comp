@@ -35,9 +35,9 @@ layout(push_constant) uniform Params {
 } P;
 
 const float kRe = 6360e3;                    // radio de la Tierra
-const float kBottom = 1500.0, kTop = 4000.0; // la capa de nubes
+const float kBottom = 1400.0, kTop = 3400.0; // la capa de nubes
 const float kMaxDist = 45000.0;              // más allá, nada (y antes se funde con la bruma)
-const float kSigma = 0.045;                  // extinción por metro con densidad 1
+const float kSigma = 0.03;                   // extinción por metro con densidad 1 (bordes translúcidos)
 
 // Dirección de un texel: u = acimut, v = raíz del seno de la altura (más resolución cerca del
 // horizonte, donde las nubes se ven pequeñas). Igual que skyTexCoord() en raytrace.comp.
@@ -64,21 +64,30 @@ float density(vec3 p, bool cheap) {
     float hf = (h - kBottom) / (kTop - kBottom); // 0 en la base, 1 arriba
     if (hf <= 0.0 || hf >= 1.0) return 0.0;
     vec3 q = p + vec3(14.0, 0.0, 6.0) * P.sunColor.w; // el viento, en m/s
-    // Cobertura: dónde hay nubes y dónde cielo despejado.
-    float cov = 0.65 * valueNoise(vec3(q.xz / 9000.0, 0.0)) + 0.35 * valueNoise(vec3(q.xz / 3500.0, 3.0));
-    cov = smoothstep(0.22, 0.58, cov); // cielo más bien nuboso, con claros
+    // Turbulencia: se deforma el espacio con un ruido vectorial antes de calcular la forma
+    // (domain warping). Así cada nube se retuerce y se deshilacha como un gas, en vez de ser
+    // una bola de algodón lisa.
+    vec3 wq = q / 900.0;
+    vec3 warp = vec3(valueNoise(wq), valueNoise(wq + 17.1), valueNoise(wq + 41.3)) - 0.5;
+    q += warp * 750.0;
+    // Cobertura: muchas nubes medianas y pequeñas repartidas por todo el cielo.
+    float cov = 0.6 * valueNoise(vec3(q.xz / 2600.0, 0.0)) + 0.4 * valueNoise(vec3(q.xz / 1100.0, 5.0));
+    cov = smoothstep(0.50, 0.72, cov);
     if (cov <= 0.0) return 0.0;
-    // Perfil vertical de un cúmulo: base plana y cima redondeada (más estrecho arriba).
-    float profile = smoothstep(0.0, 0.07, hf) * smoothstep(1.0, 0.45, hf);
-    // Forma: ruido fractal en 3D.
-    vec3 s = q / 1400.0;
-    float base = 0.55 * valueNoise(s) + 0.3 * valueNoise(s * 2.1 + 7.3) + 0.15 * valueNoise(s * 4.3 + 1.7);
-    float d = remap(base * profile, 1.0 - cov * 0.95, 1.0, 0.0, 1.0);
+    // Perfil vertical: base plana y cima redondeada (más estrecha arriba).
+    float profile = smoothstep(0.0, 0.08, hf) * smoothstep(1.0, 0.4, hf);
+    // Forma: ruido fractal en 3D, a escala de nube mediana.
+    vec3 s = q / 650.0;
+    float base = 0.5 * valueNoise(s) + 0.3 * valueNoise(s * 2.3 + 7.3) + 0.2 * valueNoise(s * 5.1 + 1.7);
+    float d = remap(base * profile, 1.0 - cov * 0.9, 1.0, 0.0, 1.0);
     if (d <= 0.0) return 0.0;
     if (!cheap) {
-        // Erosión de los bordes con ruido fino: bordes deshilachados, no esferas lisas.
-        float detail = 0.6 * valueNoise(q / 260.0) + 0.4 * valueNoise(q / 110.0);
-        d = remap(d, detail * 0.35 * (1.0 - d), 1.0, 0.0, 1.0);
+        // Erosión de los bordes con ruido fino, también deformado: abajo bultos (billow), arriba
+        // hebras (el ruido normal), como el humo que se deshace.
+        vec3 dq = q / 170.0 + warp * 2.0;
+        float n = valueNoise(dq) * 0.6 + valueNoise(dq * 2.4) * 0.4;
+        float detail = mix(1.0 - n, n, smoothstep(0.2, 0.8, hf));
+        d = remap(d, detail * 0.5 * (1.0 - d), 1.0, 0.0, 1.0);
     }
     return clamp(d, 0.0, 1.0);
 }
@@ -106,8 +115,8 @@ void main() {
         float cosTheta = dot(rd, L);
         float night = P.sunDir.w;
         // Luz del cielo que rodea a la nube: más clara arriba que en la base.
-        vec3 ambBottom = mix(vec3(0.30, 0.36, 0.46), vec3(0.008, 0.010, 0.016), night);
-        vec3 ambTop = mix(vec3(0.62, 0.72, 0.88), vec3(0.016, 0.020, 0.030), night);
+        vec3 ambBottom = mix(vec3(0.26, 0.34, 0.50), vec3(0.008, 0.010, 0.016), night);
+        vec3 ambTop = mix(vec3(0.55, 0.68, 0.92), vec3(0.016, 0.020, 0.030), night);
         for (int i = 0; i < kSteps && T > 0.01; ++i) {
             float t = t0 + (float(i) + jitter) * ds;
             vec3 p = rd * t + vec3(0.0, h0, 0.0);

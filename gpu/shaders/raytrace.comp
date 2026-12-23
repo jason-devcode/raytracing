@@ -500,9 +500,9 @@ void shadeMosaic(inout Hit h, vec3 rd, float coneWidth) {
 vec3 srgbToLinear(vec3 c) { return pow(c, vec3(2.2)); }
 vec3 daySky(vec3 rd, vec3 sunDir) {
     // Un cielo despejado de verano: azul profundo en el cenit y muy pálido en el horizonte.
-    const vec3 zenith = vec3(0.010, 0.085, 0.47);   // sRGB ~ (25, 82, 182)
-    const vec3 mid = vec3(0.07, 0.25, 0.68);        // sRGB ~ (73, 135, 215), a media altura
-    const vec3 horizon = vec3(0.56, 0.72, 0.88);    // sRGB ~ (197, 221, 240)
+    const vec3 zenith = vec3(0.004, 0.045, 0.40);   // sRGB ~ (14, 60, 170): azul profundo
+    const vec3 mid = vec3(0.025, 0.17, 0.62);       // sRGB ~ (45, 115, 207), a media altura
+    const vec3 horizon = vec3(0.38, 0.57, 0.83);    // sRGB ~ (166, 198, 234)
     float up = rd.y;
     vec3 col = up >= 0.0 ? (up < 0.25 ? mix(horizon, mid, pow(up / 0.25, 0.7)) : mix(mid, zenith, pow((up - 0.25) / 0.75, 0.8)))
                          : horizon * mix(1.0, 0.6, clamp(-up * 4.0, 0.0, 1.0)); // bajo el horizonte, algo más oscuro
