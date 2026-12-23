@@ -219,7 +219,9 @@ int main(int argc, char** argv) {
                               {"coche", Vec3(4.3f, 2.0f, 1.25f), 3.43f, -0.22f, true, 0},
                               {"mar_dia", Vec3(7.2f, 3.0f, 2.1f), 0.3f, -0.08f, false, 0},
                               // Muchas luces: los farolillos, vistos desde lo alto de la plataforma.
-                              {"farolillos", Vec3(9.0f, 5.5f, 9.0f), 3.93f, -0.35f, true, lanternCount}};
+                              {"farolillos", Vec3(9.0f, 5.5f, 9.0f), 3.93f, -0.35f, true, lanternCount},
+                              // La plataforma de día, con farolillos (para comparar la paleta de día).
+                              {"dia", Vec3(9.0f, 3.2f, 9.0f), 3.93f, -0.18f, false, lanternCount}};
         const AaMode modes[] = {AaMode::Dlss, AaMode::Native};
         const int warm = 60, measured = 300;
         if (!benchDir.empty()) {
