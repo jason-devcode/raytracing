@@ -34,9 +34,10 @@ add_executable(raytracer
   src/main.cpp
   src/raytracer.cpp
   src/dlss_bridge.cpp
-  src/mesh.cpp)
+  src/mesh.cpp
+  src/mesh_gltf.cpp)
 
-target_include_directories(raytracer PRIVATE ${VULKAN_INCLUDE} ${DLSS_SDK_DIR}/include ${SDL2_INCLUDE_DIRS})
+target_include_directories(raytracer PRIVATE ${CMAKE_SOURCE_DIR}/third_party/cgltf ${VULKAN_INCLUDE} ${DLSS_SDK_DIR}/include ${SDL2_INCLUDE_DIRS})
 target_compile_definitions(raytracer PRIVATE DLSS_SNIPPET_DIR=L"${DLSS_SNIPPET_DIR}")
 target_compile_definitions(raytracer PRIVATE RT_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets")
 target_link_libraries(raytracer PRIVATE

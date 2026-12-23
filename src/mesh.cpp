@@ -72,6 +72,9 @@ bool Mesh::loadMtl(const std::string& path) {
 }
 
 bool Mesh::load(const std::string& path, std::string& error) {
+    std::string ext = path.substr(path.find_last_of('.') + 1);
+    for (char& c : ext) c = char(std::tolower(static_cast<unsigned char>(c)));
+    if (ext == "glb" || ext == "gltf") return loadGltf(path, error);
     std::ifstream in(path);
     if (!in) {
         error = "No se pudo abrir " + path;

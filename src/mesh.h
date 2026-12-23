@@ -13,17 +13,24 @@
 
 class Mesh {
 public:
-    // Material de un .mtl: color difuso (Kd), textura difusa (map_Kd) y cuánto refleja.
+    // Material (de un .mtl o de un glTF): color difuso, textura difusa, cuánto refleja y
+    // cuánta luz emite (faros, pilotos).
     struct Material {
         std::string name;
         Vec3 kd{0.8f, 0.8f, 0.8f};
-        std::string texture;    // ruta completa de la textura ("" = sin textura)
+        std::string texture;              // ruta completa de la textura ("" = sin textura)
+        std::vector<uint8_t> textureData; // o la textura metida en el archivo (PNG/JPG de un .glb)
         float reflectivity = 0.2f;
+        Vec3 emission{0, 0, 0};
     };
 
-    // Carga un .obj: vértices "v", coordenadas de textura "vt", normales "vn", caras "f" de 3
-    // o más lados, y materiales ("mtllib" + "usemtl"). Todo menos "v" y "f" es opcional.
+    // Carga un .obj (o un .gltf/.glb, según la extensión; ver loadGltf).
+    // Del .obj: vértices "v", coordenadas de textura "vt", normales "vn", caras "f" de 3 o más
+    // lados, y materiales ("mtllib" + "usemtl"). Todo menos "v" y "f" es opcional.
     bool load(const std::string& path, std::string& error);
+    // glTF 2.0 (el formato de Khronos): todas las mallas de la escena, cada una con la
+    // transformación de su nodo, juntas en una sola; materiales PBR traducidos a los nuestros.
+    bool loadGltf(const std::string& path, std::string& error);
 
     // Rayo en espacio del objeto. d no tiene por qué estar normalizado (así t es la misma
     // que en el mundo aunque el objeto esté escalado). tMax: impacto más cercano conocido.
