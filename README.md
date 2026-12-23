@@ -249,7 +249,7 @@ cmake -S . -B build && cmake --build build -j8
 
 Teclas: las mismas que la versión CPU (WASD, Q/E, flechas, ratón, 1–5, −/+, M, T, V, P), y además:
 **Espacio** recorre los modos de suavizado (DLSS / nativo / nativo + TAA / nativo + SSAA ×4),
-**N** cambia entre día y noche, **O** activa la oclusión ambiental, **B** los mapas de normales del coche, **L** la red de DLSS (K / M / E), **R** ReSTIR para las sombras, **F** 300 farolillos en el mar (muchas luces) y **H** despliega un panel flotante con todos los atajos y el
+**N** cambia entre día y noche, **G** la iluminación global, **O** la oclusión ambiental (sin G), **B** los mapas de normales del coche, **L** la red de DLSS (K / M / E), **R** ReSTIR para las sombras, **F** 300 farolillos en el mar (muchas luces) y **H** despliega un panel flotante con todos los atajos y el
 estado actual de cada opción. El título de la
 ventana muestra los tiempos de la GPU (TLAS, rayos, DLSS) medidos con timestamp queries.
 
@@ -428,12 +428,39 @@ del coche, tiene tres zonas con techo para ver cómo se iluminan los rincones a 
 Las lámparas de interior están encendidas también de día, que es cuando más contraste hay
 entre el exterior al sol y el interior en penumbra. Las farolas se movieron a los huecos que
 dejan las estructuras, y el sol de la versión GPU subió a ~59° desde el sureste, para que la
-sombra de cada techo caiga casi entera debajo de él, como a mediodía. Aquí no hay iluminación
-global (la luz no rebota de las paredes al suelo), así que lo que no ve ninguna luz se queda
-con la ambiente: por eso la pérgola sin lámpara se ve tan oscura.
+sombra de cada techo caiga casi entera debajo de él, como a mediodía.
 
 ![techos de día y de noche](capturas/gpu_techos_dia_noche.png)
 ![interior de la caseta](capturas/gpu_caseta.png)
+
+## Iluminación global (tecla G)
+
+Sin ella, lo que no ve ninguna luz directa sólo recibe una luz ambiente constante (oscurecida
+por la oclusión ambiental): bajo un techo todo queda gris oscuro y uniforme. En la realidad, la
+luz rebota: el suelo al sol ilumina la cara de abajo del techo, y la lámpara de la caseta
+ilumina las paredes, que a su vez iluminan el suelo.
+
+- **Un rebote difuso**: desde el primer punto que ve la cámara sale un rayo en una dirección al
+  azar repartida como la luz difusa (más hacia la normal). Si choca con algo, trae la luz
+  directa de ese punto (sol con su sombra, lámparas, con ReSTIR si está activo) por su color:
+  la luz que rebota. Si escapa, trae la del cielo. Sustituye a la luz ambiente y a la
+  oclusión ambiental (lo que tapa el cielo ya no deja pasar su luz).
+- **Acumulación en el tiempo**: un rayo por píxel es mucho ruido, así que el resultado se
+  mezcla con el de ese mismo punto en los fotogramas anteriores (reproyectado con el
+  movimiento, y desde cero si la superficie no coincide), hasta 16. Va en el mismo buffer que
+  los reservorios de ReSTIR.
+- Con 2 rayos había algo menos de grano, pero costaba bastante más; con 1 y la acumulación
+  (y DLSS encima) apenas se nota la diferencia.
+
+| Vista, DLSS Performance (rayos) | Sin GI | GI, 2 rayos | GI, 1 rayo |
+|---|---|---|---|
+| Pérgolas | 2.35 ms | 4.71 ms | 3.75 ms |
+| Caseta | 2.63 ms | 5.81 ms | 4.20 ms |
+
+Sin (izquierda) y con (derecha) iluminación global:
+
+![GI en la caseta](capturas/gpu_gi_caseta.png)
+![GI bajo las pérgolas](capturas/gpu_gi_techos.png)
 
 ## Cielo con nubes
 
