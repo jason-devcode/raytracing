@@ -249,7 +249,7 @@ cmake -S . -B build && cmake --build build -j8
 
 Teclas: las mismas que la versión CPU (WASD, Q/E, flechas, ratón, 1–5, −/+, M, T, V, P), y además:
 **Espacio** recorre los modos de suavizado (DLSS / nativo / nativo + TAA / nativo + SSAA ×4),
-**N** cambia entre día y noche, **G** la iluminación global, **O** la oclusión ambiental (sin G), **B** los mapas de normales del coche, **L** la red de DLSS (K / M / E), **R** ReSTIR para las sombras, **F** 300 farolillos en el mar (muchas luces) y **H** despliega un panel flotante con todos los atajos y el
+**Tab** cambia de escenario (mar / valle), **N** cambia entre día y noche, **G** la iluminación global, **O** la oclusión ambiental (sin G), **B** los mapas de normales del coche, **L** la red de DLSS (K / M / E), **R** ReSTIR para las sombras, **F** 300 farolillos en el mar (muchas luces) y **H** despliega un panel flotante con todos los atajos y el
 estado actual de cada opción. El título de la
 ventana muestra los tiempos de la GPU (TLAS, rayos, DLSS) medidos con timestamp queries.
 
@@ -300,9 +300,9 @@ shader).
 
 ## Optimización de la versión GPU (escena actual: noche, 7 luces, coche de 213k triángulos)
 
-`./build/gpu/raytracer_gpu --bench [carpeta]` mide sin vsync 8 vistas fijas (plataforma,
-coche de cerca, mar de día, farolillos, día, techos, techos de noche y caseta; `--vista nombre`
-para una sola) con la animación determinista, en DLSS Performance y en nativo
+`./build/gpu/raytracer_gpu --bench [carpeta]` mide sin vsync 10 vistas fijas (plataforma,
+coche de cerca, mar de día, farolillos, día, techos, techos de noche, caseta, valle y valle de
+noche; `--vista nombre` para una sola) con la animación determinista, en DLSS Performance y en nativo
 1080p, y guarda una imagen de cada vista para comprobar que una optimización no cambia el
 resultado. Cada cambio se midió 3 veces (el ruido entre ejecuciones es de ±5–10 %).
 
@@ -412,6 +412,50 @@ frente a la exacta, −1.7 niveles de media); con DLSS o TAA se promedia entre f
 Izquierda exacto, derecha ReSTIR:
 
 ![exacto y ReSTIR](capturas/gpu_restir_comparacion.png)
+
+## Escenarios (tecla Tab)
+
+Un número de escenario va de la CPU al shader (en el uniform) y cambia el suelo, los objetos,
+las luces y la plataforma del coche. `--escenario valle` arranca en el segundo.
+
+- **0, el mar**: lo de siempre, la plataforma de mosaico con pérgolas y caseta entre las
+  esferas y teteras del mundo infinito.
+- **1, el valle**, al estilo "Frutiger Aero" (la estética de los fondos de escritorio de
+  mediados de los 2000): prado verde, cielo azul con nubes y cosas de cristal brillante.
+
+![el valle](capturas/gpu_valle.png)
+![el valle de noche](capturas/gpu_valle_noche.png)
+
+### El valle
+
+- **Terreno**: un campo de alturas, llano en el centro y con colinas alrededor, que se traza
+  como el mar: con pasos seguros (en cada paso se avanza lo que falta para tocarlo dividido
+  por lo rápido que puede acercarse, según la pendiente máxima), así que nunca se lo salta. La
+  misma fórmula está en la CPU, para posar encima los cristales y el pasto.
+- **Pasto de verdad**, hasta el horizonte: una malla de 1×1 m con 700 briznas (cada una un
+  triángulo afilado, con altura, grosor e inclinación al azar) que se instancia por todo el
+  prado en anillos alrededor de la cámara: parches de 1 m hasta 24 m, de 3 m hasta 70 m y de
+  9 m hasta 220 m. Lejos cada brizna ocupa menos de un píxel, así que parches más grandes
+  (briznas más anchas y separadas) se ven igual de densos y bastan unos pocos miles de
+  instancias. Cada parche va girado al azar y cizallado para seguir la pendiente. Las briznas
+  van de verde oscuro en la base a verde amarillento en la punta, alguna seca, y reciben la
+  sombra del coche. Debajo, una textura del mismo verde rellena lo que asoma entre ellas.
+  Llevarlo hasta el horizonte (en vez de sólo hasta 24 m) cuesta en torno a un 30 % más de rayos
+  en ese escenario.
+- **Cristales líquidos**: burbujas flotantes con iridiscencia de película fina (el color
+  cambia con el ángulo, como una pompa de jabón) y racimos de cristales aguamarina inclinados
+  en las laderas. Usan el cristal transparente del coche (Fresnel, sin sombra); los cristales
+  son además un 35 % opacos con su color, porque del todo transparentes se veían del color
+  del pasto de detrás.
+- **Plataforma** blanca brillante con cuatro pilares de cristal; de noche, orbes de luz
+  flotando alrededor.
+- **Visión nocturna** (en los dos escenarios): con poca luz el ojo pierde los colores, así
+  que de noche lo poco iluminado se desatura hacia un gris azulado; lo que está bajo una luz
+  conserva su color. Sin esto, el prado a la luz de la luna se veía verde chillón.
+- La bruma del valle llega mucho más lejos (350 en vez de 80) y el terreno no proyecta sombras
+  (las colinas no tapan el sol: sólo los objetos lo hacen).
+
+![briznas de pasto de cerca](capturas/gpu_valle_pasto.png)
 
 ## Zonas techadas y luces de interior
 
