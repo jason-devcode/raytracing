@@ -19,10 +19,14 @@ layout(set = 0, binding = 3, rg16f) uniform writeonly image2D outMotion;
 // Datos de cada instancia (el índice es el "custom index" de la instancia en el TLAS).
 struct Obj {
     vec4 albedoRefl;  // rgb + reflectividad
-    uvec4 info;       // x = tipo (0 esfera), y = semilla de textura
+    uvec4 info;       // x = tipo (0 esfera, 1 malla), y = semilla de textura
     vec4 prev0, prev1, prev2; // transformación objeto->mundo del fotograma ANTERIOR (filas 3x4)
+    vec4 extra;       // x = radio envolvente
 };
 layout(std430, set = 0, binding = 4) readonly buffer Objs { Obj objs[]; };
+// La malla (tetera): normales por vértice e índices de los triángulos, en el orden del BLAS.
+layout(std430, set = 0, binding = 6) readonly buffer MeshNormals { vec4 meshNormals[]; };
+layout(std430, set = 0, binding = 7) readonly buffer MeshIndices { uint meshIndices[]; };
 
 layout(std140, set = 0, binding = 5) uniform Frame {
     vec4 camPos;    // w = tan(fov/2)
@@ -85,7 +89,7 @@ struct Hit {
     float t;
     vec3 pos, n, albedo;
     float refl, radius;
-    int kind;   // -3 nada, -1 mar/suelo, 0 esfera
+    int kind;   // -3 nada, -1 mar/suelo, 0 esfera, 1 malla
     int obj;    // índice en objs[]
     vec3 objPos; // punto del impacto en espacio del objeto (para la textura y los motion vectors)
 };
@@ -124,8 +128,19 @@ Hit intersectScene(vec3 ro, vec3 rd, float travelled) {
         mat4x3 M = rayQueryGetIntersectionObjectToWorldEXT(q, true);
         Obj o = objs[h.obj];
         h.kind = int(o.info.x);
-        h.n = normalize(mat3(M) * h.objPos); // esfera unidad: la normal es el propio punto
-        h.radius = length(M[0]);
+        if (h.kind == 0) {
+            h.n = normalize(mat3(M) * h.objPos); // esfera unidad: la normal es el propio punto
+        } else {
+            // Triángulo: interpolar las normales de sus 3 vértices con las coordenadas
+            // baricéntricas que da el hardware.
+            uint prim = uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, true));
+            vec2 bc = rayQueryGetIntersectionBarycentricsEXT(q, true);
+            vec3 n0 = meshNormals[meshIndices[3 * prim]].xyz, n1 = meshNormals[meshIndices[3 * prim + 1]].xyz,
+                 n2 = meshNormals[meshIndices[3 * prim + 2]].xyz;
+            vec3 nObj = n0 * (1.0 - bc.x - bc.y) + n1 * bc.x + n2 * bc.y;
+            h.n = normalize(mat3(M) * nObj);
+        }
+        h.radius = o.extra.x;
         h.albedo = o.albedoRefl.rgb;
         h.refl = o.albedoRefl.a;
     } else if (water) {

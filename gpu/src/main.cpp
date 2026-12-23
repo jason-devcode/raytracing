@@ -7,6 +7,8 @@
 //   Espacio  DLSS / render nativo a resolución completa
 //   1..5     modo DLSS: Ultra Perf, Perf, Balanced, Quality, DLAA
 //   - / +    resolución de salida (1080p, 900p, 720p, 540p, 360p)
+//   T        teteras en el mundo infinito: 0 % / 50 % / 100 %
+//   V        distancia de visión: 80 / 160 / 320
 //   M  mar / tablero   P  pausa   Esc  salir
 #include "dlss_gpu.h"
 #include "fly_camera.h"
@@ -45,6 +47,16 @@ int main() {
         std::fprintf(stderr, "Error: %s\n", err.c_str());
         return 1;
     }
+    // La tetera: en el centro de la plaza y, como instancias, por el mundo infinito.
+    Mesh mesh;
+    if (mesh.load(RT_ASSETS_DIR "/teapot.obj", err)) {
+        setSceneMesh(&mesh);
+        setGridTeapots(0.5f);
+        renderer.setMesh(mesh);
+        std::printf("Malla: %zu triángulos (un único BLAS para todas las teteras)\n", mesh.triangleCount());
+    } else {
+        std::fprintf(stderr, "Aviso: %s (sigo sin teteras)\n", err.c_str());
+    }
     // Aplica un cambio de modo/resolución: DLSS decide la resolución de render.
     auto reconfigure = [&]() {
         if (useDlss) {
@@ -76,6 +88,14 @@ int main() {
             if (k == SDLK_ESCAPE) running = false;
             else if (k == SDLK_p) paused = !paused;
             else if (k == SDLK_m) { sea = !sea; reset = true; }
+            else if (k == SDLK_t) {
+                float r = gridTeapots();
+                setGridTeapots(r < 0.25f ? 0.5f : r < 0.75f ? 1.0f : 0.0f);
+                reset = true;
+            } else if (k == SDLK_v) {
+                float d = viewDistance();
+                setViewDistance(d < 120.0f ? 160.0f : d < 240.0f ? 320.0f : 80.0f);
+            }
             else if (k == SDLK_SPACE) { useDlss = !useDlss; reconfigure(); reset = true; }
             else if (k >= SDLK_1 && k <= SDLK_5) { mode = DlssMode(k - SDLK_1); reconfigure(); reset = true; }
             else if (k == SDLK_MINUS || k == SDLK_KP_MINUS || k == SDLK_PLUS || k == SDLK_EQUALS || k == SDLK_KP_PLUS) {
@@ -100,6 +120,7 @@ int main() {
         prevCam = in.camera;
         in.scene = Scene::at(t, sea);
         in.prevScene = Scene::at(t - simDt, sea);
+        in.viewDist = viewDistance();
         if (useDlss) {
             // Jitter Halton(2,3) y huella de filtrado al tamaño del píxel de salida (como la CPU).
             int i = (frame % 32) + 1;

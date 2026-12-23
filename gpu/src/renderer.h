@@ -18,6 +18,9 @@ struct FrameInput {
 class GpuRenderer {
 public:
     bool init(VkContext& vk, uint32_t renderW, uint32_t renderH, std::string& error);
+    // Sube la malla (la tetera) y construye su BLAS. Todas las teteras de la escena son
+    // instancias de este mismo BLAS.
+    void setMesh(const Mesh& mesh);
     void destroy();
     void resize(uint32_t renderW, uint32_t renderH);
 
@@ -42,13 +45,16 @@ private:
     void createImages();
     void destroyImages();
     void writeImageDescriptors();
+    void writeMeshDescriptors();
 
     VkContext* vk = nullptr;
     uint32_t renderW = 0, renderH = 0;
     Image colorImg, depthImg, motionImg;
     bool imagesFresh = true; // recién creadas: su layout es UNDEFINED
 
-    AccelStruct sphereBlas;
+    AccelStruct sphereBlas, meshBlas;
+    Buffer meshVertices, meshNormals, meshIndices;
+    std::vector<GridObject> gridNow;
     Slot slots[VkContext::kFramesInFlight];
     VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
     VkDescriptorPool pool = VK_NULL_HANDLE;
