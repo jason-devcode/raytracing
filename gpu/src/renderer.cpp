@@ -940,7 +940,7 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
         // hasta el horizonte, el prado es esa textura.
         if (grassMeshes[0] >= 0) {
             struct Ring { float cell, r0, r1, height; };
-            const Ring rings[2] = {{1.0f, 0.0f, 40.0f, 1.0f}, {2.0f, 40.0f, 90.0f, 1.1f}};
+            const Ring rings[2] = {{1.0f, 0.0f, 40.0f, 1.0f}, {2.0f, 40.0f, 130.0f, 1.15f}};
             const Vec3 cp = in.camera.pos, cf = in.camera.forward;
             for (int ri = 0; ri < 2; ++ri) {
                 const Ring& rg = rings[ri];
@@ -969,7 +969,7 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
                         const float yaw = float(seed & 3u) * 1.5707963f, mirror = (seed & 4u) ? -1.0f : 1.0f;
                         const float c = std::cos(yaw) * S, sn = std::sin(yaw) * S;
                         float k = rg.height;
-                        if (ri == 1) k *= std::clamp((rg.r1 - d) / 30.0f, 0.0f, 1.0f); // se desvanece al final
+                        if (ri == 1) k *= std::clamp((rg.r1 - d) / 40.0f, 0.0f, 1.0f); // se desvanece al final
                         if (k <= 0.02f) continue;
                         const MeshGPU& gm = meshes[size_t(grassMeshes[(seed >> 3) % 3u])];
                         float gmat[3][4] = {{c * mirror, 0, sn, px},

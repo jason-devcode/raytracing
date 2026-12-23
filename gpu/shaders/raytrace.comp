@@ -247,7 +247,19 @@ void shadeGrass(inout Hit h, vec3 rd, float coneWidth) {
     float patchy = valueNoise(vec3(h.pos.xz * 0.11, 2.0)), dry = valueNoise(vec3(h.pos.xz * 0.035, 7.0));
     vec3 farCol = vec3(0.075, 0.25, 0.03) * (0.72 + 0.5 * patchy);
     farCol = mix(farCol, farCol * vec3(1.25, 1.05, 0.55), smoothstep(0.55, 0.85, dry) * 0.6);
-    float far = smoothstep(55.0, 90.0, length(h.pos.xz - F.camPos.xz));
+    // Un prado visto de lejos no es liso: hay matas, sombras pequeñas entre ellas y zonas más o
+    // menos densas. Grano a varias escalas (filtrado con el ray cone: hasta lo que cabe en un
+    // píxel) y relieve de matas: comparar el ruido aquí y un poco más hacia el sol, y oscurecer
+    // el lado de la mata que no lo mira (como un relieve), sin lanzar rayos.
+    vec2 q = h.pos.xz * 1.6;
+    float clumps = fbm(vec3(q, 4.0), coneWidth * 1.6);
+    vec2 toSun = normalize(F.sunTime.xz + vec2(1e-4)) * 0.35;
+    float relief = clumps - fbm(vec3(q + toSun, 4.0), coneWidth * 1.6);
+    // El ruido fractal apenas se aleja de 0.5: se estira (x3) para que tenga el contraste de un
+    // prado de verdad (cada píxel mezcla huecos oscuros entre matas y puntas al sol).
+    float g = clamp((clumps - 0.5) * 3.0, -1.0, 1.0);
+    farCol *= (1.0 + 0.4 * g) * clamp(1.0 + 4.0 * relief, 0.45, 1.45);
+    float far = smoothstep(80.0, 130.0, length(h.pos.xz - F.camPos.xz));
     h.albedo = mix(nearCol, farCol, far);
     h.refl = 0.02;
 }

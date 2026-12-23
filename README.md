@@ -435,9 +435,14 @@ las luces y la plataforma del coche. `--escenario valle` arranca en el segundo.
 - **Césped de verdad**, hasta el horizonte: una malla de 1×1 m con 1500 briznas cortas (6–14 cm,
   cada una un triángulo afilado, con altura, grosor e inclinación al azar; 3 parches distintos
   para que no se repita el patrón) que se instancia en dos anillos alrededor de la cámara:
-  parches de 1 m hasta 40 m y de 2 m hasta 90 m. De 60 a 90 m las briznas se acortan hasta
+  parches de 1 m hasta 40 m y de 2 m hasta 130 m. De 90 a 130 m las briznas se acortan hasta
   fundirse con el suelo, que ahí tiene el color medio del césped y su misma variación (cada
-  brizna ya ocupa menos de un píxel); más allá, hasta el horizonte, el prado es esa textura. Cada parche va girado al azar y cizallado para seguir la pendiente. Las briznas
+  brizna ya ocupa menos de un píxel); más allá, hasta el horizonte, el prado es esa textura,
+  con grano y relieve de matas: grano a varias escalas (filtrado hasta lo que cabe en un
+  píxel, y estirado para que tenga el contraste de un prado real, que mezcla huecos oscuros y
+  puntas al sol) y un relieve barato, comparando el ruido en el punto y un poco más hacia el
+  sol para oscurecer el lado de cada mata que no lo mira. Sin eso, la textura filtrada se
+  volvía un verde liso y las colinas se veían planas. Cada parche va girado al azar y cizallado para seguir la pendiente. Las briznas
   van de un verde medio en la base a verde amarillento en la punta, con poca variación, y su
   normal está muy inclinada hacia arriba: un césped denso recibe la luz como una alfombra, no
   como láminas sueltas. Reciben la sombra del coche. Debajo, una textura del mismo verde
