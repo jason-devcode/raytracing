@@ -300,8 +300,8 @@ shader).
 
 ## Optimización de la versión GPU (escena actual: noche, 7 luces, coche de 213k triángulos)
 
-`./build/gpu/raytracer_gpu --bench [carpeta]` mide sin vsync 4 vistas fijas (plataforma,
-coche de cerca, mar de día, farolillos; `--vista nombre` para una sola) con la animación determinista, en DLSS Performance y en nativo
+`./build/gpu/raytracer_gpu --bench [carpeta]` mide sin vsync 5 vistas fijas (plataforma,
+coche de cerca, mar de día, farolillos, día; `--vista nombre` para una sola) con la animación determinista, en DLSS Performance y en nativo
 1080p, y guarda una imagen de cada vista para comprobar que una optimización no cambia el
 resultado. Cada cambio se midió 3 veces (el ruido entre ejecuciones es de ±5–10 %).
 
@@ -411,6 +411,37 @@ frente a la exacta, −1.7 niveles de media); con DLSS o TAA se promedia entre f
 Izquierda exacto, derecha ReSTIR:
 
 ![exacto y ReSTIR](capturas/gpu_restir_comparacion.png)
+
+## Paleta natural (día y noche)
+
+La primera paleta se veía lavada, en tonos pastel. Las causas y los cambios:
+
+- **Tonemap fílmico** en vez de Reinhard. `x / (1 + x)` aplasta las altas luces y lo desatura
+  todo hacia un pastel. La curva ACES (aproximación de Narkowicz) es una S como la de la
+  película: contraste en las sombras, medios tonos saturados y altas luces que llegan al
+  blanco poco a poco. Con una exposición distinta de día (0.9) y de noche (1.6).
+- **Cielo**: azul intenso en el cenit que se aclara hacia el horizonte, halo cálido alrededor
+  del sol y su disco. Antes iba de un beige casi blanco a un azul suave. De noche, azul marino
+  casi negro con el horizonte algo más claro.
+- **Bruma hacia el color del horizonte** en esa dirección, no hacia el del cielo detrás (que
+  mirando hacia abajo era el de bajo el horizonte): lo lejano se funde con el horizonte, como
+  en la realidad.
+- **Luz**: sol algo cálido y luz ambiente de cielo azulada, en vez de blancas las dos.
+- **Mar** de azul verdoso más profundo.
+- **Pintura con Fresnel**: el barniz refleja ~5 % de frente y casi todo de refilón. Con una
+  reflectividad fija del 35 %, el cielo claro reflejado encima volvía rosa el coche rojo.
+- **Colores de los objetos**: una paleta de pigmentos naturales (terracota, ocre, oliva,
+  salvia, azul marino, verde azulado, burdeos, crema, pizarra, óxido) en vez de cualquier tono
+  mezclado con mucho gris claro (0.55 + 0.45·cos), que daba colores caramelo. Está en el
+  código compartido, así que la versión CPU dibuja los mismos colores.
+- **De día, farolas y farolillos apagados**: las bombillas son esferas mate (los farolillos,
+  de papel de su color) y no hay luces puntuales, que de día no se notarían (y de paso se
+  ahorran sus rayos). De noche, el brillo visible de las bombillas se bajó para que la curva
+  fílmica conserve su color en vez de quemarlas a blanco.
+
+Antes (izquierda) y después (derecha), de día:
+
+![paleta antes y después](capturas/gpu_paleta_antes_despues.png)
 
 ## Suavizado sin DLSS: TAA y supermuestreo
 
