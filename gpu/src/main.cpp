@@ -215,13 +215,18 @@ int main(int argc, char** argv) {
             bool night;
             int lanterns;
         };
-        const View views[] = {{"plataforma", Vec3(7.2f, 3.0f, 2.1f), 3.43f, -0.2f, true, 0},
+        const View views[] = {{"plataforma", Vec3(11.5f, 4.0f, 3.4f), 3.43f, -0.22f, true, 0},
                               {"coche", Vec3(4.3f, 2.0f, 1.25f), 3.43f, -0.22f, true, 0},
                               {"mar_dia", Vec3(7.2f, 3.0f, 2.1f), 0.3f, -0.08f, false, 0},
                               // Muchas luces: los farolillos, vistos desde lo alto de la plataforma.
-                              {"farolillos", Vec3(9.0f, 5.5f, 9.0f), 3.93f, -0.35f, true, lanternCount},
+                              {"farolillos", Vec3(9.0f, 6.5f, 9.0f), 3.93f, -0.38f, true, lanternCount},
                               // La plataforma de día, con farolillos (para comparar la paleta de día).
-                              {"dia", Vec3(9.0f, 3.2f, 9.0f), 3.93f, -0.18f, false, lanternCount}};
+                              {"dia", Vec3(9.0f, 3.2f, 9.0f), 3.93f, -0.18f, false, lanternCount},
+                              // Las zonas techadas (pérgolas), de día: sombra bajo los techos.
+                              {"techos", Vec3(6.5f, 2.2f, 0.0f), 3.6f, -0.12f, false, 0},
+                              {"techos_noche", Vec3(6.5f, 2.2f, 0.0f), 3.6f, -0.12f, true, 0},
+                              // El interior de la caseta, abierta hacia el centro.
+                              {"caseta", Vec3(5.5f, 2.0f, 1.0f), 2.41f, -0.12f, false, 0}};
         const AaMode modes[] = {AaMode::Dlss, AaMode::Native};
         const int warm = 60, measured = 300;
         if (!benchDir.empty()) {
@@ -313,9 +318,9 @@ int main(int argc, char** argv) {
     // Empezar mirando la plataforma con algo de altura, desde dentro de la plaza (a 7.5 del
     // centro): el mundo infinito la deja libre, así que no puede haber una esfera encima de la
     // cámara. Fuera de ella, una esfera flotante podía quedar justo en la posición inicial.
-    fly.pos = Vec3(7.2f, 3.0f, 2.1f);
+    fly.pos = Vec3(11.5f, 4.0f, 3.4f);
     fly.yaw = 3.43f;
-    fly.pitch = -0.2f;
+    fly.pitch = -0.22f;
     Camera prevCam = fly.toCamera(aspect);
     bool running = true, paused = false, sea = true, reset = true, night = true;
     bool helpOpen = false; // panel de atajos: plegado (sólo una etiqueta) o desplegado
