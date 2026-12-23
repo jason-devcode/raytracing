@@ -108,7 +108,8 @@ int main(int argc, char** argv) {
     // R: ReSTIR para las sombras de las luces puntuales (un rayo de sombra en vez de uno por
     // luz). Activo por defecto; --sin-restir arranca con las sombras exactas.
     bool restir = true;
-    bool gi = true; // G: iluminación global (--sin-gi: luz ambiente constante + oclusión ambiental)
+    bool gi = true;
+    int scenario = 0; // Tab: 0 = el mar con la plataforma de mosaico, 1 = el valle (--escenario valle) // G: iluminación global (--sin-gi: luz ambiente constante + oclusión ambiental)
     std::string benchView;
     int lanternCount = 300;  // --farolillos N: cuántos farolillos pone la tecla F
     bool lanternsOn = false; // F: farolillos flotando en el mar (muchas luces)
@@ -121,6 +122,7 @@ int main(int argc, char** argv) {
         else if (arg == "--restir") restir = true;
         else if (arg == "--sin-restir") restir = false;
         else if (arg == "--sin-gi") gi = false;
+        else if (arg == "--escenario" && i + 1 < argc) scenario = std::string(argv[++i]) == "valle" ? 1 : 0;
         else if (arg == "--vista" && i + 1 < argc) benchView = argv[++i]; // benchmark: sólo esa vista
         else if (arg == "--farolillos" && i + 1 < argc) {
             lanternCount = std::clamp(std::atoi(argv[++i]), 0, 1000);
@@ -216,6 +218,7 @@ int main(int argc, char** argv) {
             float yaw, pitch;
             bool night;
             int lanterns;
+            int scenario = 0;
         };
         const View views[] = {{"plataforma", Vec3(11.5f, 4.0f, 3.4f), 3.43f, -0.22f, true, 0},
                               {"coche", Vec3(4.3f, 2.0f, 1.25f), 3.43f, -0.22f, true, 0},
@@ -228,7 +231,10 @@ int main(int argc, char** argv) {
                               {"techos", Vec3(6.5f, 2.2f, 0.0f), 3.6f, -0.12f, false, 0},
                               {"techos_noche", Vec3(6.5f, 2.2f, 0.0f), 3.6f, -0.12f, true, 0},
                               // El interior de la caseta, abierta hacia el centro.
-                              {"caseta", Vec3(5.5f, 2.0f, 1.0f), 2.41f, -0.12f, false, 0}};
+                              {"caseta", Vec3(5.5f, 2.0f, 1.0f), 2.41f, -0.12f, false, 0},
+                              // El valle (escenario 1), de día y de noche.
+                              {"valle", Vec3(11.5f, 4.0f, 3.4f), 3.43f, -0.15f, false, 0, 1},
+                              {"valle_noche", Vec3(11.5f, 4.0f, 3.4f), 3.43f, -0.15f, true, 0, 1}};
         const AaMode modes[] = {AaMode::Dlss, AaMode::Native};
         const int warm = 60, measured = 300;
         if (!benchDir.empty()) {
@@ -274,6 +280,7 @@ int main(int argc, char** argv) {
                     in.restir = restir;
                     in.gi = gi;
                     in.lanterns = v.lanterns;
+                    in.scenario = v.scenario;
                     in.resetHistory = f == 0;
                     in.frameIndex = f;
                     uint32_t idx;
@@ -351,6 +358,7 @@ int main(int argc, char** argv) {
             else if (k == SDLK_b) normalMaps = !normalMaps;
             else if (k == SDLK_r) { restir = !restir; reset = true; }
             else if (k == SDLK_g) { gi = !gi; reset = true; }
+            else if (k == SDLK_TAB) { scenario = (scenario + 1) % 2; reset = true; }
             else if (k == SDLK_f) { lanternsOn = !lanternsOn; reset = true; }
             else if (k == SDLK_l) {
                 preset = DlssPreset((int(preset) + 1) % 3);
@@ -408,6 +416,7 @@ int main(int argc, char** argv) {
         in.restir = restir;
         in.gi = gi;
         in.lanterns = lanternsOn ? lanternCount : 0;
+        in.scenario = scenario;
         in.resetHistory = reset;
         in.frameIndex = frame;
         ++frame;
@@ -429,6 +438,7 @@ int main(int argc, char** argv) {
                                     {"1 … 5", "calidad DLSS", dlssModeName(mode)},
                                     {"L", "red de DLSS", dlssPresetName(preset)},
                                     {"− / +", "resolución", res},
+                                    {"Tab", "escenario", scenario == 1 ? "valle" : "mar"},
                                     {"N", "día / noche", night ? "noche" : "día"},
                                     {"G", "iluminación global (rebote)", gi ? "sí" : "no"},
                                     {"O", "oclusión ambiental (sin G)", ao ? "sí" : "no"},
