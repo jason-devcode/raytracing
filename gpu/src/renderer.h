@@ -4,6 +4,7 @@
 // Salidas, a resolución de render (lo que necesita DLSS):
 //   color (RGBA16F, sRGB ya tonemapeado), profundidad (R32F) y motion vectors (RG16F).
 #pragma once
+#include "compute_pipeline.h"
 #include "accel.h"
 #include "raytracer.h" // Camera, Scene: el mismo mundo que la versión CPU
 #include "tga.h"
@@ -124,8 +125,7 @@ private:
     VkDescriptorSetLayout cloudSetLayout = VK_NULL_HANDLE;
     VkDescriptorPool cloudPool = VK_NULL_HANDLE;
     VkDescriptorSet cloudSets[3] = {};
-    VkPipelineLayout cloudPipeLayout = VK_NULL_HANDLE;
-    VkPipeline cloudPipe = VK_NULL_HANDLE;
+    ComputePipeline cloudPipe;
     // Reservorios de ReSTIR y luz indirecta acumulada (48 bytes por píxel), uno por fotograma
     // alternando: el fotograma escribe en uno y lee del otro (el del fotograma anterior).
     Buffer reservoirs[2];
@@ -160,8 +160,7 @@ private:
     Slot slots[VkContext::kFramesInFlight];
     VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
     VkDescriptorPool pool = VK_NULL_HANDLE;
-    VkPipelineLayout pipeLayout = VK_NULL_HANDLE;
-    VkPipeline pipeline = VK_NULL_HANDLE;
+    ComputePipeline pipe;
     size_t lastInstances = 0;
     std::vector<VkAccelerationStructureInstanceKHR> instances;
 };

@@ -8,9 +8,6 @@
 #include <cstring>
 #include <fstream>
 
-#ifndef RT_OVERLAY_SHADER_PATH
-#define RT_OVERLAY_SHADER_PATH "overlay.spv"
-#endif
 
 namespace {
 
@@ -94,34 +91,7 @@ bool Overlay::init(VkContext& ctx, std::string& error) {
     ai.pSetLayouts = &setLayout;
     VK_CHECK(vkAllocateDescriptorSets(vk->device, &ai, &set));
 
-    std::ifstream f(RT_OVERLAY_SHADER_PATH, std::ios::binary | std::ios::ate);
-    if (!f) {
-        error = std::string("No se encontró el shader ") + RT_OVERLAY_SHADER_PATH;
-        return false;
-    }
-    std::vector<uint32_t> code(size_t(f.tellg()) / 4);
-    f.seekg(0);
-    f.read(reinterpret_cast<char*>(code.data()), std::streamsize(code.size() * 4));
-    VkShaderModuleCreateInfo smci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-    smci.codeSize = code.size() * 4;
-    smci.pCode = code.data();
-    VkShaderModule module;
-    VK_CHECK(vkCreateShaderModule(vk->device, &smci, nullptr, &module));
-    VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, 6 * sizeof(int32_t)};
-    VkPipelineLayoutCreateInfo plci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-    plci.setLayoutCount = 1;
-    plci.pSetLayouts = &setLayout;
-    plci.pushConstantRangeCount = 1;
-    plci.pPushConstantRanges = &pr;
-    VK_CHECK(vkCreatePipelineLayout(vk->device, &plci, nullptr, &pipeLayout));
-    VkComputePipelineCreateInfo cpci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-    cpci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    cpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-    cpci.stage.module = module;
-    cpci.stage.pName = "main";
-    cpci.layout = pipeLayout;
-    VK_CHECK(vkCreateComputePipelines(vk->device, VK_NULL_HANDLE, 1, &cpci, nullptr, &pipeline));
-    vkDestroyShaderModule(vk->device, module, nullptr);
+    if (!pipe.create(vk->device, "overlay", setLayout, 6 * sizeof(int32_t), error)) return false;
     return true;
 }
 
@@ -288,9 +258,9 @@ void Overlay::present(VkCommandBuffer cmd, const Image& src, VkImage swapImage, 
                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                                 VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
         int32_t pc[6] = {16, 16, int32_t(panelW), int32_t(panelH), W, H};
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeLayout, 0, 1, &set, 0, nullptr);
-        vkCmdPushConstants(cmd, pipeLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, pc);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe.pipeline);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe.layout, 0, 1, &set, 0, nullptr);
+        vkCmdPushConstants(cmd, pipe.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, pc);
         vkCmdDispatch(cmd, (panelW + 7) / 8, (panelH + 7) / 8, 1);
         VkContext::imageBarrier(cmd, target.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
@@ -317,8 +287,7 @@ void Overlay::destroy() {
     vkDeviceWaitIdle(vk->device);
     vk->destroyImage(panelImg);
     vk->destroyImage(target);
-    vkDestroyPipeline(vk->device, pipeline, nullptr);
-    vkDestroyPipelineLayout(vk->device, pipeLayout, nullptr);
+    pipe.destroy(vk->device);
     vkDestroyDescriptorPool(vk->device, pool, nullptr);
     vkDestroyDescriptorSetLayout(vk->device, setLayout, nullptr);
     if (ftFace) FT_Done_Face(static_cast<FT_Face>(ftFace));

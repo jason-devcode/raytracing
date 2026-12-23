@@ -1,0 +1,107 @@
+// Recursos del shader: bindings del descriptor set, structs compartidas con C++
+// (renderer.h / frame.h) y constantes globales.
+// Parte de raytrace.comp (se incluye en este orden; ver la lista allí).
+
+layout(set = 0, binding = 0) uniform accelerationStructureEXT tlas;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D outColor;
+layout(set = 0, binding = 2, r32f) uniform writeonly image2D outDepth;
+layout(set = 0, binding = 3, rg16f) uniform writeonly image2D outMotion;
+
+// Datos de cada instancia (el índice es el "custom index" de la instancia en el TLAS).
+struct Obj {
+    vec4 albedoRefl;  // rgb + reflectividad
+    uvec4 info;       // x = tipo (0 esfera, 1 malla, 2 caja, 3 bombilla emisiva), y = semilla de textura,
+                      // z = material (0 liso, 1 textura procedural, 2 mosaico, 3 materiales del .mtl),
+                      // w = primer triángulo de su malla en los arrays de abajo
+    vec4 prev0, prev1, prev2; // transformación objeto->mundo del fotograma ANTERIOR (filas 3x4)
+    vec4 extra;       // x = radio envolvente; yzw = centro de la malla (espacio del objeto)
+};
+layout(std430, set = 0, binding = 4) readonly buffer Objs { Obj objs[]; };
+// Las mallas (tetera, coche), todas seguidas: normal y UV de cada esquina de triángulo, y
+// por triángulo su material y la base de su nivel de mip. El triángulo k de una instancia
+// es el info.w + k de estos arrays (k = el índice de primitiva que da el hardware).
+layout(std430, set = 0, binding = 6) readonly buffer CornerNormals { vec4 cornerNormals[]; };
+layout(std430, set = 0, binding = 7) readonly buffer CornerUVs { vec2 cornerUVs[]; };
+struct TriInfo {
+    int material;  // -1 = sin material
+    float lodBase; // 0.5·log2(área en UV / área en el objeto)
+};
+layout(std430, set = 0, binding = 8) readonly buffer TriInfos { TriInfo triInfo[]; };
+struct Material {
+    vec4 kdLayer; // rgb = color difuso (Kd), w = capa en el array de texturas (-1 = sin textura)
+    vec4 params;  // x = reflectividad, y = capa del mapa de normales (-1 = no tiene), z = su intensidad,
+                  // w = barniz (1: los reflejos usan la normal sin el mapa)
+    vec4 emission; // rgb = luz que emite (faros, pilotos), w = cristal (1: la luz lo atraviesa)
+    vec4 baseU, baseV;     // UV de la textura de color: u' = dot(baseU.xyz, (u, v, 1)), v' igual
+    vec4 normalU, normalV; // UV del mapa de normales (cada textura se repite a su manera)
+};
+layout(std430, set = 0, binding = 9) readonly buffer Materials { Material materials[]; };
+layout(set = 0, binding = 10) uniform sampler2DArray textures;
+// Tangente (xyz) y signo de la bitangente (w) de cada esquina: la base del mapa de normales.
+layout(std430, set = 0, binding = 11) readonly buffer CornerTangents { vec4 cornerTangents[]; };
+layout(set = 0, binding = 12) uniform sampler2DArray normalMaps; // lineales, no sRGB
+// ReSTIR: el reservorio de cada píxel. a = (luz elegida, W, M, -), b = (normal, distancia a la
+// cámara) del punto, para saber si el reservorio de un píxel vecino sirve aquí. Se lee el del
+// fotograma anterior y se escribe el de este.
+//
+// gi: la luz indirecta acumulada en este punto (rgb) y cuántos fotogramas resume (w), para la
+// iluminación global (ver indirectLight); usa la misma normal y distancia (b) para reproyectar.
+struct Reservoir {
+    vec4 a;
+    vec4 b;
+    vec4 gi;
+};
+layout(std430, set = 0, binding = 13) readonly buffer PrevReservoirs { Reservoir prevRes[]; };
+layout(std430, set = 0, binding = 14) writeonly buffer CurReservoirs { Reservoir curRes[]; };
+
+layout(std140, set = 0, binding = 5) uniform Frame {
+    vec4 camPos;    // w = tan(fov/2)
+    vec4 camFwd;    // w = aspecto
+    vec4 camRight;
+    vec4 camUp;
+    vec4 prevPos;   // cámara del fotograma anterior (para los motion vectors)
+    vec4 prevFwd;
+    vec4 prevRight;
+    vec4 prevUp;
+    vec4 sunTime;   // xyz = dirección hacia el sol, w = tiempo
+    vec4 p0;        // x, y = jitter; z = ángulo del ray cone por píxel; w = distancia de visión
+    vec4 p1;        // x = amplitud del mar (0 = tablero), y = near, z = far, w = oclusión ambiental (0/1)
+    ivec4 size;     // x, y = resolución de render, z = rayos por píxel, w = número de fotograma
+    vec4 sunColor;  // rgb = luz del sol (de día) o de la luna (de noche); w = noche (0..1)
+    ivec4 lightInfo;      // x = número de luces puntuales, y = mapas de normales (0/1),
+                          // z = ReSTIR (0/1), w = hay reservorios del fotograma anterior (0/1)
+    vec4 skyInfo;         // x = cuánto de la textura de cielo actual frente a la anterior
+} F;
+
+// Luces puntuales (farolas, farolillos): hasta 1024.
+struct Light {
+    vec4 pos;   // xyz = posición, w = radio de la bombilla
+    vec4 color; // rgb = color x intensidad, w = alcance
+};
+layout(std430, set = 0, binding = 15) readonly buffer Lights { Light lights[]; };
+// Rejilla de luces (la rellena la CPU en cada fotograma): el plano xz de -40 a 40 en celdas de
+// 4x4; para cada celda (inicio, cantidad) de su lista de luces, y después las listas. Un punto
+// sólo mira las luces de su celda.
+layout(std430, set = 0, binding = 16) readonly buffer LightGrid { uint lightGrid[]; };
+// El cielo con nubes volumétricas, horneado por clouds.comp (rgb = luz de las nubes, a = cuánto
+// cielo de detrás se ve): la textura actual y la anterior, que se funden mientras se hornea la
+// siguiente.
+layout(set = 0, binding = 17) uniform sampler2D skyNow;
+layout(set = 0, binding = 18) uniform sampler2D skyBefore;
+const int kGridN = 20;
+const float kGridCell = 4.0, kGridOrigin = -40.0;
+void lightCell(vec3 p, out uint first, out uint count) {
+    ivec2 c = ivec2(floor((p.xz - kGridOrigin) / kGridCell));
+    first = 0u;
+    count = 0u;
+    if (any(lessThan(c, ivec2(0))) || any(greaterThanEqual(c, ivec2(kGridN)))) return; // ninguna luz llega
+    uint idx = uint(c.y * kGridN + c.x);
+    first = lightGrid[2u * idx];
+    count = lightGrid[2u * idx + 1u];
+}
+
+// Máscaras de instancia: las bombillas (0x02) se ven y se reflejan, pero no hacen sombra
+// (si no, cada bombilla taparía su propia luz). El cristal (0x04) tampoco: la luz lo atraviesa.
+const uint kMaskSolid = 0x01u;
+
+const int kMaxBounces = 3;

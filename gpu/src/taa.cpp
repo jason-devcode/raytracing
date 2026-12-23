@@ -3,9 +3,6 @@
 #include <fstream>
 #include <vector>
 
-#ifndef RT_TAA_SHADER_PATH
-#define RT_TAA_SHADER_PATH "taa.spv"
-#endif
 
 struct TaaPush {
     int32_t size[2];
@@ -39,34 +36,7 @@ bool TaaPass::init(VkContext& ctx, std::string& error) {
     ai.pSetLayouts = layouts;
     VK_CHECK(vkAllocateDescriptorSets(vk->device, &ai, sets));
 
-    std::ifstream f(RT_TAA_SHADER_PATH, std::ios::binary | std::ios::ate);
-    if (!f) {
-        error = std::string("No se encontró el shader ") + RT_TAA_SHADER_PATH;
-        return false;
-    }
-    std::vector<uint32_t> code(size_t(f.tellg()) / 4);
-    f.seekg(0);
-    f.read(reinterpret_cast<char*>(code.data()), std::streamsize(code.size() * 4));
-    VkShaderModuleCreateInfo smci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-    smci.codeSize = code.size() * 4;
-    smci.pCode = code.data();
-    VkShaderModule module;
-    VK_CHECK(vkCreateShaderModule(vk->device, &smci, nullptr, &module));
-    VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(TaaPush)};
-    VkPipelineLayoutCreateInfo plci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-    plci.setLayoutCount = 1;
-    plci.pSetLayouts = &setLayout;
-    plci.pushConstantRangeCount = 1;
-    plci.pPushConstantRanges = &pr;
-    VK_CHECK(vkCreatePipelineLayout(vk->device, &plci, nullptr, &pipeLayout));
-    VkComputePipelineCreateInfo cpci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-    cpci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    cpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-    cpci.stage.module = module;
-    cpci.stage.pName = "main";
-    cpci.layout = pipeLayout;
-    VK_CHECK(vkCreateComputePipelines(vk->device, VK_NULL_HANDLE, 1, &cpci, nullptr, &pipeline));
-    vkDestroyShaderModule(vk->device, module, nullptr);
+    if (!pipe.create(vk->device, "taa", setLayout, sizeof(TaaPush), error)) return false;
     return true;
 }
 
@@ -116,9 +86,9 @@ const Image& TaaPass::record(VkCommandBuffer cmd, bool reset) {
                          VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
 
     TaaPush pc{{int32_t(width), int32_t(height)}, 0.1f, (reset || !historyValid) ? 1 : 0};
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeLayout, 0, 1, &sets[current], 0, nullptr);
-    vkCmdPushConstants(cmd, pipeLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe.pipeline);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe.layout, 0, 1, &sets[current], 0, nullptr);
+    vkCmdPushConstants(cmd, pipe.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
     vkCmdDispatch(cmd, (width + 7) / 8, (height + 7) / 8, 1);
     historyValid = true;
 
@@ -131,8 +101,7 @@ void TaaPass::destroy() {
     if (!vk) return;
     vkDeviceWaitIdle(vk->device);
     for (Image& h : history) vk->destroyImage(h);
-    vkDestroyPipeline(vk->device, pipeline, nullptr);
-    vkDestroyPipelineLayout(vk->device, pipeLayout, nullptr);
+    pipe.destroy(vk->device);
     vkDestroyDescriptorPool(vk->device, pool, nullptr);
     vkDestroyDescriptorSetLayout(vk->device, setLayout, nullptr);
     vk = nullptr;

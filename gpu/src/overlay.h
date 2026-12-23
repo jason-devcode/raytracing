@@ -6,6 +6,7 @@
 // pega con transparencia sobre la imagen final a la resolución de la ventana, así que el
 // texto sale nítido aunque se renderice a menos resolución.
 #pragma once
+#include "compute_pipeline.h"
 #include "vk_context.h"
 
 #include <string>
@@ -50,6 +51,5 @@ private:
     VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
     VkDescriptorPool pool = VK_NULL_HANDLE;
     VkDescriptorSet set = VK_NULL_HANDLE;
-    VkPipelineLayout pipeLayout = VK_NULL_HANDLE;
-    VkPipeline pipeline = VK_NULL_HANDLE;
+    ComputePipeline pipe;
 };

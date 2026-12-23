@@ -1,0 +1,30 @@
+// Bruma y sombreado de un solo impacto (shadeOnce), para reflejos secundarios.
+// Parte de raytrace.comp (se incluye en este orden; ver la lista allí).
+
+// Color de la bruma: el del cielo en el horizonte en esa dirección. Lo lejano se funde con el
+// horizonte, como en la realidad (y no con el cielo que hay detrás, que mirando hacia abajo
+// sería el de bajo el horizonte).
+vec3 fogColor(vec3 rd) { return skyColor(normalize(vec3(rd.x, 0.02, rd.z))); }
+
+float fogAmount(float t) {
+    float fog = clamp((t - 0.45 * F.p0.w) / (0.55 * F.p0.w), 0.0, 1.0);
+    return fog * fog;
+}
+
+// Lo que se ve en una dirección con un solo impacto y sin más rebotes: para el reflejo del
+// cristal, que es un rayo aparte del camino principal (el principal sigue a través).
+vec3 shadeOnce(vec3 ro, vec3 rd, float travelled, float coneWidth, float weight, ivec2 pix, uint salt) {
+    Hit h = intersectScene(ro, rd, travelled);
+    if (h.kind == -3) return skyColor(rd);
+    if (h.kind == 3) return h.albedo;
+    shadeSurface(h, rd, coneWidth + F.p0.z * h.t);
+    if (h.glass) return vec3(0.02); // cristal visto en el reflejo de otro cristal: casi negro
+    vec3 p = h.pos + h.n * (h.kind == -1 ? 0.01 : kEps);
+    float fog = fogAmount(h.t);
+    vec3 amb, dif;
+    bool restir = F.lightInfo.z != 0; // con ReSTIR, también aquí un solo rayo de sombra
+    vec3 c = lighting(h, p, rd, weight * (1.0 - fog), !restir, amb, dif);
+    if (restir) restirLights(h, p, rd, weight * (1.0 - fog), pix, false, salt, dif, c);
+    c += amb + dif + h.emission;
+    return mix(c, fogColor(rd), fog);
+}

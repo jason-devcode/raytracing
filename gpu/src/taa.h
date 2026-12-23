@@ -3,6 +3,7 @@
 // El historial son dos imágenes que se alternan ("ping-pong"): cada fotograma lee la que
 // escribió el anterior y escribe en la otra.
 #pragma once
+#include "compute_pipeline.h"
 #include "vk_context.h"
 
 class TaaPass {
@@ -23,8 +24,7 @@ private:
     VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
     VkDescriptorPool pool = VK_NULL_HANDLE;
     VkDescriptorSet sets[2] = {};
-    VkPipelineLayout pipeLayout = VK_NULL_HANDLE;
-    VkPipeline pipeline = VK_NULL_HANDLE;
+    ComputePipeline pipe;
     uint32_t width = 0, height = 0;
     bool historyValid = false;
 };

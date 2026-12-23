@@ -8,12 +8,6 @@
 #include <cstring>
 #include <fstream>
 
-#ifndef RT_SHADER_PATH
-#define RT_SHADER_PATH "raytrace.spv"
-#endif
-#ifndef RT_CLOUDS_SHADER_PATH
-#define RT_CLOUDS_SHADER_PATH "clouds.spv"
-#endif
 
 static constexpr uint32_t kMaxObjects = 1u << 18;
 static constexpr int kMaterialFloats = 28; // "struct Material" del shader: 7 vec4
@@ -231,16 +225,6 @@ static std::vector<PointLight> valleyLights(float t) {
     return L;
 }
 
-static std::vector<uint32_t> readSpirv(const char* path) {
-    std::ifstream f(path, std::ios::binary | std::ios::ate);
-    if (!f) return {};
-    size_t n = size_t(f.tellg());
-    std::vector<uint32_t> code(n / 4);
-    f.seekg(0);
-    f.read(reinterpret_cast<char*>(code.data()), std::streamsize(n));
-    return code;
-}
-
 bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& error) {
     vk = &ctx;
     renderW = w;
@@ -300,28 +284,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
     VK_CHECK(vkCreateDescriptorPool(vk->device, &pci, nullptr, &pool));
 
     // Pipeline de cómputo con el shader compilado a SPIR-V.
-    std::vector<uint32_t> code = readSpirv(RT_SHADER_PATH);
-    if (code.empty()) {
-        error = std::string("No se encontró el shader ") + RT_SHADER_PATH;
-        return false;
-    }
-    VkShaderModuleCreateInfo smci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-    smci.codeSize = code.size() * 4;
-    smci.pCode = code.data();
-    VkShaderModule module;
-    VK_CHECK(vkCreateShaderModule(vk->device, &smci, nullptr, &module));
-    VkPipelineLayoutCreateInfo plci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-    plci.setLayoutCount = 1;
-    plci.pSetLayouts = &setLayout;
-    VK_CHECK(vkCreatePipelineLayout(vk->device, &plci, nullptr, &pipeLayout));
-    VkComputePipelineCreateInfo cpci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-    cpci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    cpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-    cpci.stage.module = module;
-    cpci.stage.pName = "main";
-    cpci.layout = pipeLayout;
-    VK_CHECK(vkCreateComputePipelines(vk->device, VK_NULL_HANDLE, 1, &cpci, nullptr, &pipeline));
-    vkDestroyShaderModule(vk->device, module, nullptr);
+    if (!pipe.create(vk->device, "raytrace", setLayout, 0, error)) return false;
 
     // Recursos por fotograma en vuelo: el TLAS y los buffers del fotograma N no se pueden
     // tocar mientras la GPU aún está trazando el N-1.
@@ -823,27 +786,8 @@ void GpuRenderer::initSky() {
         w.pImageInfo = &ii;
         vkUpdateDescriptorSets(vk->device, 1, &w, 0, nullptr);
     }
-    std::vector<uint32_t> code = readSpirv(RT_CLOUDS_SHADER_PATH);
-    VkShaderModuleCreateInfo smci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-    smci.codeSize = code.size() * 4;
-    smci.pCode = code.data();
-    VkShaderModule module;
-    VK_CHECK(vkCreateShaderModule(vk->device, &smci, nullptr, &module));
-    VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, 48};
-    VkPipelineLayoutCreateInfo plci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-    plci.setLayoutCount = 1;
-    plci.pSetLayouts = &cloudSetLayout;
-    plci.pushConstantRangeCount = 1;
-    plci.pPushConstantRanges = &pr;
-    VK_CHECK(vkCreatePipelineLayout(vk->device, &plci, nullptr, &cloudPipeLayout));
-    VkComputePipelineCreateInfo cpci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-    cpci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    cpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-    cpci.stage.module = module;
-    cpci.stage.pName = "main";
-    cpci.layout = cloudPipeLayout;
-    VK_CHECK(vkCreateComputePipelines(vk->device, VK_NULL_HANDLE, 1, &cpci, nullptr, &cloudPipe));
-    vkDestroyShaderModule(vk->device, module, nullptr);
+    std::string error;
+    cloudPipe.create(vk->device, "clouds", cloudSetLayout, 48, error);
 }
 
 // Hornea el cielo con nubes. Normalmente sólo kSkyRowsPerFrame filas por fotograma de la
@@ -861,10 +805,10 @@ void GpuRenderer::bakeSky(VkCommandBuffer cmd, const Vec3& sunDir, const Vec3& s
         Push pc{{sunDir.x, sunDir.y, sunDir.z, night ? 1.0f : 0.0f},
                 {sunColor.x, sunColor.y, sunColor.z, t},
                 {int32_t(row0), int32_t(rows), int32_t(kSkyW), int32_t(kSkyH)}};
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, cloudPipe);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, cloudPipeLayout, 0, 1, &cloudSets[target], 0,
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, cloudPipe.pipeline);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, cloudPipe.layout, 0, 1, &cloudSets[target], 0,
                                 nullptr);
-        vkCmdPushConstants(cmd, cloudPipeLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
+        vkCmdPushConstants(cmd, cloudPipe.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
         vkCmdDispatch(cmd, kSkyW / 64, rows, 1);
     };
     const bool sunChanged = bakedNight != int(night) || length(sunDir - bakedSun) > 1e-4f;
@@ -1376,8 +1320,8 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
                                 VK_ACCESS_SHADER_WRITE_BIT);
 
     // 5) Un hilo por píxel, en grupos de 8x8.
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeLayout, 0, 1, &s.set, 0, nullptr);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe.pipeline);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe.layout, 0, 1, &s.set, 0, nullptr);
     vkCmdDispatch(cmd, (renderW + 7) / 8, (renderH + 7) / 8, 1);
     vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, queries, uint32_t(slotIndex * 4 + 2));
 }
@@ -1435,16 +1379,14 @@ void GpuRenderer::destroy() {
         vk->destroyBuffer(*b);
     for (Image& img : skyImg) vk->destroyImage(img);
     vkDestroySampler(vk->device, skySampler, nullptr);
-    vkDestroyPipeline(vk->device, cloudPipe, nullptr);
-    vkDestroyPipelineLayout(vk->device, cloudPipeLayout, nullptr);
+    cloudPipe.destroy(vk->device);
     vkDestroyDescriptorPool(vk->device, cloudPool, nullptr);
     vkDestroyDescriptorSetLayout(vk->device, cloudSetLayout, nullptr);
     destroyTextureArray(colorTex);
     destroyTextureArray(normalTex);
     vkDestroySampler(vk->device, sampler, nullptr);
     vkDestroyQueryPool(vk->device, queries, nullptr);
-    vkDestroyPipeline(vk->device, pipeline, nullptr);
-    vkDestroyPipelineLayout(vk->device, pipeLayout, nullptr);
+    pipe.destroy(vk->device);
     vkDestroyDescriptorPool(vk->device, pool, nullptr);
     vkDestroyDescriptorSetLayout(vk->device, setLayout, nullptr);
     vk = nullptr;
