@@ -28,6 +28,8 @@ public:
         // Pintura con barniz: el mapa de normales (los copos metálicos) está debajo del barniz,
         // así que no afecta a los reflejos, que vienen del barniz liso.
         bool clearcoat = false;
+        // Cristal (glTF: KHR_materials_transmission): la luz lo atraviesa. kd es su tinte.
+        float transmission = 0.0f;
         // Transformación de las UV de cada textura (KHR_texture_transform), en filas:
         //   u' = m[0]·u + m[1]·v + m[2]      v' = m[3]·u + m[4]·v + m[5]
         // Así una textura pequeña se repite muchas veces (la tapicería, x200) sin cambiar la malla.

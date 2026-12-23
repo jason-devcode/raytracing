@@ -57,10 +57,11 @@ Mesh::Material translateMaterial(const cgltf_material& m) {
     }
     const float smooth = 1.0f - roughness;
     if (m.has_transmission && m.transmission.transmission_factor > 0.0f) {
-        // Cristal: no lo atravesamos (no hay refracción), así que lo tratamos como un
-        // cristal tintado oscuro que refleja bastante.
-        out.kd = Vec3(0.02f, 0.025f, 0.03f);
+        // Cristal: la versión GPU lo atraviesa (sin refracción: es una lámina fina) con un
+        // tinte apenas verdoso. La versión CPU no sabe atravesarlo y usa la reflectividad.
+        out.kd = Vec3(0.88f, 0.92f, 0.9f);
         out.reflectivity = 0.55f;
+        out.transmission = m.transmission.transmission_factor;
     } else if (m.has_clearcoat && m.clearcoat.clearcoat_factor > 0.0f) {
         // Pintura de coche: color debajo y una capa de barniz que refleja encima. Aunque
         // el glTF la marque como metálica, si la tratamos como un espejo se pierde el color.
