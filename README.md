@@ -300,9 +300,9 @@ shader).
 
 ## Optimización de la versión GPU (escena actual: noche, 7 luces, coche de 213k triángulos)
 
-`./build/gpu/raytracer_gpu --bench [carpeta]` mide sin vsync 11 vistas fijas (plataforma,
+`./build/gpu/raytracer_gpu --bench [carpeta]` mide sin vsync 12 vistas fijas (plataforma,
 coche de cerca, mar de día, farolillos, día, techos, techos de noche, caseta, valle, valle de
-noche y valle a ras de suelo; `--vista nombre` para una sola) con la animación determinista, en DLSS Performance y en nativo
+noche, valle a ras de suelo y cristales; `--vista nombre` para una sola) con la animación determinista, en DLSS Performance y en nativo
 1080p, y guarda una imagen de cada vista para comprobar que una optimización no cambia el
 resultado. Cada cambio se midió 3 veces (el ruido entre ejecuciones es de ±5–10 %).
 
@@ -470,12 +470,10 @@ las luces y la plataforma del coche. `--escenario valle` arranca en el segundo.
     película fina está en lo que refleja, sobre todo en los bordes. Ahora son así, y hay menos
     y más pequeñas.
   Con DLSS Performance, el valle cuesta unos 4.5–5 ms de rayos.
-- **Cristales líquidos**: burbujas flotantes con iridiscencia de película fina en su reflejo
-  (el color cambia con el ángulo, como una pompa de jabón) y racimos de cristales aguamarina inclinados
-  en las laderas. Usan el cristal transparente del coche (Fresnel, sin sombra); los cristales
-  son además un 20 % opacos con su color, porque del todo transparentes se veían del color
-  del pasto de detrás.
-- **Plataforma** blanca brillante con cuatro pilares de cristal; de noche, orbes de luz
+- **Cristales y burbujas con óptica de verdad** (ver abajo): cristales de cuarzo (prismas
+  hexagonales con punta) en racimos por las laderas, y burbujas de jabón flotando cerca del
+  suelo.
+- **Plataforma** blanca brillante con un cristal de cuarzo en cada esquina; de noche, orbes de luz
   flotando alrededor.
 - **Visión nocturna** (en los dos escenarios): con poca luz el ojo pierde los colores, así
   que de noche lo poco iluminado se desatura hacia un gris azulado; lo que está bajo una luz
@@ -484,6 +482,34 @@ las luces y la plataforma del coche. `--escenario valle` arranca en el segundo.
   (las colinas no tapan el sol: sólo los objetos lo hacen).
 
 ![briznas de pasto de cerca](capturas/gpu_valle_pasto.png)
+
+### Óptica: cristales de cuarzo y burbujas de jabón
+
+Antes eran una lámina fina: el rayo los atravesaba recto y se teñía. Ahora:
+
+- **Cristal sólido** (cuarzo, índice de refracción 1.54):
+  - **Refracción** con la ley de Snell al entrar y al salir: a través del cristal el fondo se
+    ve desplazado y deformado (en la punta, el coche aparece del revés).
+  - **Fresnel exacto** de un dieléctrico (polarizaciones s y p) para cuánto se refleja y cuánto
+    pasa; el reflejo exterior es un rayo aparte.
+  - **Reflexión interna total**: desde dentro, con mucha inclinación, la luz no sale y rebota:
+    los destellos de las aristas.
+  - **Absorción de Beer-Lambert**: lo que atraviesa d unidades se queda en exp(-σ·d) por
+    canal, y σ absorbe sobre todo el rojo. El color aguamarina sale del grosor recorrido (más
+    intenso donde es grueso, casi transparente en los bordes finos), no de un tinte fijo.
+  - La forma, un prisma hexagonal con punta (malla generada), estirado en cada instancia; con
+    escala no uniforme la normal se transforma con la inversa traspuesta.
+- **Burbuja de jabón**: una película de agua (índice 1.33) de unos cientos de nanómetros. La
+  luz se refleja en sus dos caras y las dos ondas se suman o se anulan según la diferencia de
+  camino, que depende del grosor, del ángulo y de la longitud de onda: **interferencia de
+  película fina** (fórmula de Airy), calculada por canal a 650, 532 y 450 nm. El grosor es
+  menor arriba (el agua escurre hacia abajo) y tiene remolinos que se mueven, así que salen las
+  franjas de color de una pompa real; donde es finísima no refleja nada. Por ser tan fina no
+  desvía la luz: lo que no refleja sigue recto.
+- Atravesar cristales no cuenta como rebote (hasta 12 pasos por camino).
+- Con DLSS, el valle con la óptica nueva cuesta unos 6 ms de rayos (antes ~4.7).
+
+![cristales y burbujas](capturas/gpu_cristales.png)
 
 ## Zonas techadas y luces de interior
 
