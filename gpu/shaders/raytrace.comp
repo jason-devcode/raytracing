@@ -187,17 +187,14 @@ void shadeWater(inout Hit h, vec3 rd, float coneWidth) {
     h.refl *= 1.0 - foam;
 }
 
-void main() {
-    ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
-    if (pix.x >= F.size.x || pix.y >= F.size.y) return;
+// Un camino completo: rayo desde la cámara en la dirección rd, con sus rebotes.
+// Devuelve el color (lineal) y el impacto primario (para la profundidad y los motion vectors).
+vec3 tracePath(vec3 rd, out Hit primary) {
     const vec3 sunDir = F.sunTime.xyz;
     const float viewDist = F.p0.w;
-
-    vec3 rd = rayDir(vec2(pix) + 0.5 + F.p0.xy);
     vec3 ro = F.camPos.xyz;
     vec3 result = vec3(0), throughput = vec3(1);
     float coneWidth = 0.0, coneSpread = F.p0.z, travelled = 0.0;
-    Hit primary;
 
     for (int bounce = 0; bounce < kMaxBounces; ++bounce) {
         Hit h = intersectScene(ro, rd, travelled);
@@ -235,9 +232,33 @@ void main() {
         ro = p;
         rd = reflect(rd, h.n);
     }
+    return result;
+}
 
-    // Color: Reinhard + sRGB, igual que la CPU (DLSS en modo LDR espera [0, 1]).
-    vec3 c = result / (1.0 + result) * 1.6;
+// Supermuestreo x4 en "rejilla rotada": 4 puntos dentro del píxel que, a diferencia de una
+// rejilla 2x2, caen en 4 filas y 4 columnas distintas (mejor en bordes casi rectos).
+const vec2 kSsaa4[4] = vec2[4](vec2(-0.125, -0.375), vec2(0.375, -0.125), vec2(-0.375, 0.125), vec2(0.125, 0.375));
+
+void main() {
+    ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
+    if (pix.x >= F.size.x || pix.y >= F.size.y) return;
+
+    // 1 rayo por píxel (con el jitter del fotograma) o 4 (supermuestreo, F.size.z = 4).
+    const int spp = F.size.z == 4 ? 4 : 1;
+    vec3 c = vec3(0);
+    Hit primary;
+    for (int s = 0; s < spp; ++s) {
+        vec2 offset = spp == 1 ? F.p0.xy : kSsaa4[s];
+        Hit h;
+        vec3 r = tracePath(rayDir(vec2(pix) + 0.5 + offset), h);
+        if (s == 0) primary = h;
+        // Tonemap antes de promediar: así un reflejo del sol muy brillante en una de las
+        // muestras no domina el píxel entero, y los bordes quedan suaves de verdad.
+        c += r / (1.0 + r) * 1.6;
+    }
+    c /= float(spp);
+
+    // Color: Reinhard (ya aplicado) + sRGB, igual que la CPU (DLSS en modo LDR espera [0, 1]).
     imageStore(outColor, pix, vec4(toSRGB(c.r), toSRGB(c.g), toSRGB(c.b), 1.0));
 
     // Profundidad y motion vectors del impacto primario (proyección sin jitter).

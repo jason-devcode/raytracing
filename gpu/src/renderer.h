@@ -13,6 +13,7 @@ struct FrameInput {
     float jitterX = 0, jitterY = 0;
     float footprint = 1.0f; // huella del ray cone respecto al píxel de render
     float viewDist = 80.0f;
+    int samplesPerPixel = 1; // 1, o 4 para el supermuestreo (SSAA x4)
 };
 
 class GpuRenderer {
