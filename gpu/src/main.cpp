@@ -236,7 +236,9 @@ int main(int argc, char** argv) {
                               {"valle", Vec3(11.5f, 4.0f, 3.4f), 3.43f, -0.15f, false, 0, 1},
                               {"valle_noche", Vec3(11.5f, 4.0f, 3.4f), 3.43f, -0.15f, true, 0, 1},
                               // A ras de suelo, desde el prado, mirando la plataforma.
-                              {"valle_suelo", Vec3(3.0f, 1.7f, 22.0f), 4.577f, -0.06f, false, 0, 1}};
+                              {"valle_suelo", Vec3(3.0f, 1.7f, 22.0f), 4.577f, -0.06f, false, 0, 1},
+                              // De cerca, un cristal de cuarzo de la plataforma con el prado detrás.
+                              {"cristales", Vec3(8.6f, 2.0f, 8.2f), 3.85f, -0.08f, false, 0, 1}};
         const AaMode modes[] = {AaMode::Dlss, AaMode::Native};
         const int warm = 60, measured = 300;
         if (!benchDir.empty()) {
