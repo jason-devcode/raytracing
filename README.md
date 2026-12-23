@@ -366,8 +366,8 @@ texturas `.tga`), sigue en `assets/redcar/` y se puede poner con `--centro`.
 - **De PBR a nuestro modelo**: los materiales glTF tienen color base, metálico, rugosidad,
   barniz, transmisión... y el raytracer sólo color + reflectividad + emisión. La regla: los
   metales reflejan más cuanto más pulidos (llantas, retrovisores casi espejo); la pintura
-  con barniz (clearcoat) mantiene su color y refleja ~0.35; el cristal pasa a cristal
-  tintado oscuro que refleja (no hay refracción); los faros y pilotos **emiten luz** propia.
+  con barniz (clearcoat) mantiene su color y refleja ~0.35; el cristal es **transparente**
+  (ver abajo); los faros y pilotos **emiten luz** propia.
   Para el `.mtl` del Red car, que no dice nada del brillo, se usa el nombre del material.
 - **Varias mallas**: cada malla tiene su BLAS, y sus normales, UVs y materiales van todos
   seguidos en unos buffers globales; cada instancia guarda dónde empiezan sus triángulos, y
@@ -380,6 +380,24 @@ texturas `.tga`), sigue en `assets/redcar/` y se puede poner con `--centro`.
   en el impacto, de cuántos texels hay por unidad de superficie en ese triángulo (precalculado)
   y del ángulo con que el rayo ve la superficie. Así las texturas no parpadean de lejos ni
   en los reflejos.
+
+### Cristal transparente
+
+Las ventanillas dejan ver el interior (asientos, volante, jaula antivuelco):
+
+- El cristal es una **lámina fina**: el rayo lo atraviesa sin desviarse (en un cristal
+  plano de pocos milímetros la refracción casi no se nota) y toma su tinte. Atravesarlo no
+  cuenta como rebote.
+- Una parte de la luz se **refleja** según el ángulo (Fresnel, aproximación de Schlick: un
+  4 % de frente y casi todo de refilón), con un rayo aparte de un solo impacto; el camino
+  principal sigue a través.
+- La luz de las farolas y de la luna **entra en el coche**: los triángulos de cristal van en
+  su propio BLAS y en una instancia con otra máscara (0x04), y los rayos de sombra y de
+  oclusión sólo miran la máscara de lo sólido. Así el resto del coche sigue siendo opaco
+  para el hardware; marcar toda la malla como no opaca y decidir en el shader en cada
+  impacto funcionaba, pero costaba mucho más.
+
+![cristal transparente](capturas/gpu_cristal.png)
 
 ### Mapas de normales
 
