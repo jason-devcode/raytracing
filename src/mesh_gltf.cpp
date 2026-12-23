@@ -18,6 +18,16 @@
 
 namespace {
 
+// Transformación de las UV (KHR_texture_transform): escala, giro y desplazamiento, como
+// matriz afín de 2x3 (ver Mesh::Material::baseUV).
+void uvTransform(const cgltf_texture_view& v, float m[6]) {
+    if (!v.has_transform) return;
+    const cgltf_texture_transform& t = v.transform;
+    const float c = std::cos(t.rotation), s = std::sin(t.rotation);
+    const float r[6] = {c * t.scale[0], s * t.scale[1], t.offset[0], -s * t.scale[0], c * t.scale[1], t.offset[1]};
+    for (int i = 0; i < 6; ++i) m[i] = r[i];
+}
+
 Mesh::Material translateMaterial(const cgltf_material& m) {
     Mesh::Material out;
     out.name = m.name ? m.name : "";
@@ -34,6 +44,16 @@ Mesh::Material translateMaterial(const cgltf_material& m) {
             const uint8_t* src = static_cast<const uint8_t*>(bv->buffer->data) + bv->offset;
             out.textureData.assign(src, src + bv->size);
         }
+        uvTransform(p.base_color_texture, out.baseUV);
+    }
+    // Mapa de normales.
+    const cgltf_texture* nt = m.normal_texture.texture;
+    if (nt && nt->image && nt->image->buffer_view) {
+        const cgltf_buffer_view* bv = nt->image->buffer_view;
+        const uint8_t* src = static_cast<const uint8_t*>(bv->buffer->data) + bv->offset;
+        out.normalTextureData.assign(src, src + bv->size);
+        out.normalScale = m.normal_texture.scale;
+        uvTransform(m.normal_texture, out.normalUV);
     }
     const float smooth = 1.0f - roughness;
     if (m.has_transmission && m.transmission.transmission_factor > 0.0f) {
@@ -45,6 +65,7 @@ Mesh::Material translateMaterial(const cgltf_material& m) {
         // Pintura de coche: color debajo y una capa de barniz que refleja encima. Aunque
         // el glTF la marque como metálica, si la tratamos como un espejo se pierde el color.
         out.reflectivity = 0.2f + 0.15f * m.clearcoat.clearcoat_factor;
+        out.clearcoat = true;
     } else {
         // Metal: refleja más cuanto más pulido. No metal: apenas un brillo.
         out.reflectivity = metallic * std::pow(smooth, 1.5f) * 0.85f + (1.0f - metallic) * 0.05f * smooth;
@@ -56,16 +77,6 @@ Mesh::Material translateMaterial(const cgltf_material& m) {
         out.emission = Vec3(m.emissive_factor[0], m.emissive_factor[1], m.emissive_factor[2]) * strength;
     }
     return out;
-}
-
-// Transformación de las UV (extensión KHR_texture_transform): escala, giro y desplazamiento.
-void transformUV(const cgltf_texture_view& v, float& u, float& w) {
-    if (!v.has_transform) return;
-    const cgltf_texture_transform& t = v.transform;
-    float x = u * t.scale[0], y = w * t.scale[1];
-    const float c = std::cos(t.rotation), s = std::sin(t.rotation);
-    u = c * x + s * y + t.offset[0];
-    w = -s * x + c * y + t.offset[1];
 }
 
 } // namespace
@@ -109,11 +120,12 @@ bool Mesh::loadGltf(const std::string& path, std::string& error) {
         for (size_t pi = 0; pi < node.mesh->primitives_count; ++pi) {
             const cgltf_primitive& prim = node.mesh->primitives[pi];
             if (prim.type != cgltf_primitive_type_triangles) continue;
-            const cgltf_accessor *aPos = nullptr, *aNrm = nullptr, *aUV[2] = {nullptr, nullptr};
+            const cgltf_accessor *aPos = nullptr, *aNrm = nullptr, *aTan = nullptr, *aUV[2] = {nullptr, nullptr};
             for (size_t k = 0; k < prim.attributes_count; ++k) {
                 const cgltf_attribute& at = prim.attributes[k];
                 if (at.type == cgltf_attribute_type_position) aPos = at.data;
                 else if (at.type == cgltf_attribute_type_normal) aNrm = at.data;
+                else if (at.type == cgltf_attribute_type_tangent) aTan = at.data;
                 else if (at.type == cgltf_attribute_type_texcoord && at.index < 2) aUV[at.index] = at.data;
             }
             if (!aPos) continue;
@@ -129,6 +141,7 @@ bool Mesh::loadGltf(const std::string& path, std::string& error) {
             const size_t nv = aPos->count;
             std::vector<Vec3> vn(nv, Vec3(0, 0, 0));
             std::vector<float> vuv(nv * 2, 0.0f);
+            std::vector<float> vtan(nv * 4, 0.0f); // w = 0: sin tangente (se calcula luego)
             for (size_t v = 0; v < nv; ++v) {
                 float p[3] = {0, 0, 0};
                 cgltf_accessor_read_float(aPos, v, p, 3);
@@ -138,10 +151,21 @@ bool Mesh::loadGltf(const std::string& path, std::string& error) {
                     cgltf_accessor_read_float(aNrm, v, n, 3);
                     vn[v] = xformN(n);
                 }
+                if (aTan) {
+                    // Las tangentes van sobre la superficie: se transforman con la matriz tal cual.
+                    float t[4] = {1, 0, 0, 1};
+                    cgltf_accessor_read_float(aTan, v, t, 4);
+                    Vec3 d = c0 * t[0] + c1 * t[1] + c2 * t[2];
+                    if (length(d) > 0) {
+                        d = normalize(d);
+                        vtan[4 * v] = d.x; vtan[4 * v + 1] = d.y; vtan[4 * v + 2] = d.z;
+                        vtan[4 * v + 3] = (t[3] < 0 ? -1.0f : 1.0f) * (flip ? -1.0f : 1.0f);
+                    }
+                }
                 if (aTex) {
+                    // Las UV se guardan tal cual: cada textura aplica su propia transformación.
                     float t[2] = {0, 0};
                     cgltf_accessor_read_float(aTex, v, t, 2);
-                    if (tv) transformUV(*tv, t[0], t[1]);
                     vuv[2 * v] = t[0];
                     vuv[2 * v + 1] = t[1];
                 }
@@ -161,6 +185,7 @@ bool Mesh::loadGltf(const std::string& path, std::string& error) {
                     cnrm.push_back(length(n) > 0 ? normalize(n) : Vec3(0, 1, 0));
                     cuv.push_back(vuv[2 * tri[c]]);
                     cuv.push_back(vuv[2 * tri[c] + 1]);
+                    for (int k = 0; k < 4; ++k) ctan.push_back(vtan[4 * tri[c] + size_t(k)]);
                 }
                 tmat.push_back(mat);
             }
@@ -179,6 +204,7 @@ bool Mesh::loadGltf(const std::string& path, std::string& error) {
         for (int k = 0; k < 3; ++k) nrm[idx[t + k]] += fn;
     }
     for (Vec3& n : nrm) n = length(n) > 0 ? normalize(n) : Vec3(0, 1, 0);
+    computeMissingTangents();
     build();
     return true;
 }

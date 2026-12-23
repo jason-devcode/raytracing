@@ -22,6 +22,17 @@ public:
         std::vector<uint8_t> textureData; // o la textura metida en el archivo (PNG/JPG de un .glb)
         float reflectivity = 0.2f;
         Vec3 emission{0, 0, 0};
+        // Mapa de normales (sólo glTF, PNG metido en el archivo) y cuánto se nota (0 = nada).
+        std::vector<uint8_t> normalTextureData;
+        float normalScale = 1.0f;
+        // Pintura con barniz: el mapa de normales (los copos metálicos) está debajo del barniz,
+        // así que no afecta a los reflejos, que vienen del barniz liso.
+        bool clearcoat = false;
+        // Transformación de las UV de cada textura (KHR_texture_transform), en filas:
+        //   u' = m[0]·u + m[1]·v + m[2]      v' = m[3]·u + m[4]·v + m[5]
+        // Así una textura pequeña se repite muchas veces (la tapicería, x200) sin cambiar la malla.
+        float baseUV[6] = {1, 0, 0, 0, 1, 0};
+        float normalUV[6] = {1, 0, 0, 0, 1, 0};
     };
 
     // Carga un .obj (o un .gltf/.glb, según la extensión; ver loadGltf).
@@ -59,6 +70,9 @@ public:
     // distintas en cada cara (aristas vivas, costuras de la textura).
     const std::vector<Vec3>& cornerNormals() const { return cnrm; }
     const std::vector<float>& cornerUVs() const { return cuv; }
+    // Tangente por esquina (x, y, z, w): con la normal forman la base del mapa de normales; la
+    // bitangente es cross(normal, tangente) · w (w = ±1 según si la textura está en espejo).
+    const std::vector<float>& cornerTangents() const { return ctan; }
     // Material de cada triángulo (-1 = sin material) y la lista de materiales.
     const std::vector<int>& triangleMaterials() const { return tmat; }
     const std::vector<Material>& materials() const { return mats; }
@@ -79,11 +93,15 @@ private:
                   const std::vector<Vec3>& tmin, const std::vector<Vec3>& tmax, int depth);
 
     bool loadMtl(const std::string& path);
+    // Tangentes de las esquinas que no la traen (w == 0), a partir de cómo cambian las UV
+    // sobre el triángulo.
+    void computeMissingTangents();
 
     std::vector<Vec3> pos, nrm;  // por vértice
     std::vector<uint32_t> idx;   // 3 índices por triángulo (reordenados según el BVH)
     std::vector<Vec3> cnrm;      // normal por esquina
     std::vector<float> cuv;      // (u, v) por esquina
+    std::vector<float> ctan;     // tangente (x, y, z, w) por esquina
     std::vector<int> tmat;       // material por triángulo
     std::vector<Material> mats;
     std::vector<Node> nodes;

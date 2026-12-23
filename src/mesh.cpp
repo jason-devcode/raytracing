@@ -181,8 +181,36 @@ bool Mesh::load(const std::string& path, std::string& error) {
         for (size_t m = 0; m < mats.size(); ++m)
             if (mats[m].name == pendingMat[t]) tmat[t] = int(m);
 
+    ctan.assign(corners * 4, 0.0f);
+    computeMissingTangents();
     build();
     return true;
+}
+
+void Mesh::computeMissingTangents() {
+    for (size_t t = 0; t < idx.size() / 3; ++t) {
+        const Vec3 &p0 = pos[idx[3 * t]], &p1 = pos[idx[3 * t + 1]], &p2 = pos[idx[3 * t + 2]];
+        const float* uv = &cuv[6 * t];
+        const Vec3 e1 = p1 - p0, e2 = p2 - p0;
+        const float du1 = uv[2] - uv[0], dv1 = uv[3] - uv[1], du2 = uv[4] - uv[0], dv2 = uv[5] - uv[1];
+        const float det = du1 * dv2 - du2 * dv1;
+        // Resolver e = du·T + dv·B en el triángulo: T = dp/du, B = dp/dv.
+        Vec3 T(1, 0, 0), B(0, 0, 1);
+        if (std::fabs(det) > 1e-12f) {
+            T = (e1 * dv2 - e2 * dv1) / det;
+            B = (e2 * du1 - e1 * du2) / det;
+        }
+        for (int k = 0; k < 3; ++k) {
+            float* tg = &ctan[4 * (3 * t + size_t(k))];
+            if (tg[3] != 0.0f) continue; // ya la traía el archivo
+            const Vec3& n = cnrm[3 * t + size_t(k)];
+            Vec3 o = T - n * dot(n, T); // ortogonal a la normal (Gram-Schmidt)
+            if (length(o) < 1e-12f) o = std::fabs(n.x) < 0.9f ? cross(n, Vec3(1, 0, 0)) : cross(n, Vec3(0, 1, 0));
+            o = normalize(o);
+            tg[0] = o.x; tg[1] = o.y; tg[2] = o.z;
+            tg[3] = dot(cross(n, o), B) < 0.0f ? -1.0f : 1.0f;
+        }
+    }
 }
 
 // ---------------------------------------------------------------- Construcción del BVH (SAH)
@@ -215,6 +243,7 @@ void Mesh::build() {
     std::vector<uint32_t> newIdx(idx.size());
     std::vector<Vec3> newN(cnrm.size());
     std::vector<float> newUV(cuv.size());
+    std::vector<float> newTan(ctan.size());
     std::vector<int> newMat(tmat.size());
     for (int t = 0; t < n; ++t) {
         const int o = order[t];
@@ -223,12 +252,14 @@ void Mesh::build() {
             newN[3 * t + k] = cnrm[3 * o + k];
             newUV[2 * (3 * t + k)] = cuv[2 * (3 * o + k)];
             newUV[2 * (3 * t + k) + 1] = cuv[2 * (3 * o + k) + 1];
+            for (int c = 0; c < 4; ++c) newTan[4 * (3 * t + k) + c] = ctan[4 * (3 * o + k) + c];
         }
         newMat[t] = tmat[o];
     }
     idx.swap(newIdx);
     cnrm.swap(newN);
     cuv.swap(newUV);
+    ctan.swap(newTan);
     tmat.swap(newMat);
     for (auto* v : {&p0x, &p0y, &p0z, &e1x, &e1y, &e1z, &e2x, &e2y, &e2z}) v->resize(n);
     for (int t = 0; t < n; ++t) {
