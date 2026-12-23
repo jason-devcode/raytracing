@@ -8,6 +8,7 @@
 #extension GL_GOOGLE_include_directive : require
 
 #include "common.glsl"
+#include "textures.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -19,9 +20,9 @@ layout(set = 0, binding = 3, rg16f) uniform writeonly image2D outMotion;
 // Datos de cada instancia (el índice es el "custom index" de la instancia en el TLAS).
 struct Obj {
     vec4 albedoRefl;  // rgb + reflectividad
-    uvec4 info;       // x = tipo (0 esfera, 1 malla), y = semilla de textura
+    uvec4 info;       // x = tipo (0 esfera, 1 malla), y = semilla de textura, z = 1 si lleva textura
     vec4 prev0, prev1, prev2; // transformación objeto->mundo del fotograma ANTERIOR (filas 3x4)
-    vec4 extra;       // x = radio envolvente
+    vec4 extra;       // x = radio envolvente; yzw = centro de la malla (espacio del objeto)
 };
 layout(std430, set = 0, binding = 4) readonly buffer Objs { Obj objs[]; };
 // La malla (tetera): normales por vértice e índices de los triángulos, en el orden del BLAS.
@@ -210,6 +211,11 @@ void main() {
         if (h.kind == -1) {
             if (F.p1.x > 0.0) shadeWater(h, rd, coneWidth);
             else h.albedo = floorAlbedo(h.pos, rd, coneWidth);
+        } else if (objs[h.obj].info.z == 1u) {
+            // Textura procedural, pegada al objeto: se calcula en su espacio local.
+            Obj o = objs[h.obj];
+            vec3 uvDir = h.kind == 0 ? normalize(h.objPos) : normalize(h.objPos - o.extra.yzw);
+            applyTexture(o.info.y, uvDir, h.n, rd, coneWidth, h.radius, h.albedo, h.refl);
         }
         // Rayo de sombra (sólo si la cara mira al sol).
         vec3 p = h.pos + h.n * (h.kind == -1 ? 0.01 : kEps);

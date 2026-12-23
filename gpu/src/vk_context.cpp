@@ -14,7 +14,7 @@ static void addUnique(std::vector<const char*>& list, const char* name) {
     list.push_back(name);
 }
 
-bool VkContext::init(const char* title, int width, int height, std::string& error) {
+bool VkContext::init(const char* title, int width, int height, bool vsync, std::string& error) {
     if (SDL_Init(SDL_INIT_VIDEO) != 0) {
         error = std::string("SDL_Init: ") + SDL_GetError();
         return false;
@@ -169,6 +169,16 @@ bool VkContext::init(const char* title, int width, int height, std::string& erro
         VK_CHECK(vkCreateSemaphore(device, &sci, nullptr, &f.renderFinished));
     }
 
+    if (!vsync) { // sin vsync: IMMEDIATE si existe, si no MAILBOX
+        uint32_t pm = 0;
+        vkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, &pm, nullptr);
+        std::vector<VkPresentModeKHR> modes(pm);
+        vkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, &pm, modes.data());
+        for (auto m : modes)
+            if (m == VK_PRESENT_MODE_MAILBOX_KHR) presentMode = m;
+        for (auto m : modes)
+            if (m == VK_PRESENT_MODE_IMMEDIATE_KHR) presentMode = m;
+    }
     if (!createSwapchain()) {
         error = "No se pudo crear la swapchain";
         return false;
@@ -207,7 +217,7 @@ bool VkContext::createSwapchain() {
     sci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     sci.preTransform = caps.currentTransform;
     sci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-    sci.presentMode = VK_PRESENT_MODE_FIFO_KHR; // con vsync, como la versión CPU
+    sci.presentMode = presentMode; // FIFO = con vsync, como la versión CPU
     sci.clipped = VK_TRUE;
     if (vkCreateSwapchainKHR(device, &sci, nullptr, &swapchain) != VK_SUCCESS) return false;
     vkGetSwapchainImagesKHR(device, swapchain, &n, nullptr);

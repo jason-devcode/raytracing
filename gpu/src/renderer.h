@@ -36,11 +36,20 @@ public:
     uint32_t height() const { return renderH; }
     size_t lastInstanceCount() const { return lastInstances; }
 
+    // Cronómetros. Tras record() y lo que se grabe después (DLSS, copia a pantalla), llamar a
+    // markPostProcessDone(). Los tiempos son los del último fotograma terminado de ese hueco.
+    void markPostProcessDone(VkCommandBuffer cmd);
+    float gpuTlasMs() const { return gpuMs[0]; }
+    float gpuRaysMs() const { return gpuMs[1]; }
+    float gpuPostMs() const { return gpuMs[2]; }
+    float cpuInstanceMs() const { return cpuInstancesMs; }
+
 private:
     struct Slot {
         Tlas tlas;
         Buffer objs, ubo;
         VkDescriptorSet set = VK_NULL_HANDLE;
+        bool timed = false; // ya tiene marcas de tiempo de un fotograma anterior
     };
     void createImages();
     void destroyImages();
@@ -55,6 +64,12 @@ private:
     AccelStruct sphereBlas, meshBlas;
     Buffer meshVertices, meshNormals, meshIndices;
     std::vector<GridObject> gridNow;
+    Vec3 meshMin, meshMax;
+    VkQueryPool queries = VK_NULL_HANDLE;
+    float timestampPeriodNs = 1.0f;
+    float gpuMs[3] = {0, 0, 0};
+    float cpuInstancesMs = 0.0f;
+    int currentSlot = 0;
     Slot slots[VkContext::kFramesInFlight];
     VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
     VkDescriptorPool pool = VK_NULL_HANDLE;

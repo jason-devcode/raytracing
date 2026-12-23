@@ -18,11 +18,14 @@
 #include <chrono>
 #include <cstdio>
 
-int main() {
+int main(int argc, char** argv) {
     const int winW = 1920, winH = 1080;
+    bool vsync = true;
+    for (int i = 1; i < argc; ++i)
+        if (std::string(argv[i]) == "--no-vsync") vsync = false;
     VkContext vk;
     std::string err;
-    if (!vk.init("Raytracer GPU", winW, winH, err)) {
+    if (!vk.init("Raytracer GPU", winW, winH, vsync, err)) {
         std::fprintf(stderr, "Error: %s\n", err.c_str());
         return 1;
     }
@@ -137,8 +140,10 @@ int main() {
         if (useDlss) {
             // DLSS espera el jitter con el signo contrario al desplazamiento del rayo.
             dlss.evaluate(cmd, renderer.color(), renderer.depth(), renderer.motion(), -in.jitterX, -in.jitterY, reset);
+            renderer.markPostProcessDone(cmd);
             renderer.blitToSwapchain(cmd, vk.swapchainImage(idx), vk.swapchainExtent(), dlss.output());
         } else {
+            renderer.markPostProcessDone(cmd);
             renderer.blitToSwapchain(cmd, vk.swapchainImage(idx), vk.swapchainExtent(), renderer.color());
         }
         vk.endFrame(idx);
@@ -146,10 +151,13 @@ int main() {
 
         fpsAccum += dt;
         if (++fpsFrames == 30) {
-            char title[200];
-            std::snprintf(title, sizeof title, "Raytracer GPU | %s | render %ux%u -> %ux%u | %zu instancias | %.1f fps",
+            char title[320];
+            std::snprintf(title, sizeof title,
+                          "Raytracer GPU | %s | render %ux%u -> %ux%u | %zu instancias | %.1f fps | GPU: TLAS %.2f ms, "
+                          "rayos %.2f ms, DLSS %.2f ms | CPU instancias %.2f ms",
                           useDlss ? dlssModeName(mode) : "nativo", renderer.width(), renderer.height(), outW, outH,
-                          renderer.lastInstanceCount(), fpsFrames / fpsAccum);
+                          renderer.lastInstanceCount(), fpsFrames / fpsAccum, renderer.gpuTlasMs(),
+                          renderer.gpuRaysMs(), renderer.gpuPostMs(), renderer.cpuInstanceMs());
             SDL_SetWindowTitle(vk.window, title);
             std::printf("%s\n", title);
             fpsAccum = 0;

@@ -39,7 +39,8 @@ class VkContext {
 public:
     // Crea todo: ventana SDL de width x height, Vulkan con las extensiones de ray tracing y
     // las que pida NGX (DLSS), y la swapchain.
-    bool init(const char* title, int width, int height, std::string& error);
+    // vsync = false: presentar sin esperar al refresco (para medir el rendimiento real).
+    bool init(const char* title, int width, int height, bool vsync, std::string& error);
     void destroy();
 
     // --- recursos
@@ -103,5 +104,6 @@ private:
     VkExtent2D swapExtent{};
     VkFormat swapFormat = VK_FORMAT_B8G8R8A8_UNORM;
     Frame frames[kFramesInFlight]{};
+    VkPresentModeKHR presentMode = VK_PRESENT_MODE_FIFO_KHR;
     int frameSlot = 0;
 };

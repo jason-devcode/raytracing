@@ -1,4 +1,7 @@
 #include "renderer.h"
+#include "textures.h"
+
+#include <chrono>
 
 #include <cmath>
 #include <cstring>
@@ -159,6 +162,14 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
         vkUpdateDescriptorSets(vk->device, 3, wr, 0, nullptr);
     }
     createImages();
+    // Cronómetros de la GPU: 4 marcas por fotograma en vuelo.
+    VkQueryPoolCreateInfo qci{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+    qci.queryType = VK_QUERY_TYPE_TIMESTAMP;
+    qci.queryCount = 4 * VkContext::kFramesInFlight;
+    VK_CHECK(vkCreateQueryPool(vk->device, &qci, nullptr, &queries));
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(vk->physical, &props);
+    timestampPeriodNs = props.limits.timestampPeriod;
     // Hasta que haya malla, unos buffers mínimos para que los descriptores sean válidos.
     meshNormals = vk->createBuffer(16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false);
     meshIndices = vk->createBuffer(16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false);
@@ -206,6 +217,8 @@ void GpuRenderer::setMesh(const Mesh& mesh) {
     vk->upload(meshNormals, nrm.data(), nrm.size() * 4);
     vk->upload(meshIndices, I.data(), I.size() * 4);
     meshBlas = buildBlasTriangles(*vk, meshVertices, uint32_t(P.size()), meshIndices, uint32_t(I.size() / 3));
+    meshMin = mesh.boundsMin();
+    meshMax = mesh.boundsMax();
     writeMeshDescriptors();
 }
 
@@ -253,13 +266,26 @@ void GpuRenderer::resize(uint32_t w, uint32_t h) {
 
 void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& in) {
     Slot& s = slots[slotIndex];
+    currentSlot = slotIndex;
+    // Tiempos de GPU del último fotograma que usó este hueco (su fence ya se esperó).
+    uint64_t ts[4];
+    if (s.timed && vkGetQueryPoolResults(vk->device, queries, uint32_t(slotIndex * 4), 4, sizeof ts, ts,
+                                         sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+        const double toMs = double(timestampPeriodNs) * 1e-6;
+        gpuMs[0] = float(double(ts[1] - ts[0]) * toMs);
+        gpuMs[1] = float(double(ts[2] - ts[1]) * toMs);
+        gpuMs[2] = float(double(ts[3] - ts[2]) * toMs);
+    }
+    vkCmdResetQueryPool(cmd, queries, uint32_t(slotIndex * 4), 4);
+    vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, queries, uint32_t(slotIndex * 4));
+    s.timed = true;
 
     // 1) Instancias y datos de los objetos. Cada objeto: una instancia en el TLAS (qué BLAS
     //    y con qué transformación) y una entrada en objs[] (material y posición anterior).
     instances.clear();
     auto* objs = static_cast<ObjGPU*>(s.objs.mapped);
     auto add = [&](const float m[3][4], const float prev[3][4], bool isMesh, const Vec3& albedo, float refl,
-                   uint32_t seed, float boundRadius) {
+                   uint32_t seed, float boundRadius, bool textured, const Vec3& meshCenter) {
         if (instances.size() >= kMaxObjects) return;
         uint32_t i = uint32_t(instances.size());
         VkAccelerationStructureInstanceKHR inst{};
@@ -273,27 +299,35 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
         put(o.albedoRefl, albedo, refl);
         o.info[0] = isMesh ? 1 : 0;
         o.info[1] = seed;
-        o.info[2] = o.info[3] = 0;
+        o.info[2] = textured ? 1 : 0;
+        o.info[3] = 0;
         std::memcpy(o.prev, prev, sizeof(float) * 12);
         o.extra[0] = boundRadius;
-        o.extra[1] = o.extra[2] = o.extra[3] = 0;
+        o.extra[1] = meshCenter.x;
+        o.extra[2] = meshCenter.y;
+        o.extra[3] = meshCenter.z;
     };
     float m[3][4], pm[3][4];
+    Vec3 meshCenter(0, 0, 0);
+    if (meshBlas.handle) meshCenter = (meshMin + meshMax) * 0.5f;
     // Plaza: esferas animadas...
     const auto& sph = in.scene.spheres;
     for (size_t i = 0; i < sph.size(); ++i) {
         sphereTransform(sph[i], m);
         sphereTransform(i < in.prevScene.spheres.size() ? in.prevScene.spheres[i] : sph[i], pm);
-        add(m, pm, false, sph[i].albedo, sph[i].reflectivity, 0x1234567u + uint32_t(i) * 0x9e3779b9u, sph[i].radius);
+        // Misma semilla de textura que plazaTexSeed() en la CPU.
+        add(m, pm, false, sph[i].albedo, sph[i].reflectivity, tex::mix(uint32_t(i) * 0x9e3779b9u + 0x1234567u),
+            sph[i].radius, true, Vec3(0, 0, 0));
     }
     // ... y la tetera del centro.
     if (in.scene.meshInst.mesh && meshBlas.handle) {
         const MeshInstance& mi = in.scene.meshInst;
         meshTransform(mi, m);
         meshTransform(in.prevScene.meshInst.mesh ? in.prevScene.meshInst : mi, pm);
-        add(m, pm, true, mi.albedo, mi.reflectivity, 0, mi.boundRadius);
+        add(m, pm, true, mi.albedo, mi.reflectivity, 0, mi.boundRadius, false, meshCenter); // porcelana lisa
     }
     // Mundo infinito: todos los objetos a menos de la distancia de visión.
+    auto c0 = std::chrono::steady_clock::now();
     collectGridObjects(in.camera.pos, in.viewDist, in.scene.ocean, gridNow);
     for (const GridObject& g : gridNow) {
         GridObject prev;
@@ -307,9 +341,10 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
             sphereTransform(a, m);
             sphereTransform(b, pm);
         }
-        add(m, pm, g.teapot, g.albedo, g.reflectivity, g.texSeed, g.radius);
+        add(m, pm, g.teapot, g.albedo, g.reflectivity, g.texSeed, g.radius, true, meshCenter);
     }
     lastInstances = instances.size();
+    cpuInstancesMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - c0).count();
 
     // 2) Parámetros del fotograma.
     FrameUBO u{};
@@ -341,6 +376,8 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     mb.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
                          VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
+    vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, queries,
+                        uint32_t(slotIndex * 4 + 1));
 
     // 4) Imágenes de salida en layout GENERAL (escritura desde el shader).
     for (const Image* img : {&colorImg, &depthImg, &motionImg})
@@ -352,6 +389,11 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeLayout, 0, 1, &s.set, 0, nullptr);
     vkCmdDispatch(cmd, (renderW + 7) / 8, (renderH + 7) / 8, 1);
+    vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, queries, uint32_t(slotIndex * 4 + 2));
+}
+
+void GpuRenderer::markPostProcessDone(VkCommandBuffer cmd) {
+    vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, queries, uint32_t(currentSlot * 4 + 3));
 }
 
 void GpuRenderer::blitToSwapchain(VkCommandBuffer cmd, VkImage swapImage, VkExtent2D extent, const Image& src) {
@@ -388,6 +430,7 @@ void GpuRenderer::destroy() {
     destroyAccel(*vk, sphereBlas);
     destroyAccel(*vk, meshBlas);
     for (Buffer* b : {&meshVertices, &meshNormals, &meshIndices}) vk->destroyBuffer(*b);
+    vkDestroyQueryPool(vk->device, queries, nullptr);
     vkDestroyPipeline(vk->device, pipeline, nullptr);
     vkDestroyPipelineLayout(vk->device, pipeLayout, nullptr);
     vkDestroyDescriptorPool(vk->device, pool, nullptr);

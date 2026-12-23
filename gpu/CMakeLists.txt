@@ -8,7 +8,7 @@ set(SHADER_SPV ${CMAKE_CURRENT_BINARY_DIR}/raytrace.spv)
 add_custom_command(
   OUTPUT ${SHADER_SPV}
   COMMAND ${GLSLANG} --target-env vulkan1.2 -V ${SHADER_SRC} -o ${SHADER_SPV}
-  DEPENDS ${SHADER_SRC} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common.glsl
+  DEPENDS ${SHADER_SRC} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common.glsl ${CMAKE_CURRENT_SOURCE_DIR}/shaders/textures.glsl
   COMMENT "Compilando shaders")
 add_custom_target(gpu_shaders DEPENDS ${SHADER_SPV})
 
