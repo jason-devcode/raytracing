@@ -20,11 +20,14 @@
 #include "taa.h"
 #include "vk_context.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
+#include <string>
 #include <vector>
 
 // Formas de obtener la imagen final, para comparar con la tecla Espacio.
@@ -105,6 +108,9 @@ int main(int argc, char** argv) {
     // R: ReSTIR para las sombras de las luces puntuales (un rayo en vez de 7). Desactivado por
     // defecto: con sólo 7 luces apenas ahorra y mete ruido en las sombras (ver el README).
     bool restir = false;
+    std::string benchView;
+    int lanternCount = 300;  // --farolillos N: cuántos farolillos pone la tecla F
+    bool lanternsOn = false; // F: farolillos flotando en el mar (muchas luces)
     std::string benchDir;
     std::string centerModel = RT_ASSETS_DIR "/carconcept/CarConcept.glb"; // --centro otro.obj/.glb para cambiarlo
     for (int i = 1; i < argc; ++i) {
@@ -112,6 +118,11 @@ int main(int argc, char** argv) {
         if (arg == "--no-vsync") vsync = false;
         else if (arg == "--centro" && i + 1 < argc) centerModel = argv[++i];
         else if (arg == "--restir") restir = true;
+        else if (arg == "--vista" && i + 1 < argc) benchView = argv[++i]; // benchmark: sólo esa vista
+        else if (arg == "--farolillos" && i + 1 < argc) {
+            lanternCount = std::clamp(std::atoi(argv[++i]), 0, 1000);
+            lanternsOn = true;
+        }
         else if (arg == "--bench") {
             // Benchmark: vistas fijas, animación determinista, sin vsync. Imprime los tiempos
             // medios de la GPU y guarda una imagen de cada vista (para comprobar que una
@@ -201,10 +212,13 @@ int main(int argc, char** argv) {
             Vec3 pos;
             float yaw, pitch;
             bool night;
+            int lanterns;
         };
-        const View views[] = {{"plataforma", Vec3(7.2f, 3.0f, 2.1f), 3.43f, -0.2f, true},
-                              {"coche", Vec3(4.3f, 2.0f, 1.25f), 3.43f, -0.22f, true},
-                              {"mar_dia", Vec3(7.2f, 3.0f, 2.1f), 0.3f, -0.08f, false}};
+        const View views[] = {{"plataforma", Vec3(7.2f, 3.0f, 2.1f), 3.43f, -0.2f, true, 0},
+                              {"coche", Vec3(4.3f, 2.0f, 1.25f), 3.43f, -0.22f, true, 0},
+                              {"mar_dia", Vec3(7.2f, 3.0f, 2.1f), 0.3f, -0.08f, false, 0},
+                              // Muchas luces: los farolillos, vistos desde lo alto de la plataforma.
+                              {"farolillos", Vec3(9.0f, 5.5f, 9.0f), 3.93f, -0.35f, true, lanternCount}};
         const AaMode modes[] = {AaMode::Dlss, AaMode::Native};
         const int warm = 60, measured = 300;
         if (!benchDir.empty()) {
@@ -217,6 +231,7 @@ int main(int argc, char** argv) {
                     "CPU inst");
         double sumRays[2] = {0, 0};
         for (const View& v : views) {
+            if (!benchView.empty() && benchView != v.name) continue;
             for (AaMode m : modes) {
                 if (quit) break;
                 aa = m;
@@ -247,6 +262,7 @@ int main(int argc, char** argv) {
                     in.footprint = float(renderer.width()) / float(outW);
                     in.night = v.night;
                     in.restir = restir;
+                    in.lanterns = v.lanterns;
                     in.resetHistory = f == 0;
                     in.frameIndex = f;
                     uint32_t idx;
@@ -323,6 +339,7 @@ int main(int argc, char** argv) {
             else if (k == SDLK_o) ao = !ao;
             else if (k == SDLK_b) normalMaps = !normalMaps;
             else if (k == SDLK_r) { restir = !restir; reset = true; }
+            else if (k == SDLK_f) { lanternsOn = !lanternsOn; reset = true; }
             else if (k == SDLK_l) {
                 preset = DlssPreset((int(preset) + 1) % 3);
                 dlss.setPreset(preset);
@@ -377,6 +394,7 @@ int main(int argc, char** argv) {
         in.ambientOcclusion = ao;
         in.normalMaps = normalMaps;
         in.restir = restir;
+        in.lanterns = lanternsOn ? lanternCount : 0;
         in.resetHistory = reset;
         in.frameIndex = frame;
         ++frame;
@@ -401,7 +419,8 @@ int main(int argc, char** argv) {
                                     {"N", "día / noche", night ? "noche" : "día"},
                                     {"O", "oclusión ambiental", ao ? "sí" : "no"},
                                     {"B", "mapas de normales del coche", normalMaps ? "sí" : "no"},
-                                    {"R", "sombras de las luces", restir ? "ReSTIR (1 rayo)" : "exactas (7 rayos)"},
+                                    {"F", "farolillos en el mar", lanternsOn ? std::to_string(lanternCount) : "no"},
+                                    {"R", "sombras de las luces", restir ? "ReSTIR (1 rayo)" : "exactas (1 por luz)"},
                                     {"M", "mar / tablero", sea ? "mar" : "tablero"},
                                     {"T", "teteras", tp},
                                     {"V", "visión", vd},
