@@ -471,8 +471,10 @@ las luces y la plataforma del coche. `--escenario valle` arranca en el segundo.
     y más pequeñas.
   Con DLSS Performance, el valle cuesta unos 4.5–5 ms de rayos.
 - **Cristales y burbujas con óptica de verdad** (ver abajo): cristales de cuarzo (prismas
-  hexagonales con punta) en racimos por las laderas, y burbujas de jabón flotando cerca del
-  suelo.
+  hexagonales con punta) en racimos por las laderas, 55 burbujas de jabón de todos los tamaños
+  a todas las alturas (más abajo que arriba), y "cristal líquido": 46 gotas macizas de vidrio
+  de colores (magenta, cian, naranja, azul, violeta), en racimos junto a la plataforma y
+  flotando alrededor.
 - **Plataforma** blanca brillante con un cristal de cuarzo en cada esquina; de noche, orbes de luz
   flotando alrededor.
 - **Visión nocturna** (en los dos escenarios): con poca luz el ojo pierde los colores, así
@@ -506,8 +508,18 @@ Antes eran una lámina fina: el rayo los atravesaba recto y se teñía. Ahora:
   menor arriba (el agua escurre hacia abajo) y tiene remolinos que se mueven, así que salen las
   franjas de color de una pompa real; donde es finísima no refleja nada. Por ser tan fina no
   desvía la luz: lo que no refleja sigue recto.
+- **Gotas de vidrio de colores**: vidrio macizo (índice 1.5) como el cuarzo, pero cada una con
+  su absorción: la magenta absorbe el verde, la cian el rojo, la naranja el azul... Por
+  Beer-Lambert, intensas en el centro (más vidrio que atravesar) y casi transparentes en el
+  borde. En una esfera la salida se calcula directamente (la cuerda mide 2·r·cos θ y no puede
+  haber reflexión interna total), sin volver a recorrer la escena; lo mismo con la cara de
+  atrás de las burbujas.
+- Los reflejos débiles de un vidrio (de frente refleja ~4 %) toman el color del cielo sin
+  nubes en vez de trazar un rayo: es casi lo único que se distingue en ellos. Los fuertes (en
+  los bordes) se trazan.
 - Atravesar cristales no cuenta como rebote (hasta 12 pasos por camino).
-- Con DLSS, el valle con la óptica nueva cuesta unos 6 ms de rayos (antes ~4.7).
+- Con DLSS, el valle con todo esto cuesta unos 8 ms de rayos (~95 fps): las gotas ~2 ms, las
+  nubes ~1.2 ms y pasar de 18 a 55 burbujas ~0.5 ms.
 
 ![cristales y burbujas](capturas/gpu_cristales.png)
 
@@ -577,15 +589,17 @@ Sin (izquierda) y con (derecha) iluminación global:
 
 ## Cielo con nubes
 
-- **Cielo de día** con los colores de uno despejado real (sacados de fotos, en sRGB y pasados a
-  lineal): azul intenso en el cenit que se aclara hacia un horizonte blanco azulado, halo
-  cálido alrededor del sol (dispersión de Mie) y el disco del sol. Se probó el modelo
+- **Cielo de día** con los colores de uno despejado de verano (sacados de fotos, en sRGB y
+  pasados a lineal): azul profundo en el cenit, más claro a media altura y muy pálido en el
+  horizonte, halo cálido alrededor del sol (dispersión de Mie) y el disco del sol. Se probó el modelo
   analítico de Preetham (1999), pero con este tonemap salía grisáceo y con el horizonte
   violeta.
-- **Nubes**: ruido fractal sobre un plano alto que el viento desplaza despacio. Las partes
-  gruesas se ven grises por abajo y las que están hacia el sol, más brillantes; se filtran con
-  el tamaño del píxel en el plano para que no parpadeen cerca del horizonte. De noche son
-  oscuras y tapan las estrellas.
+- **Nubes**: cúmulos (las de algodón) sobre un plano alto que el viento desplaza despacio.
+  Forma con ruido "billow" (1 - |2·ruido - 1|, bultos redondeados) con el dominio deformado y
+  un umbral alto: nubes sueltas con bordes definidos y cielo limpio entre ellas. Volumen con un
+  relieve: la densidad aquí frente a la de un poco más hacia el sol, así que la cara al sol se
+  ve blanca y la contraria y la base, grises. Se filtran con el tamaño del píxel en el plano
+  para que no parpadeen cerca del horizonte. De noche son oscuras y tapan las estrellas.
 
 ![día](capturas/gpu_dia.png)
 ![noche](capturas/gpu_noche.png)
