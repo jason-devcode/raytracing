@@ -289,7 +289,7 @@ void shadeWater(inout Hit h, vec3 rd, float coneWidth) {
     float m = 1.0 - cosI, m2 = m * m;
     h.refl = 0.02 + 0.98 * m2 * m2 * m;
     float crest = clamp(oceanHeight(h.pos.xz, time, amp) / (kWaveAmp * amp), -1.0, 1.0);
-    h.albedo = mix(vec3(0.01, 0.05, 0.08), vec3(0.03, 0.16, 0.17), 0.5 + 0.5 * crest);
+    h.albedo = mix(vec3(0.008, 0.035, 0.055), vec3(0.02, 0.10, 0.11), 0.5 + 0.5 * crest); // azul verdoso de mar abierto
     float foam = clamp((crest - 0.72) / 0.25, 0.0, 1.0);
     foam *= foam;
     h.albedo = mix(h.albedo, vec3(0.85, 0.9, 0.92), foam * 0.45);
@@ -335,7 +335,8 @@ vec3 skyColor(vec3 rd) {
     float night = F.sunColor.w;
     vec3 day = sky(rd, F.sunTime.xyz);
     if (night <= 0.0) return day;
-    vec3 n = mix(vec3(0.02, 0.03, 0.055), vec3(0.003, 0.005, 0.014), clamp(rd.y * 0.5 + 0.5, 0.0, 1.0));
+    // Noche: azul marino casi negro arriba y un poco más claro en el horizonte.
+    vec3 n = mix(vec3(0.018, 0.026, 0.045), vec3(0.002, 0.004, 0.012), clamp(sqrt(max(rd.y, 0.0)), 0.0, 1.0));
     if (rd.y > 0.0) { // estrellas: puntos aleatorios en una rejilla de direcciones
         vec3 q = rd * 350.0;
         float hs = hash3(ivec3(floor(q)));
@@ -402,8 +403,8 @@ float ambientOcclusion(vec3 p, vec3 n, ivec2 pix, int sampleIndex) {
 }
 
 // Por debajo de esto, una luz no cambia el píxel final ni en una fracción de nivel de gris:
-// tras el tonemap (x1.6) y el paso a sRGB (pendiente 12.92 en lo más oscuro), 3e-5 en lineal
-// son ~0.16 niveles de 255 en el peor caso. Así no se lanza el rayo de sombra de una luz que
+// tras el tonemap (pendiente máxima ~1.6 con la exposición de noche) y el paso a sRGB
+// (pendiente 12.92 en lo más oscuro), 3e-5 en lineal son ~0.16 niveles de 255 en el peor caso. Así no se lanza el rayo de sombra de una luz que
 // ilumina algo casi negro (el interior del coche, los neumáticos) o un reflejo muy atenuado.
 const float kInvisible = 3e-5;
 float maxc(vec3 v) { return max(v.x, max(v.y, v.z)); }
@@ -438,7 +439,8 @@ bool pointLight(int i, Hit h, vec3 p, vec3 rd, out vec3 Ld, out float dist, out 
 
 // pointLights = false: sin las luces puntuales (las pone ReSTIR, ver restirLights).
 vec3 lighting(Hit h, vec3 p, vec3 rd, float weight, bool pointLights, out vec3 ambient, out vec3 diffuse) {
-    ambient = h.albedo * mix(vec3(0.18, 0.2, 0.25), vec3(0.03, 0.035, 0.06), F.sunColor.w);
+    // Luz ambiente: la del cielo, azulada (de día más que la del sol, que es cálida).
+    ambient = h.albedo * mix(vec3(0.17, 0.22, 0.32), vec3(0.03, 0.035, 0.06), F.sunColor.w);
     diffuse = vec3(0);
     vec3 col = vec3(0);
     vec3 L = F.sunTime.xyz;
@@ -611,6 +613,11 @@ void shadeMeshMaterial(inout Hit h, vec3 rd, float coneWidth) {
     h.emission = m.emission.rgb;
     h.glass = m.emission.w > 0.5;
     float cosT = max(abs(dot(h.n, rd)), 0.05);
+    // Pintura con barniz: el barniz es un dieléctrico, refleja según el ángulo (Fresnel,
+    // Schlick con el ~5 % de un barniz de frente). De frente se ve el color de la pintura y en
+    // los bordes, el reflejo; con una reflectividad fija el rojo salía rosa de día (el cielo
+    // claro reflejado encima).
+    if (m.params.w > 0.5) h.refl = 0.05 + 0.95 * pow(1.0 - cosT, 5.0) * min(1.0, m.params.x / 0.35);
     float coneTerm = ti.lodBase + log2(max(coneWidth, 1e-7) / h.scale) - log2(cosT);
     vec3 uv1 = vec3(h.uv, 1.0);
     if (m.kdLayer.w >= 0.0) {
@@ -664,6 +671,11 @@ void shadeSurface(inout Hit h, vec3 rd, float coneWidth) {
     }
 }
 
+// Color de la bruma: el del cielo en el horizonte en esa dirección. Lo lejano se funde con el
+// horizonte, como en la realidad (y no con el cielo que hay detrás, que mirando hacia abajo
+// sería el de bajo el horizonte).
+vec3 fogColor(vec3 rd) { return skyColor(normalize(vec3(rd.x, 0.02, rd.z))); }
+
 float fogAmount(float t) {
     float fog = clamp((t - 0.45 * F.p0.w) / (0.55 * F.p0.w), 0.0, 1.0);
     return fog * fog;
@@ -684,7 +696,7 @@ vec3 shadeOnce(vec3 ro, vec3 rd, float travelled, float coneWidth, float weight,
     vec3 c = lighting(h, p, rd, weight * (1.0 - fog), !restir, amb, dif);
     if (restir) restirLights(h, p, rd, weight * (1.0 - fog), pix, false, salt, dif, c);
     c += amb + dif + h.emission;
-    return mix(c, skyColor(rd), fog);
+    return mix(c, fogColor(rd), fog);
 }
 
 // Un camino completo: rayo desde la cámara en la dirección rd, con sus rebotes.
@@ -741,7 +753,7 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
         if (bounce == 0 && F.p1.w > 0.5 && maxc(amb + 0.5 * dif) * weight > kInvisible)
             ao = ambientOcclusion(p, h.n, pix, sampleIndex);
         lit += amb * ao + dif * mix(1.0, ao, 0.5);
-        result += throughput * ((lit + h.emission) * ((1.0 - h.refl) * (1.0 - fog)) + skyColor(rd) * fog);
+        result += throughput * ((lit + h.emission) * ((1.0 - h.refl) * (1.0 - fog)) + fogColor(rd) * fog);
         throughput *= h.refl * (1.0 - fog);
         if (h.refl < 0.01 || ++bounce >= kMaxBounces) break;
         if (h.kind == 0 || h.kind == 1) coneSpread += 2.0 * coneWidth / h.radius; // espejo convexo: el cono se abre
@@ -749,6 +761,16 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
         rd = reflect(rd, h.coat ? h.nRefl : h.n);
     }
     return result;
+}
+
+// Tonemap fílmico (la curva ACES, en la aproximación de Krzysztof Narkowicz): pasa la luz
+// (de 0 a infinito) a [0, 1] con una curva en S como la de la película: sombras con algo de
+// contraste, medios tonos con su saturación y altas luces que se acercan al blanco poco a poco.
+// El Reinhard de antes (x / (1 + x)) aplastaba las altas luces y lo desaturaba todo hacia un
+// pastel lavado. La exposición es distinta de día y de noche, como haría una cámara.
+const float kExposureDay = 0.9, kExposureNight = 1.6;
+vec3 filmic(vec3 x) {
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
 
 // Supermuestreo x4 en "rejilla rotada": 4 puntos dentro del píxel que, a diferencia de una
@@ -772,7 +794,7 @@ void main() {
         if (s == 0) primary = h;
         // Tonemap antes de promediar: así un reflejo del sol muy brillante en una de las
         // muestras no domina el píxel entero, y los bordes quedan suaves de verdad.
-        c += r / (1.0 + r) * 1.6;
+        c += filmic(r * mix(kExposureDay, kExposureNight, F.sunColor.w));
     }
     c /= float(spp);
 

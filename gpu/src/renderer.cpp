@@ -761,11 +761,15 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
             Sphere b{L.pos, L.bulbRadius, Vec3(0, 0, 0), 0}, pb{P.pos, P.bulbRadius, Vec3(0, 0, 0), 0};
             sphereTransform(b, m);
             sphereTransform(pb, pm);
-            // La bombilla se ve con el color de su luz. Si su brillo fuera el de lo que emite, el
-            // tonemap la dejaría blanca; con un pico de ~2.2 conserva el color.
+            // De noche la bombilla se ve con el color de su luz. Si su brillo fuera el de lo que
+            // emite, el tonemap la dejaría blanca; con un pico de ~1.1 (x1.6 de exposición de
+            // noche) la curva fílmica aún conserva el color. De día
+            // están apagadas: una esfera mate de cristal esmerilado, que recibe luz como las demás.
             float peak = std::max(L.color.x, std::max(L.color.y, L.color.z));
-            add(m, pm, 3, L.color * (2.2f / peak), 0, 0, L.bulbRadius, 0, nullptr);
+            if (in.night) add(m, pm, 3, L.color * (1.1f / peak), 0, 0, L.bulbRadius, 0, nullptr);
+            else add(m, pm, 0, L.color * (0.75f / peak), 0.06f, 0, L.bulbRadius, 0, nullptr); // papel de su color
         }
+        if (!in.night) lights.clear(); // de día, farolas y farolillos apagados
         // En el centro, el coche (o, si no hay, la tetera), girando sobre sí mismo.
         if (centerMesh >= 0) {
             const MeshGPU& cm = meshes[size_t(centerMesh)];
@@ -834,7 +838,9 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     // De noche la luz direccional es la luna: más débil, azulada y desde otro sitio.
     const Vec3 moonDir = normalize(Vec3(-0.8f, 0.35f, 0.3f));
     put(u.sunTime, in.night ? moonDir : in.scene.sunDir, in.scene.ocean.time);
-    put(u.sunColor, in.night ? Vec3(0.10f, 0.12f, 0.20f) : Vec3(1.6f, 1.6f, 1.6f), in.night ? 1.0f : 0.0f);
+    // Sol algo cálido (la luz directa del sol es más amarilla que la del cielo, que es azul) y
+    // luna tenue y fría.
+    put(u.sunColor, in.night ? Vec3(0.10f, 0.12f, 0.20f) : Vec3(1.0f, 0.93f, 0.82f) * 2.0f, in.night ? 1.0f : 0.0f);
     u.lightInfo[0] = int32_t(std::min<size_t>(lights.size(), kMaxLights));
     auto* lg = static_cast<LightGPU*>(s.lights.mapped);
     for (int i = 0; i < u.lightInfo[0]; ++i) {
