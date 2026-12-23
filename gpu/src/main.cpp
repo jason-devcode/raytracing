@@ -108,6 +108,7 @@ int main(int argc, char** argv) {
     // R: ReSTIR para las sombras de las luces puntuales (un rayo de sombra en vez de uno por
     // luz). Activo por defecto; --sin-restir arranca con las sombras exactas.
     bool restir = true;
+    bool gi = true; // G: iluminación global (--sin-gi: luz ambiente constante + oclusión ambiental)
     std::string benchView;
     int lanternCount = 300;  // --farolillos N: cuántos farolillos pone la tecla F
     bool lanternsOn = false; // F: farolillos flotando en el mar (muchas luces)
@@ -119,6 +120,7 @@ int main(int argc, char** argv) {
         else if (arg == "--centro" && i + 1 < argc) centerModel = argv[++i];
         else if (arg == "--restir") restir = true;
         else if (arg == "--sin-restir") restir = false;
+        else if (arg == "--sin-gi") gi = false;
         else if (arg == "--vista" && i + 1 < argc) benchView = argv[++i]; // benchmark: sólo esa vista
         else if (arg == "--farolillos" && i + 1 < argc) {
             lanternCount = std::clamp(std::atoi(argv[++i]), 0, 1000);
@@ -270,6 +272,7 @@ int main(int argc, char** argv) {
                     in.footprint = float(renderer.width()) / float(outW);
                     in.night = v.night;
                     in.restir = restir;
+                    in.gi = gi;
                     in.lanterns = v.lanterns;
                     in.resetHistory = f == 0;
                     in.frameIndex = f;
@@ -347,6 +350,7 @@ int main(int argc, char** argv) {
             else if (k == SDLK_o) ao = !ao;
             else if (k == SDLK_b) normalMaps = !normalMaps;
             else if (k == SDLK_r) { restir = !restir; reset = true; }
+            else if (k == SDLK_g) { gi = !gi; reset = true; }
             else if (k == SDLK_f) { lanternsOn = !lanternsOn; reset = true; }
             else if (k == SDLK_l) {
                 preset = DlssPreset((int(preset) + 1) % 3);
@@ -402,6 +406,7 @@ int main(int argc, char** argv) {
         in.ambientOcclusion = ao;
         in.normalMaps = normalMaps;
         in.restir = restir;
+        in.gi = gi;
         in.lanterns = lanternsOn ? lanternCount : 0;
         in.resetHistory = reset;
         in.frameIndex = frame;
@@ -425,7 +430,8 @@ int main(int argc, char** argv) {
                                     {"L", "red de DLSS", dlssPresetName(preset)},
                                     {"− / +", "resolución", res},
                                     {"N", "día / noche", night ? "noche" : "día"},
-                                    {"O", "oclusión ambiental", ao ? "sí" : "no"},
+                                    {"G", "iluminación global (rebote)", gi ? "sí" : "no"},
+                                    {"O", "oclusión ambiental (sin G)", ao ? "sí" : "no"},
                                     {"B", "mapas de normales del coche", normalMaps ? "sí" : "no"},
                                     {"F", "farolillos en el mar", lanternsOn ? std::to_string(lanternCount) : "no"},
                                     {"R", "sombras de las luces", restir ? "ReSTIR (1 rayo)" : "exactas (1 por luz)"},
