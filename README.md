@@ -243,8 +243,10 @@ cmake -S . -B build && cmake --build build -j8
 ./build/gpu/raytracer_gpu --no-vsync   # para medir el rendimiento real
 ```
 
-Teclas: las mismas que la versión CPU (WASD, Q/E, flechas, ratón, 1–5, −/+, M, T, V, P), y
-**Espacio** recorre los modos de suavizado: DLSS / nativo / nativo + TAA / nativo + SSAA ×4. El título de la
+Teclas: las mismas que la versión CPU (WASD, Q/E, flechas, ratón, 1–5, −/+, M, T, V, P), y además:
+**Espacio** recorre los modos de suavizado (DLSS / nativo / nativo + TAA / nativo + SSAA ×4),
+**N** cambia entre día y noche y **H** despliega un panel flotante con todos los atajos y el
+estado actual de cada opción. El título de la
 ventana muestra los tiempos de la GPU (TLAS, rayos, DLSS) medidos con timestamp queries.
 
 ```
@@ -311,3 +313,22 @@ tecla Espacio (`capturas/gpu_suavizado.png`):
   ahora el píxel y sus vecinos (variance clipping en YCoCg).
 - **SSAA ×4** lanza 4 rayos por píxel en rejilla rotada: es lo más fiel, pero cuesta 4
   veces más y 4 muestras no bastan para unos reflejos tan caóticos.
+
+## La plataforma de noche
+
+En el centro del mar hay una plataforma de 10×10 con **mosaico de azulejos** procedural
+(teselas de colores con juntas de cemento; cada tesela tiene su color y una ligera
+inclinación, como el vidriado real, y se filtra con el ray cone para que las juntas no
+parpadeen a lo lejos), con la tetera encima.
+
+- **Noche** (por defecto; N alterna con el día): cielo con estrellas y luna, luz de luna
+  tenue y azulada y muy poca luz ambiente.
+- **Luces puntuales**: 4 farolas cálidas en las esquinas y 3 farolillos de colores que
+  flotan y giran alrededor. Cada una ilumina con caída 1/d² hasta su alcance y lanza su
+  propio rayo de sombra; las bombillas se ven y se reflejan en el agua y los azulejos, pero
+  no hacen sombra (van en una máscara de instancia aparte).
+- La plataforma y los postes son cajas procedurales sobre el mismo BLAS de caja que las
+  esferas: el shader decide si intersecar una esfera o una caja según el tipo del objeto.
+
+Con las 7 luces el trazado de rayos pasa de ~0.5 a ~4 ms a 960×540 (un rayo de sombra por
+luz y por rebote), y ahí DLSS empieza a tener más sentido que en la escena de día.
