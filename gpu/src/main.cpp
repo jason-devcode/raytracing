@@ -10,6 +10,7 @@
 //   T        teteras en el mundo infinito: 0 % / 50 % / 100 %
 //   V        distancia de visión: 80 / 160 / 320
 //   N        día / noche
+//   O        oclusión ambiental (RTAO) sí / no
 //   H        desplegar / plegar el panel de atajos
 //   M  mar / tablero   P  pausa   Esc  salir
 #include "dlss_gpu.h"
@@ -110,6 +111,7 @@ int main(int argc, char** argv) {
     Camera prevCam = fly.toCamera(aspect);
     bool running = true, paused = false, sea = true, reset = true, night = true;
     bool helpOpen = false; // panel de atajos: plegado (sólo una etiqueta) o desplegado
+    bool ao = true;
     float t = 0.0f;
     int frame = 0;
     auto last = std::chrono::steady_clock::now();
@@ -128,6 +130,7 @@ int main(int argc, char** argv) {
             else if (k == SDLK_p) paused = !paused;
             else if (k == SDLK_m) { sea = !sea; reset = true; }
             else if (k == SDLK_n) { night = !night; reset = true; }
+            else if (k == SDLK_o) ao = !ao;
             else if (k == SDLK_h) helpOpen = !helpOpen;
             else if (k == SDLK_t) {
                 float r = gridTeapots();
@@ -173,6 +176,8 @@ int main(int argc, char** argv) {
         in.footprint = float(renderer.width()) / float(outW);
         in.samplesPerPixel = aa == AaMode::NativeSsaa4 ? 4 : 1;
         in.night = night;
+        in.ambientOcclusion = ao;
+        in.frameIndex = frame;
         ++frame;
 
         // Panel de atajos con el estado actual de cada opción (sólo se redibuja si cambia).
@@ -192,6 +197,7 @@ int main(int argc, char** argv) {
                                     {"1 … 5", "calidad DLSS", dlssModeName(mode)},
                                     {"− / +", "resolución", res},
                                     {"N", "día / noche", night ? "noche" : "día"},
+                                    {"O", "oclusión ambiental", ao ? "sí" : "no"},
                                     {"M", "mar / tablero", sea ? "mar" : "tablero"},
                                     {"T", "teteras", tp},
                                     {"V", "visión", vd},

@@ -457,6 +457,8 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     u.size[0] = int32_t(renderW);
     u.size[1] = int32_t(renderH);
     u.size[2] = in.samplesPerPixel;
+    u.size[3] = in.frameIndex;
+    u.p1[3] = in.ambientOcclusion ? 1.0f : 0.0f;
     std::memcpy(s.ubo.mapped, &u, sizeof u);
 
     // 3) Construir el TLAS y esperar a que termine antes de trazar.

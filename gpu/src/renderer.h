@@ -16,6 +16,8 @@ struct FrameInput {
     int samplesPerPixel = 1; // 1, o 4 para el supermuestreo (SSAA x4)
     bool night = true;       // noche: luna, estrellas y poca luz ambiente
     bool platform = true;    // plataforma de mosaico con farolas en el centro (sustituye a la plaza)
+    bool ambientOcclusion = true; // oclusión ambiental trazada (RTAO)
+    int frameIndex = 0;      // para que los rayos de AO cambien de dirección en cada fotograma
 };
 
 // Luz puntual (farolas y farolillos): se ve como una bombilla y hace sombras.
