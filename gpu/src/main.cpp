@@ -38,7 +38,7 @@ static const char* aaName(AaMode m) {
 int main(int argc, char** argv) {
     const int winW = 1920, winH = 1080;
     bool vsync = true;
-    std::string centerModel = RT_ASSETS_DIR "/redcar/Red_Car.obj"; // --centro otro.obj para cambiarlo
+    std::string centerModel = RT_ASSETS_DIR "/carconcept/CarConcept.glb"; // --centro otro.obj/.glb para cambiarlo
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--no-vsync") vsync = false;
