@@ -249,7 +249,7 @@ cmake -S . -B build && cmake --build build -j8
 
 Teclas: las mismas que la versión CPU (WASD, Q/E, flechas, ratón, 1–5, −/+, M, T, V, P), y además:
 **Espacio** recorre los modos de suavizado (DLSS / nativo / nativo + TAA / nativo + SSAA ×4),
-**N** cambia entre día y noche, **O** activa la oclusión ambiental, **B** los mapas de normales del coche, **L** la red de DLSS (K / M / E), **R** ReSTIR para las sombras y **H** despliega un panel flotante con todos los atajos y el
+**N** cambia entre día y noche, **O** activa la oclusión ambiental, **B** los mapas de normales del coche, **L** la red de DLSS (K / M / E), **R** ReSTIR para las sombras, **F** 300 farolillos en el mar (muchas luces) y **H** despliega un panel flotante con todos los atajos y el
 estado actual de cada opción. El título de la
 ventana muestra los tiempos de la GPU (TLAS, rayos, DLSS) medidos con timestamp queries.
 
@@ -300,8 +300,8 @@ shader).
 
 ## Optimización de la versión GPU (escena actual: noche, 7 luces, coche de 213k triángulos)
 
-`./build/gpu/raytracer_gpu --bench [carpeta]` mide sin vsync 3 vistas fijas (plataforma,
-coche de cerca, mar de día) con la animación determinista, en DLSS Performance y en nativo
+`./build/gpu/raytracer_gpu --bench [carpeta]` mide sin vsync 4 vistas fijas (plataforma,
+coche de cerca, mar de día, farolillos; `--vista nombre` para una sola) con la animación determinista, en DLSS Performance y en nativo
 1080p, y guarda una imagen de cada vista para comprobar que una optimización no cambia el
 resultado. Cada cambio se midió 3 veces (el ruido entre ejecuciones es de ±5–10 %).
 
@@ -362,20 +362,53 @@ exacta; el ruido queda sólo dentro de las sombras. Para que el reuso ayude just
 reservorios se guardan con W = 0 si su luz se veía: sólo se propagan luces *tapadas*, y en
 una sombra los píxeles aprenden qué luz la proyecta.
 
-**Resultado en esta escena: no compensa.** Rayos en nativo 1080p (2 ejecuciones de cada):
+**Con las 7 luces de la plataforma no compensa**: los rayos de sombra del primer impacto son
+una parte pequeña del total y ReSTIR añade su propio trabajo (en nativo: −5 a −12 % en la
+plataforma, −2 % en el coche, +12 % mirando al mar de día). Por eso viene desactivado.
 
-| Vista | Exacto | ReSTIR | |
+### Con muchas luces: 300 farolillos (tecla F)
+
+La tecla **F** (o `--farolillos N`, hasta 1000) pone farolillos de papel flotando en el mar
+alrededor de la plataforma, cada uno con su luz cálida (alcance 6) que se refleja en el agua,
+el coche y las esferas.
+
+![farolillos](capturas/gpu_farolillos.png)
+
+Para que esto funcione hicieron falta tres cosas:
+
+- **Las luces en un buffer** (hasta 1024) en vez del uniform (16).
+- **Una rejilla de luces**: con 307 luces, lo caro no eran los rayos sino recorrer las 307 en
+  cada impacto aunque a cada punto sólo lleguen unas 20. La CPU reparte en cada fotograma las
+  luces en celdas de 4×4 del plano según su alcance, y cada punto sólo mira las de su celda.
+  Sólo esto bajó el modo exacto de ~23 a ~12 ms en nativo.
+- **ReSTIR también en los reflejos** (un rayo, sin reuso): si no, con 20 luces por punto, los
+  rebotes lo dominarían todo.
+
+Y ajustes de ReSTIR que salieron de comparar con la imagen exacta:
+
+- En el primer impacto, ReSTIR estima **qué fracción de la luz llega** (p̂(y)·W·visible / Σp̂) y
+  la aplica a la suma exacta de todas: sin ruido de color, y 1 donde todo se ve. Los
+  reservorios se guardan con W = 0 si su luz estaba tapada, como en el ReSTIR original, así
+  que se reusan sobre todo las luces que se ven. En los reflejos, sin reuso, se resta lo que
+  tapa la sombra (sin sesgo).
+- **Reuso espacial pequeño**: con 4 vecinos a 12 píxeles, la sombra fina de un poste
+  desaparecía (los vecinos iluminados la "borraban": es el sesgo de no comprobar la
+  visibilidad de las muestras ajenas desde cada píxel). Con 2 vecinos a 4 píxeles más el
+  fotograma anterior se conserva, con algo menos de reducción de ruido.
+- La fracción no se recorta a 1: recortar sólo por arriba oscurecía la imagen en promedio.
+
+Resultado (vista de los farolillos, rayos):
+
+| | Exacto (1 rayo por luz) | ReSTIR (1 rayo) | |
 |---|---|---|---|
-| Plataforma | 6.7–7.3 ms | 6.4 ms | −5 a −12 % |
-| Coche | 9.8–10.0 ms | 9.6 ms | −2 a −3 % |
-| Mar de día | 3.2–3.4 ms | 3.8 ms | +12 a +18 % |
+| DLSS Performance (960×540) | 3.49 ms | 2.38 ms | −32 % |
+| Nativo 1080p | 11.5 ms | 8.2 ms | −29 % |
 
-Con sólo 7 luces, los rayos de sombra del primer impacto son una parte pequeña del total
-(los reflejos lanzan el doble), y ReSTIR añade lo suyo: el sorteo, leer los reservorios de 5
-vecinos y escribir el propio. Además, dentro de las sombras deja ruido que en nativo se ve
-(con DLSS o TAA se promedia). ReSTIR está pensado para decenas o miles de luces, donde lo
-exacto costaría un rayo por luz; aquí se queda como opción para comparar (tecla R,
-`--restir`). El supermuestreo x4 siempre usa la iluminación exacta, de referencia.
+En un fotograma suelto en nativo queda algo de ruido dentro de las sombras (PSNR 32 dB
+frente a la exacta, −1.7 niveles de media); con DLSS o TAA se promedia entre fotogramas.
+Izquierda exacto, derecha ReSTIR:
+
+![exacto y ReSTIR](capturas/gpu_restir_comparacion.png)
 
 ## Suavizado sin DLSS: TAA y supermuestreo
 
