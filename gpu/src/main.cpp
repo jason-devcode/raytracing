@@ -102,12 +102,16 @@ int main(int argc, char** argv) {
     const int winW = 1920, winH = 1080;
     bool vsync = true;
     bool bench = false;
+    // R: ReSTIR para las sombras de las luces puntuales (un rayo en vez de 7). Desactivado por
+    // defecto: con sólo 7 luces apenas ahorra y mete ruido en las sombras (ver el README).
+    bool restir = false;
     std::string benchDir;
     std::string centerModel = RT_ASSETS_DIR "/carconcept/CarConcept.glb"; // --centro otro.obj/.glb para cambiarlo
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--no-vsync") vsync = false;
         else if (arg == "--centro" && i + 1 < argc) centerModel = argv[++i];
+        else if (arg == "--restir") restir = true;
         else if (arg == "--bench") {
             // Benchmark: vistas fijas, animación determinista, sin vsync. Imprime los tiempos
             // medios de la GPU y guarda una imagen de cada vista (para comprobar que una
@@ -242,6 +246,8 @@ int main(int argc, char** argv) {
                     }
                     in.footprint = float(renderer.width()) / float(outW);
                     in.night = v.night;
+                    in.restir = restir;
+                    in.resetHistory = f == 0;
                     in.frameIndex = f;
                     uint32_t idx;
                     if (!vk.beginFrame(idx)) continue;
@@ -316,6 +322,7 @@ int main(int argc, char** argv) {
             else if (k == SDLK_n) { night = !night; reset = true; }
             else if (k == SDLK_o) ao = !ao;
             else if (k == SDLK_b) normalMaps = !normalMaps;
+            else if (k == SDLK_r) { restir = !restir; reset = true; }
             else if (k == SDLK_l) {
                 preset = DlssPreset((int(preset) + 1) % 3);
                 dlss.setPreset(preset);
@@ -369,6 +376,8 @@ int main(int argc, char** argv) {
         in.night = night;
         in.ambientOcclusion = ao;
         in.normalMaps = normalMaps;
+        in.restir = restir;
+        in.resetHistory = reset;
         in.frameIndex = frame;
         ++frame;
 
@@ -392,6 +401,7 @@ int main(int argc, char** argv) {
                                     {"N", "día / noche", night ? "noche" : "día"},
                                     {"O", "oclusión ambiental", ao ? "sí" : "no"},
                                     {"B", "mapas de normales del coche", normalMaps ? "sí" : "no"},
+                                    {"R", "sombras de las luces", restir ? "ReSTIR (1 rayo)" : "exactas (7 rayos)"},
                                     {"M", "mar / tablero", sea ? "mar" : "tablero"},
                                     {"T", "teteras", tp},
                                     {"V", "visión", vd},
