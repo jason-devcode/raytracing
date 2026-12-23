@@ -121,7 +121,7 @@ private:
     Buffer boxVertices, boxIndices;
     std::vector<MeshGPU> meshes;
     int teapotMesh = -1, centerMesh = -1;
-    int grassMesh = -1; // parche de 1x1 m de briznas de pasto (escenario del valle)
+    int grassMeshes[3] = {-1, -1, -1}; // 3 parches distintos de 1x1 m de briznas de pasto (el valle)
     // Por esquina: normal (xyz, 0) y UV. Por triángulo: material y base del nivel de mip.
     // Por material: color difuso + capa de textura (-1 = sin textura), reflectividad, emisión,
     // mapa de normales y las transformaciones de UV de cada textura.

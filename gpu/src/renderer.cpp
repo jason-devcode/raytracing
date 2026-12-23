@@ -388,7 +388,8 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
     // El parche de pasto del valle: un césped de 1500 briznas cortas en 1x1 m, cada una un
     // triángulo afilado (dos esquinas en la base y la punta) con altura, grosor, giro e
     // inclinación al azar. UV: v = 0 en la base y 1 en la punta (el shader la aclara arriba).
-    {
+    // Tres parches distintos (otras briznas al azar), para que no se repita el mismo patrón.
+    for (uint32_t variant = 0; variant < 3; ++variant) {
         std::vector<Vec3> P;
         std::vector<uint32_t> I;
         std::vector<float> UV;
@@ -396,7 +397,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
         // (no del todo al azar: eso deja grumos y calvas).
         constexpr uint32_t kGrid = 39;
         for (uint32_t b = 0; b < kGrid * kGrid; ++b) {
-            const uint32_t k = 0x6000u + b * 8u;
+            const uint32_t k = 0x6000u + variant * 0x100000u + b * 8u;
             const float gx = (float(b % kGrid) + hash01(k)) / float(kGrid), gz = (float(b / kGrid) + hash01(k + 1)) / float(kGrid);
             const Vec3 base(gx - 0.5f, 0.0f, gz - 0.5f);
             const float yaw = hash01(k + 2) * 6.2831853f, w = 0.008f + 0.008f * hash01(k + 3);
@@ -414,7 +415,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
         Mesh patch;
         patch.setTriangles(std::move(P), std::move(I), std::move(UV));
         std::string err;
-        grassMesh = addMesh(patch, err);
+        grassMeshes[variant] = addMesh(patch, err);
     }
     return true;
 }
@@ -929,20 +930,19 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
             else add(m, pm, 0, c * (0.8f / peak), 0.1f, 0, lights[i].bulbRadius, 0, nullptr);
         }
         if (!in.night) lights.clear();
-        // Pasto de verdad hasta el horizonte: parches de briznas (la misma malla) en anillos
-        // alrededor de la cámara, cada anillo con parches más grandes: 1 m hasta 24 m, 3 m hasta
-        // 70 m y 9 m hasta 220 m. Lejos cada brizna ocupa menos de un píxel, así que parches más
-        // grandes (briznas más anchas y separadas, y algo más altas) se ven igual de densos y
-        // bastan unos pocos miles. Cada parche va girado al azar (que no se note la repetición)
-        // e inclinado para seguir la pendiente del terreno (una cizalla: la altura sube con la
-        // pendiente, las briznas siguen verticales). En el último anillo se acortan hasta
-        // desaparecer en la textura del prado, ya dentro de la bruma.
-        if (grassMesh >= 0) {
-            const MeshGPU& gm = meshes[size_t(grassMesh)];
+        // Pasto de verdad alrededor de la cámara: parches de briznas en dos anillos, de 1 m hasta
+        // 40 m y de 2 m hasta 90 m. Cada parche sigue la pendiente con un plano (una cizalla: la
+        // altura sube con la pendiente y las briznas siguen verticales); el error de ese plano
+        // crece con el cuadrado del tamaño del parche, así que los parches son pequeños: con los
+        // de 3 y 9 m que había antes se veían escalones y zonas cuadradas. De 60 a 90 m las
+        // briznas se acortan hasta fundirse con el suelo, que a esa distancia tiene el color medio
+        // del césped: cada brizna ya ocupa menos de un píxel y no se nota el cambio. Más allá,
+        // hasta el horizonte, el prado es esa textura.
+        if (grassMeshes[0] >= 0) {
             struct Ring { float cell, r0, r1, height; };
-            const Ring rings[3] = {{1.0f, 0.0f, 24.0f, 1.0f}, {3.0f, 24.0f, 70.0f, 1.3f}, {9.0f, 70.0f, 220.0f, 1.6f}};
+            const Ring rings[2] = {{1.0f, 0.0f, 40.0f, 1.0f}, {2.0f, 40.0f, 90.0f, 1.1f}};
             const Vec3 cp = in.camera.pos, cf = in.camera.forward;
-            for (int ri = 0; ri < 3; ++ri) {
+            for (int ri = 0; ri < 2; ++ri) {
                 const Ring& rg = rings[ri];
                 const float S = rg.cell;
                 const int cx0 = int(std::floor(cp.x / S)), cz0 = int(std::floor(cp.z / S));
@@ -969,7 +969,9 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
                         const float yaw = float(seed & 3u) * 1.5707963f, mirror = (seed & 4u) ? -1.0f : 1.0f;
                         const float c = std::cos(yaw) * S, sn = std::sin(yaw) * S;
                         float k = rg.height;
-                        if (ri == 2) k *= std::clamp((rg.r1 - d) / 60.0f, 0.0f, 1.0f); // se desvanece al final
+                        if (ri == 1) k *= std::clamp((rg.r1 - d) / 30.0f, 0.0f, 1.0f); // se desvanece al final
+                        if (k <= 0.02f) continue;
+                        const MeshGPU& gm = meshes[size_t(grassMeshes[(seed >> 3) % 3u])];
                         float gmat[3][4] = {{c * mirror, 0, sn, px},
                                             {(gx * c - gz * sn) * mirror, k, gx * sn + gz * c, h - 0.01f * S},
                                             {-sn * mirror, 0, c, pz}};

@@ -433,11 +433,11 @@ las luces y la plataforma del coche. `--escenario valle` arranca en el segundo.
   por lo rápido que puede acercarse, según la pendiente máxima), así que nunca se lo salta. La
   misma fórmula está en la CPU, para posar encima los cristales y el pasto.
 - **Césped de verdad**, hasta el horizonte: una malla de 1×1 m con 1500 briznas cortas (6–14 cm,
-  cada una un triángulo afilado, con altura, grosor e inclinación al azar) que se instancia por todo el
-  prado en anillos alrededor de la cámara: parches de 1 m hasta 24 m, de 3 m hasta 70 m y de
-  9 m hasta 220 m. Lejos cada brizna ocupa menos de un píxel, así que parches más grandes
-  (briznas más anchas y separadas) se ven igual de densos y bastan unos pocos miles de
-  instancias. Cada parche va girado al azar y cizallado para seguir la pendiente. Las briznas
+  cada una un triángulo afilado, con altura, grosor e inclinación al azar; 3 parches distintos
+  para que no se repita el patrón) que se instancia en dos anillos alrededor de la cámara:
+  parches de 1 m hasta 40 m y de 2 m hasta 90 m. De 60 a 90 m las briznas se acortan hasta
+  fundirse con el suelo, que ahí tiene el color medio del césped y su misma variación (cada
+  brizna ya ocupa menos de un píxel); más allá, hasta el horizonte, el prado es esa textura. Cada parche va girado al azar y cizallado para seguir la pendiente. Las briznas
   van de un verde medio en la base a verde amarillento en la punta, con poca variación, y su
   normal está muy inclinada hacia arriba: un césped denso recibe la luz como una alfombra, no
   como láminas sueltas. Reciben la sombra del coche. Debajo, una textura del mismo verde
@@ -449,6 +449,10 @@ las luces y la plataforma del coche. `--escenario valle` arranca en el segundo.
     girado no cubre las esquinas de su celda. Ahora sólo se gira 0, 90, 180 o 270° (y a veces
     en espejo: 8 variantes), y las briznas van en una rejilla con un desplazamiento al azar
     dentro de cada celda, en vez de del todo al azar (que deja grumos y huecos).
+  - **Zonas cuadradas**: había anillos con parches de 3 y 9 m. Cada parche sigue la pendiente
+    con un plano, y el error de ese plano crece con el cuadrado de su tamaño: en uno de 9 m,
+    hasta ~40 cm, así que se veían escalones en los bordes, además de briznas 9 veces más
+    anchas que las de al lado. Ahora los parches son de 1 y 2 m (error de milímetros).
   - **Arcos sin pasto** en el borde entre anillos: un parche grande con el centro justo antes
     del comienzo de su anillo se descartaba y los pequeños del anillo interior no llegaban. Cada
     anillo empieza ahora un poco antes. Comprobado con una simulación de la cobertura: antes
@@ -460,8 +464,7 @@ las luces y la plataforma del coche. `--escenario valle` arranca en el segundo.
   - **Burbujas de arcoíris**: una pompa de jabón es casi del todo transparente; su color de
     película fina está en lo que refleja, sobre todo en los bordes. Ahora son así, y hay menos
     y más pequeñas.
-  Llevarlo hasta el horizonte (en vez de sólo hasta 24 m) cuesta en torno a un 30 % más de rayos
-  en ese escenario.
+  Con DLSS Performance, el valle cuesta unos 4.5–5 ms de rayos.
 - **Cristales líquidos**: burbujas flotantes con iridiscencia de película fina en su reflejo
   (el color cambia con el ángulo, como una pompa de jabón) y racimos de cristales aguamarina inclinados
   en las laderas. Usan el cristal transparente del coche (Fresnel, sin sombra); los cristales

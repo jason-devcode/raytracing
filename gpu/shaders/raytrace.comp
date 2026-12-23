@@ -238,12 +238,17 @@ void shadeGrass(inout Hit h, vec3 rd, float coneWidth) {
     h.n = normalize(vec3(-hx, 2.0 * e, -hz));
     float big = fbm(vec3(h.pos.xz * 0.07, 0.5), coneWidth * 0.07);
     float fine = fbm(vec3(h.pos.xz * 0.9, 3.0), coneWidth * 0.9);
-    // Algo más oscuro que la punta de las briznas: de cerca es lo que asoma entre ellas (la
-    // base, en sombra) y de lejos, el pasto visto en conjunto.
-    // Lo que asoma entre las briznas es su base, en sombra: más oscuro que ellas (si fuera más
-    // claro, los huecos se verían como manchas). De lejos se mezcla con la bruma.
+    // Cerca (donde hay briznas), lo que asoma entre ellas es su base, en sombra: más oscuro (si
+    // fuera más claro, los huecos se verían como manchas). Lejos (de 55 a 90, donde las briznas
+    // se desvanecen y más allá), el color medio del césped con la misma variación a gran escala
+    // que las briznas (shadeBlade), para que no se note dónde acaban.
     vec3 deep = vec3(0.025, 0.10, 0.014), fresh = vec3(0.05, 0.17, 0.022);
-    h.albedo = mix(deep, fresh, smoothstep(0.3, 0.7, big)) * (0.8 + 0.4 * fine);
+    vec3 nearCol = mix(deep, fresh, smoothstep(0.3, 0.7, big)) * (0.8 + 0.4 * fine);
+    float patchy = valueNoise(vec3(h.pos.xz * 0.11, 2.0)), dry = valueNoise(vec3(h.pos.xz * 0.035, 7.0));
+    vec3 farCol = vec3(0.075, 0.25, 0.03) * (0.72 + 0.5 * patchy);
+    farCol = mix(farCol, farCol * vec3(1.25, 1.05, 0.55), smoothstep(0.55, 0.85, dry) * 0.6);
+    float far = smoothstep(55.0, 90.0, length(h.pos.xz - F.camPos.xz));
+    h.albedo = mix(nearCol, farCol, far);
     h.refl = 0.02;
 }
 
