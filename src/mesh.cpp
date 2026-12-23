@@ -1,6 +1,7 @@
 #include "mesh.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -23,14 +24,65 @@ static float area(const Vec3& lo, const Vec3& hi) {
 
 // ---------------------------------------------------------------- Carga del .obj
 
+// Lee un .mtl: por cada "newmtl", su color difuso (Kd) y su textura (map_Kd).
+bool Mesh::loadMtl(const std::string& path) {
+    std::ifstream in(path);
+    if (!in) return false;
+    const std::string dir = path.substr(0, path.find_last_of('/') + 1);
+    std::string line;
+    Material* cur = nullptr;
+    float ks = 0.0f;
+    while (std::getline(in, line)) {
+        std::istringstream ss(line);
+        std::string tag;
+        ss >> tag;
+        if (tag == "newmtl") {
+            mats.push_back({});
+            cur = &mats.back();
+            ss >> cur->name;
+        } else if (!cur) {
+            continue;
+        } else if (tag == "Kd") {
+            ss >> cur->kd.x >> cur->kd.y >> cur->kd.z;
+        } else if (tag == "Ks") {
+            float r, g, b;
+            ss >> r >> g >> b;
+            ks = (r + g + b) / 3.0f;
+            if (ks > 0.0f) cur->reflectivity = std::min(0.9f, ks);
+        } else if (tag == "map_Kd") {
+            std::string file;
+            std::getline(ss >> std::ws, file);
+            while (!file.empty() && (file.back() == '\r' || file.back() == ' ')) file.pop_back();
+            if (!file.empty()) cur->texture = file[0] == '/' ? file : dir + file;
+        }
+    }
+    // Muchos .mtl (como el del coche) no dicen nada del brillo (Ks = 0). Ponemos uno
+    // razonable según el nombre: cristales que reflejan, neumáticos mates, pintura con barniz.
+    for (Material& m : mats) {
+        std::string n = m.name;
+        for (char& c : n) c = char(std::tolower(static_cast<unsigned char>(c)));
+        if (n.find("glass") != std::string::npos || n.find("transparent") != std::string::npos) m.reflectivity = 0.55f;
+        else if (n.find("tire") != std::string::npos || n.find("tyre") != std::string::npos ||
+                 n.find("wheel") != std::string::npos || n.find("rubber") != std::string::npos)
+            m.reflectivity = 0.03f;
+        else if (n.find("black") != std::string::npos) m.reflectivity = 0.12f;
+        else if (m.reflectivity == 0.2f) m.reflectivity = 0.25f; // pintura con barniz
+    }
+    return true;
+}
+
 bool Mesh::load(const std::string& path, std::string& error) {
     std::ifstream in(path);
     if (!in) {
         error = "No se pudo abrir " + path;
         return false;
     }
+    const std::string dir = path.substr(0, path.find_last_of('/') + 1);
     std::vector<Vec3> fileNormals;
-    std::vector<int> faceNormals; // índice de "vn" por vértice de cada triángulo (-1 = no hay)
+    std::vector<float> fileUVs;               // 2 por "vt"
+    std::vector<int> cornerN, cornerT;        // índice de "vn" / "vt" por esquina (-1 = no hay)
+    std::vector<std::string> pendingMat;      // nombre del material de cada triángulo
+    std::string currentMat;
     std::string line;
     // Índices del .obj: empiezan en 1, y los negativos cuentan desde el final.
     auto resolve = [](int i, size_t n) { return i > 0 ? i - 1 : int(n) + i; };
@@ -46,30 +98,42 @@ bool Mesh::load(const std::string& path, std::string& error) {
             Vec3 n;
             ss >> n.x >> n.y >> n.z;
             fileNormals.push_back(n);
+        } else if (tag == "vt") {
+            float u = 0, v = 0;
+            ss >> u >> v;
+            fileUVs.push_back(u);
+            fileUVs.push_back(v);
+        } else if (tag == "mtllib") {
+            std::string file;
+            std::getline(ss >> std::ws, file);
+            while (!file.empty() && (file.back() == '\r' || file.back() == ' ')) file.pop_back();
+            loadMtl(file.empty() || file[0] == '/' ? file : dir + file);
+        } else if (tag == "usemtl") {
+            ss >> currentMat;
         } else if (tag == "f") {
             // Cada vértice puede ser "v", "v/vt", "v//vn" o "v/vt/vn".
-            std::vector<int> vs, ns;
+            std::vector<int> vs, ts, ns;
             std::string tok;
             while (ss >> tok) {
-                int v = 0, n = 0;
-                const char* s = tok.c_str();
-                v = std::atoi(s);
-                const char* slash1 = std::strchr(s, '/');
-                if (slash1) {
-                    const char* slash2 = std::strchr(slash1 + 1, '/');
-                    if (slash2) n = std::atoi(slash2 + 1);
+                int v = std::atoi(tok.c_str()), t = 0, n = 0;
+                size_t s1 = tok.find('/');
+                if (s1 != std::string::npos) {
+                    size_t s2 = tok.find('/', s1 + 1);
+                    if (s2 != s1 + 1) t = std::atoi(tok.c_str() + s1 + 1);
+                    if (s2 != std::string::npos) n = std::atoi(tok.c_str() + s2 + 1);
                 }
                 vs.push_back(resolve(v, pos.size()));
+                ts.push_back(t != 0 ? resolve(t, fileUVs.size() / 2) : -1);
                 ns.push_back(n != 0 ? resolve(n, fileNormals.size()) : -1);
             }
             // Polígonos de más de 3 lados: abanico de triángulos desde el primer vértice.
             for (size_t k = 1; k + 1 < vs.size(); ++k) {
-                idx.push_back(uint32_t(vs[0]));
-                idx.push_back(uint32_t(vs[k]));
-                idx.push_back(uint32_t(vs[k + 1]));
-                faceNormals.push_back(ns[0]);
-                faceNormals.push_back(ns[k]);
-                faceNormals.push_back(ns[k + 1]);
+                for (size_t c : {size_t(0), k, k + 1}) {
+                    idx.push_back(uint32_t(vs[c]));
+                    cornerT.push_back(ts[c]);
+                    cornerN.push_back(ns[c]);
+                }
+                pendingMat.push_back(currentMat);
             }
         }
     }
@@ -83,21 +147,36 @@ bool Mesh::load(const std::string& path, std::string& error) {
             return false;
         }
 
-    // Normales por vértice: las del archivo si las trae; si no, la media de las caras que
-    // comparten el vértice, ponderada por su área (así las superficies curvas se ven suaves).
+    // Normales por vértice (las usa la versión CPU): la media de las caras que comparten el
+    // vértice, ponderada por su área (así las superficies curvas se ven suaves).
     nrm.assign(pos.size(), Vec3(0, 0, 0));
-    bool useFile = !fileNormals.empty() &&
-                   std::all_of(faceNormals.begin(), faceNormals.end(), [](int n) { return n >= 0; });
-    if (useFile) {
-        for (size_t k = 0; k < idx.size(); ++k) nrm[idx[k]] = fileNormals[faceNormals[k]];
-    } else {
-        for (size_t t = 0; t < idx.size(); t += 3) {
-            const Vec3 &a = pos[idx[t]], &b = pos[idx[t + 1]], &c = pos[idx[t + 2]];
-            Vec3 fn = cross(b - a, c - a); // su longitud es el doble del área: pondera sola
-            for (int k = 0; k < 3; ++k) nrm[idx[t + k]] += fn;
-        }
+    for (size_t t = 0; t < idx.size(); t += 3) {
+        const Vec3 &a = pos[idx[t]], &b = pos[idx[t + 1]], &c = pos[idx[t + 2]];
+        Vec3 fn = cross(b - a, c - a); // su longitud es el doble del área: pondera sola
+        for (int k = 0; k < 3; ++k) nrm[idx[t + k]] += fn;
     }
     for (Vec3& n : nrm) n = length(n) > 0 ? normalize(n) : Vec3(0, 1, 0);
+
+    // Por esquina: la normal del archivo si la trae (respeta las aristas vivas), si no la
+    // del vértice; y la UV del archivo si la trae.
+    const size_t corners = idx.size();
+    cnrm.resize(corners);
+    cuv.assign(corners * 2, 0.0f);
+    for (size_t c = 0; c < corners; ++c) {
+        int n = cornerN[c], t = cornerT[c];
+        cnrm[c] = (n >= 0 && size_t(n) < fileNormals.size() && length(fileNormals[size_t(n)]) > 0)
+                      ? normalize(fileNormals[size_t(n)])
+                      : nrm[idx[c]];
+        if (t >= 0 && size_t(t) * 2 + 1 < fileUVs.size()) {
+            cuv[2 * c] = fileUVs[2 * size_t(t)];
+            cuv[2 * c + 1] = fileUVs[2 * size_t(t) + 1];
+        }
+    }
+    // Material de cada triángulo, por nombre.
+    tmat.assign(corners / 3, -1);
+    for (size_t t = 0; t < tmat.size(); ++t)
+        for (size_t m = 0; m < mats.size(); ++m)
+            if (mats[m].name == pendingMat[t]) tmat[t] = int(m);
 
     build();
     return true;
@@ -131,9 +210,23 @@ void Mesh::build() {
     // Reordenar los triángulos según el BVH (así cada hoja es un rango contiguo) y
     // precalcular lo que necesita Möller-Trumbore.
     std::vector<uint32_t> newIdx(idx.size());
-    for (int t = 0; t < n; ++t)
-        for (int k = 0; k < 3; ++k) newIdx[3 * t + k] = idx[3 * order[t] + k];
+    std::vector<Vec3> newN(cnrm.size());
+    std::vector<float> newUV(cuv.size());
+    std::vector<int> newMat(tmat.size());
+    for (int t = 0; t < n; ++t) {
+        const int o = order[t];
+        for (int k = 0; k < 3; ++k) {
+            newIdx[3 * t + k] = idx[3 * o + k];
+            newN[3 * t + k] = cnrm[3 * o + k];
+            newUV[2 * (3 * t + k)] = cuv[2 * (3 * o + k)];
+            newUV[2 * (3 * t + k) + 1] = cuv[2 * (3 * o + k) + 1];
+        }
+        newMat[t] = tmat[o];
+    }
     idx.swap(newIdx);
+    cnrm.swap(newN);
+    cuv.swap(newUV);
+    tmat.swap(newMat);
     for (auto* v : {&p0x, &p0y, &p0z, &e1x, &e1y, &e1z, &e2x, &e2y, &e2z}) v->resize(n);
     for (int t = 0; t < n; ++t) {
         const Vec3 &a = pos[idx[3 * t]], &b = pos[idx[3 * t + 1]], &c = pos[idx[3 * t + 2]];
@@ -283,7 +376,7 @@ float Mesh::maxRadiusXZ(const Vec3& c) const {
 }
 
 Vec3 Mesh::normalAt(int t, float u, float v) const {
-    const Vec3 &n0 = nrm[idx[3 * t]], &n1 = nrm[idx[3 * t + 1]], &n2 = nrm[idx[3 * t + 2]];
+    const Vec3 &n0 = cnrm[3 * t], &n1 = cnrm[3 * t + 1], &n2 = cnrm[3 * t + 2];
     Vec3 n = n0 * (1.0f - u - v) + n1 * u + n2 * v;
     // Si las normales de los vértices se anulan entre sí, normalizar daría NaN: usamos la
     // normal geométrica de la cara.

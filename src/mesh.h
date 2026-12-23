@@ -13,7 +13,16 @@
 
 class Mesh {
 public:
-    // Carga un .obj (vértices "v", normales "vn" opcionales, caras "f" de 3 o más lados).
+    // Material de un .mtl: color difuso (Kd), textura difusa (map_Kd) y cuánto refleja.
+    struct Material {
+        std::string name;
+        Vec3 kd{0.8f, 0.8f, 0.8f};
+        std::string texture;    // ruta completa de la textura ("" = sin textura)
+        float reflectivity = 0.2f;
+    };
+
+    // Carga un .obj: vértices "v", coordenadas de textura "vt", normales "vn", caras "f" de 3
+    // o más lados, y materiales ("mtllib" + "usemtl"). Todo menos "v" y "f" es opcional.
     bool load(const std::string& path, std::string& error);
 
     // Rayo en espacio del objeto. d no tiene por qué estar normalizado (así t es la misma
@@ -38,6 +47,14 @@ public:
     const std::vector<Vec3>& positions() const { return pos; }
     const std::vector<Vec3>& normals() const { return nrm; }
     const std::vector<uint32_t>& indices() const { return idx; }
+    // Por esquina de triángulo (3 por triángulo): normal y coordenadas de textura (u, v).
+    // Por esquina y no por vértice porque un mismo vértice puede tener normales o UVs
+    // distintas en cada cara (aristas vivas, costuras de la textura).
+    const std::vector<Vec3>& cornerNormals() const { return cnrm; }
+    const std::vector<float>& cornerUVs() const { return cuv; }
+    // Material de cada triángulo (-1 = sin material) y la lista de materiales.
+    const std::vector<int>& triangleMaterials() const { return tmat; }
+    const std::vector<Material>& materials() const { return mats; }
 
     Vec3 boundsMin() const { return bmin; }
     Vec3 boundsMax() const { return bmax; }
@@ -54,8 +71,14 @@ private:
     int buildNode(int nodeIndex, int begin, int end, std::vector<int>& order, const std::vector<Vec3>& centroids,
                   const std::vector<Vec3>& tmin, const std::vector<Vec3>& tmax, int depth);
 
+    bool loadMtl(const std::string& path);
+
     std::vector<Vec3> pos, nrm;  // por vértice
     std::vector<uint32_t> idx;   // 3 índices por triángulo (reordenados según el BVH)
+    std::vector<Vec3> cnrm;      // normal por esquina
+    std::vector<float> cuv;      // (u, v) por esquina
+    std::vector<int> tmat;       // material por triángulo
+    std::vector<Material> mats;
     std::vector<Node> nodes;
     // Triángulos precalculados para Möller-Trumbore, en SoA: vértice 0 y dos aristas.
     std::vector<float> p0x, p0y, p0z, e1x, e1y, e1z, e2x, e2y, e2z;
