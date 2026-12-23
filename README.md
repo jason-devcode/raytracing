@@ -518,8 +518,8 @@ Antes eran una lámina fina: el rayo los atravesaba recto y se teñía. Ahora:
   nubes en vez de trazar un rayo: es casi lo único que se distingue en ellos. Los fuertes (en
   los bordes) se trazan.
 - Atravesar cristales no cuenta como rebote (hasta 12 pasos por camino).
-- Con DLSS, el valle con todo esto cuesta unos 8 ms de rayos (~95 fps): las gotas ~2 ms, las
-  nubes ~1.2 ms y pasar de 18 a 55 burbujas ~0.5 ms.
+- Con DLSS, el valle con todo esto cuesta unos 6–7 ms de rayos (~105–115 fps); las gotas son
+  lo más caro (~2 ms).
 
 ![cristales y burbujas](capturas/gpu_cristales.png)
 
@@ -594,12 +594,32 @@ Sin (izquierda) y con (derecha) iluminación global:
   horizonte, halo cálido alrededor del sol (dispersión de Mie) y el disco del sol. Se probó el modelo
   analítico de Preetham (1999), pero con este tonemap salía grisáceo y con el horizonte
   violeta.
-- **Nubes**: cúmulos (las de algodón) sobre un plano alto que el viento desplaza despacio.
-  Forma con ruido "billow" (1 - |2·ruido - 1|, bultos redondeados) con el dominio deformado y
-  un umbral alto: nubes sueltas con bordes definidos y cielo limpio entre ellas. Volumen con un
-  relieve: la densidad aquí frente a la de un poco más hacia el sol, así que la cara al sol se
-  ve blanca y la contraria y la base, grises. Se filtran con el tamaño del píxel en el plano
-  para que no parpadeen cerca del horizonte. De noche son oscuras y tapan las estrellas.
+- **Nubes volumétricas horneadas en una textura** (`gpu/shaders/clouds.comp`). Las nubes no
+  cambian de un fotograma a otro, así que no se calculan en cada píxel: se hornean en una
+  textura de 4096×512 que cubre todo el cielo (u = acimut, v = raíz del seno de la altura, con
+  más resolución cerca del horizonte), y el raytracer sólo la lee. Eso permite nubes de verdad,
+  mucho más caras de calcular:
+  - Una capa entre 1500 y 4000 m sobre la curvatura de la Tierra (las nubes lejanas convergen
+    en el horizonte en vez de estirarse).
+  - Densidad: un mapa de cobertura dice dónde hay nubes, la forma es ruido fractal 3D con el
+    perfil de un cúmulo (base plana, cima redondeada) y un ruido fino erosiona los bordes.
+  - Luz: 56 pasos a través de la nube y, desde cada uno, 5 hacia el sol sumando cuánta nube hay
+    por medio (se sombrea a sí misma: base gris, cima blanca), fase de Henyey-Greenstein (la
+    luz la atraviesa sobre todo hacia delante: bordes plateados a contraluz) y una aproximación
+    de la dispersión múltiple (sin ella, las nubes gruesas se verían negras por dentro).
+  - Se rehace poco a poco: 2 filas por fotograma (~0.25 ms) de una textura nueva con el viento
+    avanzado; al completarse sustituye a la actual y el raytracer funde de una a otra, así que
+    las nubes se mueven sin saltos. Cuando cambia el sol (día / noche) se hornea entera en ese
+    mismo fotograma (~16 ms, una vez), así que la luz de las nubes nunca queda desfasada con la
+    del sol. (No hacen falta normales para reiluminarla: en una nube la luz depende de cuánta
+    nube hay entre cada punto y el sol, no de una superficie, y se recalcula exacta.)
+  - Con 1024 de ancho cada texel ocupaba ~7.5 píxeles de pantalla y se veía pixelado; con
+    4096, ~2, y al leerla se promedian 4 muestras a medio texel para quitar el grano del
+    desplazamiento al azar con que se hornea (contra el bandeado).
+  - De noche, iluminadas por la luna, tapan las estrellas.
+  - Leerlas en vez de calcularlas dejó el valle en ~6–7 ms de rayos con DLSS (antes ~8).
+
+![nubes volumétricas](capturas/gpu_nubes.png)
 
 ![día](capturas/gpu_dia.png)
 ![noche](capturas/gpu_noche.png)
