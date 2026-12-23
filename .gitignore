@@ -1,0 +1,10 @@
+# Compilaciones
+build/
+build-*/
+
+# DLSS SDK de NVIDIA (1.4 GB, licencia propia): se descarga con scripts/get_dlss.sh
+third_party/DLSS/
+
+# Salidas del modo --headless y logs de NGX
+*.ppm
+ngx_logs/

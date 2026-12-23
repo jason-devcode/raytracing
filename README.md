@@ -1,0 +1,224 @@
+# Raytracer por CPU + DLSS
+
+Un raytracer escrito a mano en C++ que renderiza en la CPU a baja resolución.
+DLSS, ejecutado en la GPU NVIDIA, lo reescala a la resolución de salida.
+
+```
+src/math.h          vectores y secuencia de Halton
+src/mesh.*          cargador .obj + BVH (SAH) con recorrido escalar y en paquetes SIMD
+assets/teapot.obj   la tetera de Utah (Martin Newell), de alecjacobson/common-3d-test-models
+src/textures.h      texturas procedurales de las esferas, filtradas con el ray cone
+src/ocean.h         el mar: suma de senos, normales filtradas, seno rápido (escalar y SIMD)
+src/simd.h          capa SIMD: el mismo código en escalar, AVX2 (8 carriles) o AVX-512 (16);
+                    floats, enteros de 32 bits y máscaras
+src/raytracer.*     el raytracer (CPU + OpenMP): color, profundidad, motion vectors, jitter,
+                    mundo infinito (rejilla procedural + DDA), niebla, ray cones
+src/dlss_bridge.*   Vulkan + NVIDIA NGX: sube buffers, ejecuta DLSS, descarga el resultado
+src/main.cpp        ventana SDL2 y modo de prueba sin ventana
+third_party/DLSS    DLSS SDK oficial (github.com/NVIDIA/DLSS, v310.9.16)
+```
+
+## Compilar
+
+El DLSS SDK de NVIDIA no está en el repositorio (ocupa ~1.4 GB y tiene licencia propia).
+Se descarga una vez con:
+
+```bash
+./scripts/get_dlss.sh
+```
+
+Necesita las cabeceras de Vulkan:
+
+```bash
+sudo apt install libvulkan-dev
+```
+
+```bash
+cmake -S . -B build && cmake --build build -j8
+```
+
+Sin `libvulkan-dev` se puede apuntar a otras cabeceras con
+`-DVULKAN_HEADERS_DIR=/ruta/a/Vulkan-Headers/include`.
+
+## Ejecutar
+
+```bash
+cd build && ./raytracer
+```
+
+| Tecla   | Acción |
+|---------|--------|
+| W A S D | moverse (Shift = correr) |
+| Q / E   | bajar / subir |
+| Flechas / arrastrar con el ratón | mirar alrededor |
+| Espacio | DLSS ↔ reescalado bilineal |
+| 1..5    | Ultra Performance, Performance, Balanced, Quality, DLAA |
+| − / +   | bajar/subir la salida de DLSS (1080p → 360p); SDL la estira a la ventana |
+| J       | jitter on/off (sin jitter, DLSS apenas mejora) |
+| P       | pausar la animación |
+| O       | solapar CPU y GPU on/off |
+| F       | filtrado anisotrópico del tablero on/off |
+| K       | paquetes de rayos SIMD on/off |
+| M       | mar con olas / suelo de tablero |
+| T       | teteras en el mundo infinito: 0 % / 50 % / 100 % de las casillas |
+| V       | distancia de visión: 80 / 160 / 320 |
+| Esc     | salir |
+
+Modo de prueba sin ventana: guarda `out_dlss.ppm`, `out_bilinear.ppm` y
+`out_reference.ppm`, y mide el PSNR frente a una referencia a resolución completa:
+
+```bash
+./raytracer --headless [--animate] [--quality 1-5] [--output WxH] [--jitter-sign 1|-1]
+            [--obj archivo.obj | --no-obj] [--no-sea] [--no-filter] [--no-packets]
+            [--teapots 0..1] [--view-dist D]
+```
+
+Para comparar anchos SIMD, compila en otra carpeta forzando el ancho:
+
+```bash
+cmake -S . -B build-avx2 -DRT_SIMD=8 && cmake --build build-avx2 -j8   # 1 = escalar, 8 = AVX2, 16 = AVX-512
+```
+
+## El mundo infinito
+
+El suelo está dividido en casillas de 3×3. Cada casilla tiene o no una esfera, y su tamaño,
+posición, color y material salen de un hash de las coordenadas de la casilla: el mundo no
+ocupa memoria y siempre es el mismo. Como cada esfera cabe en su casilla, cada rayo recorre
+sólo las casillas que atraviesa, en orden (DDA, como Wolfenstein 3D): la primera esfera que
+toca es la más cercana. Una niebla a partir de ~35 unidades oculta el límite de visión (80).
+En el centro queda la "plaza" original, con sus esferas animadas (intersección SIMD).
+
+## El mar
+
+El suelo es un mar: `y = H(x, z, t)`, la suma de 5 ondas sinusoidales con direcciones,
+frecuencias y velocidades que no guardan proporción entre sí. Por eso nunca se repite y
+parece caótico. Todas las esferas flotan: su altura sigue a la ola que tienen debajo, y
+sus motion vectors lo tienen en cuenta.
+
+- **Intersección**: el mar siempre está entre `y = ±A` (la suma de amplitudes). Desde
+  `y = +A`, el rayo avanza con **pasos seguros**: como la pendiente de las olas está
+  acotada, se sabe cuánto se puede avanzar sin cruzar el agua. Así nunca se salta el
+  primer cruce, cosa que pasa en rayos rasantes, que pueden cortar varias crestas.
+  Si hace falta, se afina con *regula falsi* (variante de Illinois).
+- **LOD**: a más de 45 unidades de la cámara, contando todos los rebotes, el mar se trata
+  como un plano liso y las olas sólo se notan en las normales.
+- **Aspecto**: Fresnel (Schlick), es decir, refleja ~2 % mirando hacia abajo y casi todo en
+  ángulo rasante; color más claro en las crestas y algo de espuma; ondas finas que sólo
+  afectan a la normal (*normal mapping*), filtradas con el ray cone para que no parpadeen.
+- **Seno rápido**: una parábola corregida, con error de 0.001 y sin tablas, así que se
+  vectoriza igual que el resto en los paquetes SIMD.
+
+## Mallas .obj (la tetera)
+
+`--obj archivo.obj` carga cualquier malla de triángulos (por defecto `assets/teapot.obj`;
+`--no-obj` la quita). Se coloca en el centro de la plaza, con unas 3.2 unidades de ancho,
+flotando sobre las olas y girando despacio.
+
+- **Cargador**: vértices `v`, normales `vn` (si no hay, se calculan promediando las caras
+  que comparten cada vértice, ponderadas por área) y caras `f` en cualquiera de sus
+  formatos (`v`, `v/vt`, `v//vn`, `v/vt/vn`, índices negativos, polígonos de más de 3 lados).
+- **BVH con SAH**: un árbol de cajas. Para partir cada nodo se prueban 16 cortes y se elige
+  el que minimiza área·triángulos de cada lado. La tetera (6.320 triángulos) queda en
+  4.133 nodos y se construye en ~7 ms. Cada rayo visita unas pocas cajas y triángulos.
+- **Instancia**: en vez de mover los triángulos, el rayo se pasa al espacio del objeto
+  (inversa de posición, giro y escala), así el BVH no se reconstruye nunca. Con la
+  dirección sin normalizar, la t es la misma en los dos espacios.
+- **Paquetes**: los 16 rayos de un bloque recorren el BVH juntos: se baja a un nodo si su
+  caja la toca algún carril activo, y cada triángulo (Möller-Trumbore) se prueba contra
+  los 16 rayos a la vez.
+- Coste de la tetera en la escena: ~0.5 ms más por fotograma a 427×240.
+
+## Millones de teteras (instanciación)
+
+Cada casilla ocupada del mundo infinito tiene una esfera o, con probabilidad `--teapots`
+(0.5 por defecto, tecla T), una tetera. Todas comparten **un único BVH**: cada tetera es
+sólo una transformación (posición, tamaño, giro) y un material sacados del hash de su
+casilla, así que no ocupan memoria. Tienen textura procedural, flotan, giran a su ritmo y
+llevan motion vectors.
+
+Son dos niveles de aceleración, como el hardware de trazado de rayos de las GPU:
+- **Nivel superior (TLAS)**: la rejilla con DDA encuentra qué casillas atraviesa el rayo.
+  Una esfera envolvente descarta rápido las teteras que el rayo no toca.
+- **Nivel inferior (BLAS)**: el BVH de la tetera, en espacio del objeto.
+- **En paquetes**: los carriles del bloque que caen en la misma casilla (casi siempre
+  varios) se agrupan y recorren juntos el BVH de esa tetera.
+
+Rendimiento (720p Ultra Performance, 427×240, sin ventana; el número de teteras es el que
+hay dentro de la distancia de visión):
+
+| Visión | Teteras | Triángulos instanciados | Raytracer | fps (solapando) |
+|---|---|---|---|---|
+| 80 | 968 | 6 millones | ~12 ms | ~75 |
+| 320 | 16.142 | 102 millones | ~13 ms | ~61 |
+| 1000 | 157.312 | 1.000 millones | ~75 ms | ~14 |
+| 2000 | 627.917 | 4.000 millones | ~68–97 ms | ~10 |
+
+El coste no depende del número de triángulos, sino de cuántas casillas recorre cada rayo.
+Por eso ir de 1.000 a 16.000 teteras apenas cuesta, y lo que encarece las distancias
+enormes son los rayos rasantes que cruzan cientos de casillas hasta el horizonte.
+
+## Texturas de las esferas
+
+Cada esfera tiene una textura procedural: se calcula con fórmulas, sin imágenes. Con su
+semilla (el hash de su casilla) elige uno de seis tipos (franjas, gajos de balón de playa,
+tablero, lunares, mármol, planeta gaseoso), dos colores y una orientación propia.
+Las esferas espejo alternan zonas de cromo y de pintura según el patrón.
+
+- Las coordenadas se calculan respecto al centro de la esfera, así que la textura va
+  pegada a ella al subir y bajar con las olas, y los motion vectors siguen siendo válidos.
+- Se **filtran con el ray cone**, como el tablero: las franjas y el tablero usan la
+  integral exacta de una onda cuadrada, los lunares un borde suavizado tan ancho como el
+  píxel, y el ruido fractal sólo suma las octavas más gruesas que el píxel (el
+  "mipmapping" del ruido). Sin esto, las esferas lejanas parpadearían.
+
+## Paquetes de rayos SIMD
+
+Primero el SIMD era "1 rayo contra 16 esferas", pero en el mundo infinito casi todo el tiempo
+se va en recorrer casillas. Así que se le da la vuelta: los 16 rayos de un bloque de 4×4
+píxeles viajan juntos, cada uno en un carril. Cada rayo sigue su propio camino por la
+rejilla (su casilla, su t), pero todos avanzan un paso a la vez con las mismas
+instrucciones, y los que terminan se apagan con una máscara (el modelo de las GPU, de
+ISPC o de Embree). Funciona porque los rayos de píxeles vecinos recorren casi las mismas
+casillas, y los reflejos en el suelo, que es un espejo plano, siguen siendo paralelos.
+
+La imagen es la misma que con el camino escalar: sólo cambian unos pocos píxeles por
+redondeo de coma flotante.
+
+Límite actual: con 4 núcleos físicos que comparten la unidad AVX-512 entre sus dos hilos,
+el raytracer escala ×2.4 con 8 hilos.
+
+## Lo que hay que darle a DLSS
+
+1. **Color** a resolución de render, tonemapeado a [0,1] (LDR).
+2. **Jitter**: cada fotograma el rayo del píxel `(x,y)` pasa por
+   `(x+0.5+jx, y+0.5+jy)`, con `jx, jy` de Halton(2,3) − 0.5. A DLSS se le pasa
+   **con el signo cambiado** (`-jx, -jy`). Medido aquí: 33 dB de PSNR con el signo
+   correcto y 26 dB con el contrario.
+3. **Motion vectors** en píxeles de render: `posición_anterior − posición_actual`,
+   calculados desde el centro del píxel, sin jitter.
+4. **Profundidad** en [0,1], como la de un rasterizador (0 = cerca, 1 = lejos/cielo).
+
+## Cómo se optimizó
+
+| Paso | Qué se hizo | Efecto |
+|---|---|---|
+| Salida de DLSS en RGBA8 | DLSS escribe en 8 bits: la descarga es un `memcpy` | DLSS + copias: ~40 → ~10 ms |
+| Lectura en `HOST_CACHED` | leer memoria de GPU no cacheada desde la CPU es lentísimo | descarga: ~700 → ~16 ms |
+| Un solo rayo primario | profundidad y motion vectors salen del mismo impacto | raytracer: ~45 → ~17 ms (con lo de abajo) |
+| sRGB por tabla, sin `pow` | `x^64` con 6 multiplicaciones; el sol sólo cerca de su disco | |
+| OpenMP | `#pragma omp parallel for schedule(dynamic, 1)` por filas | igual de rápido que un pool a mano, una línea |
+| SIMD (esferas en SoA) | un rayo contra 16 esferas por instrucción AVX-512 | raytracer: 19.3 (escalar) → 10.4 (AVX2) → 9.8 ms (AVX-512) |
+| Paquetes de rayos | 16 rayos (bloque 4×4) recorren la rejilla juntos, un carril SIMD cada uno; todos los rebotes y sombras | raytracer: 5.8 → 3.3 ms (720p), 28.8 → 15.3 ms (1080p) |
+| Hash barato + esfera envolvente | un hash por casilla; la plaza sólo se prueba si el rayo toca su esfera envolvente | |
+| Solapar CPU y GPU | `submit()` / `finish()`: la CPU traza N+1 mientras la GPU hace DLSS de N | 52 → 76 fps sin ventana |
+
+## Resultados medidos (RTX 3060 Laptop, i7 Tiger Lake 8 hilos, 1080p Performance)
+
+- Mar + mundo infinito, 720p Ultra Performance (427×240): raytracer ~5 ms, ~150 fps sin
+  ventana; en ventana, 120 fps (el vsync de la pantalla).
+- Mar + mundo infinito, 1080p Performance (960×540): raytracer ~25 ms, ~34 fps sin ventana.
+- Con el suelo de tablero (`--no-sea`): ~3.5 ms y ~17 ms respectivamente.
+- DLSS en la GPU: ~9 ms, oculto detrás del raytracer al solapar (1 fotograma de latencia).
+- PSNR frente a la referencia de 16 muestras/píxel:
+  - escena quieta: bilineal 23.5 dB, DLSS 33.3 dB.
+  - escena animada: bilineal 23.4 dB, DLSS 30.2 dB.
