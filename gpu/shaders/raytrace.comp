@@ -189,6 +189,88 @@ struct Hit {
     bool glass;    // cristal: el rayo sigue a través
 };
 
+// ---------------------------------------------------------------- escenario 1: el valle
+//
+// F.camRight.w = escenario (0 el mar, 1 el valle). En el valle el suelo no es el mar sino un
+// prado: un campo de alturas (llano en el centro, colinas alrededor) que se traza igual que
+// el mar, con pasos seguros: en cada paso se avanza lo que falta para tocarlo dividido por lo
+// rápido que puede acercarse (la pendiente máxima del terreno), así que nunca se lo salta.
+bool isValley() { return F.camRight.w > 0.5; }
+
+float valleyHeight(vec2 p) { // la misma fórmula que valleyHeight() de renderer.cpp
+    float r = length(p);
+    float rim = smoothstep(14.0, 70.0, r);                                         // del llano a las colinas
+    float hills = 9.0 + 6.0 * sin(p.x * 0.035 + 0.7) * sin(p.y * 0.029 + 1.9);    // entre 3 y 15 de alto
+    float roll = 0.45 * sin(p.x * 0.11 + 0.3) * sin(p.y * 0.09 + 1.1);            // ondulación del prado
+    return rim * hills + smoothstep(8.0, 20.0, r) * (roll + 0.45);
+}
+const float kValleyTop = 16.5;  // nada del terreno pasa de aquí
+const float kValleySlope = 0.9; // pendiente máxima (suma de las de cada término)
+
+bool intersectTerrain(vec3 ro, vec3 rd, float tMax, out float tHit) {
+    tHit = INF;
+    float t = 0.0;
+    if (ro.y > kValleyTop) {
+        if (rd.y >= 0.0) return false;
+        t = (kValleyTop - ro.y) / rd.y;
+    }
+    float approach = max(-rd.y + kValleySlope * length(rd.xz), 1e-3);
+    float tEnd = min(tMax, 600.0);
+    for (int i = 0; i < 160 && t < tEnd; ++i) {
+        vec3 q = ro + rd * t;
+        float gap = q.y - valleyHeight(q.xz);
+        if (gap < 0.002 + 0.0015 * t) { // lo bastante cerca (más tolerancia a lo lejos)
+            tHit = t;
+            return t > kEps && t < tMax;
+        }
+        if (rd.y >= 0.0 && q.y > kValleyTop) return false; // sube y ya está por encima de todo
+        t += gap / approach;
+    }
+    return false;
+}
+
+// Pasto: verde vivo con manchas más oscuras y más claras (ruido filtrado con el ray cone) y la
+// normal de la pendiente del terreno.
+void shadeGrass(inout Hit h, vec3 rd, float coneWidth) {
+    float e = 0.05 + coneWidth;
+    float hx = valleyHeight(h.pos.xz + vec2(e, 0)) - valleyHeight(h.pos.xz - vec2(e, 0));
+    float hz = valleyHeight(h.pos.xz + vec2(0, e)) - valleyHeight(h.pos.xz - vec2(0, e));
+    h.n = normalize(vec3(-hx, 2.0 * e, -hz));
+    float big = fbm(vec3(h.pos.xz * 0.07, 0.5), coneWidth * 0.07);
+    float fine = fbm(vec3(h.pos.xz * 0.9, 3.0), coneWidth * 0.9);
+    // Algo más oscuro que la punta de las briznas: de cerca es lo que asoma entre ellas (la
+    // base, en sombra) y de lejos, el pasto visto en conjunto.
+    vec3 deep = vec3(0.025, 0.11, 0.018), fresh = vec3(0.10, 0.29, 0.04);
+    h.albedo = mix(deep, fresh, smoothstep(0.3, 0.7, big)) * (0.8 + 0.4 * fine);
+    h.refl = 0.02;
+}
+
+// Brizna de pasto (material 5): de verde oscuro en la base (donde casi no llega la luz) a
+// verde amarillento en la punta, y cada brizna algo distinta (más clara, más oscura, alguna
+// seca). Es una lámina sin grosor: la normal mira hacia el rayo y se inclina hacia arriba,
+// porque las briznas reales están curvadas y reciben luz de todo el cielo.
+void shadeBlade(inout Hit h, vec3 rd) {
+    float v = clamp(h.uv.y, 0.0, 1.0); // 0 en la base, 1 en la punta
+    uint hh = texMix(uint(h.tri) * 0x9e3779b9u ^ objs[h.obj].info.y);
+    float r1 = float(hh & 255u) / 255.0, r2 = float((hh >> 8) & 255u) / 255.0;
+    const vec3 base = vec3(0.015, 0.07, 0.01), mid = vec3(0.08, 0.28, 0.025), tip = vec3(0.26, 0.46, 0.07);
+    vec3 col = v < 0.5 ? mix(base, mid, v * 2.0) : mix(mid, tip, v * 2.0 - 1.0);
+    col *= 0.7 + 0.6 * r1;
+    if (r2 > 0.9) col = mix(col, vec3(0.40, 0.36, 0.12) * (0.4 + 0.6 * v), 0.7); // alguna brizna seca
+    h.albedo = col;
+    h.refl = 0.0;
+    vec3 n = dot(h.n, rd) > 0.0 ? -h.n : h.n;
+    h.n = normalize(n + vec3(0.0, 0.7, 0.0));
+}
+
+// Cristal iridiscente (las burbujas y los cristales del valle): una película fina refleja unos
+// colores u otros según el ángulo, como una pompa de jabón. Se usa como el tinte del cristal.
+vec3 thinFilmTint(float cosI, uint seed, bool crystal) {
+    float hue = fract(float(seed & 1023u) / 1023.0 + 1.6 * (1.0 - cosI));
+    vec3 rainbow = 0.5 + 0.5 * cos(6.2831853 * (hue + vec3(0.0, 0.33, 0.67)));
+    return crystal ? mix(vec3(0.55, 0.92, 1.0), rainbow, 0.25) : mix(vec3(0.93, 0.98, 1.0), rainbow, 0.35);
+}
+
 Hit intersectScene(vec3 ro, vec3 rd, float travelled) {
     Hit h;
     h.t = INF;
@@ -203,7 +285,10 @@ Hit intersectScene(vec3 ro, vec3 rd, float travelled) {
     // vaya más allá de lo necesario se corta donde el rayo ya está por debajo de todas las
     // olas (y = -A): de ahí en adelante seguro que ha tocado el agua antes.
     float tMax = INF;
-    if (rd.y < -1e-6) {
+    if (isValley()) {
+        // El terreno nunca baja de y = 0: por debajo de ese plano seguro que ya lo tocó.
+        if (rd.y < -1e-6 && ro.y > 0.0) tMax = -ro.y / rd.y + kEps;
+    } else if (rd.y < -1e-6) {
         float tFlat = -ro.y / rd.y, A = kWaveAmp * F.p1.x;
         bool flatSea = A <= 0.0 || travelled + tFlat > kWaterLodDist; // lejos el mar es el plano y = 0
         tMax = (flatSea ? tFlat : (-A - ro.y) / rd.y) + kEps;
@@ -226,7 +311,8 @@ Hit intersectScene(vec3 ro, vec3 rd, float travelled) {
     bool object = rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
     float tObj = object ? rayQueryGetIntersectionTEXT(q, true) : INF;
     float tw;
-    bool water = intersectWater(ro, rd, tObj, travelled, F.sunTime.w, F.p1.x, tw); // sólo si está antes
+    bool water = isValley() ? intersectTerrain(ro, rd, tObj, tw) // el prado
+                            : intersectWater(ro, rd, tObj, travelled, F.sunTime.w, F.p1.x, tw); // sólo si está antes
     if (object && !water) {
         h.t = tObj;
         h.obj = rayQueryGetIntersectionInstanceCustomIndexEXT(q, true);
@@ -708,8 +794,16 @@ void shadeMeshMaterial(inout Hit h, vec3 rd, float coneWidth) {
 // Color y material del punto de impacto según de qué sea (mar, mosaico, malla, textura...).
 void shadeSurface(inout Hit h, vec3 rd, float coneWidth) {
     if (h.kind == -1) {
-        if (F.p1.x > 0.0) shadeWater(h, rd, coneWidth);
+        if (isValley()) shadeGrass(h, rd, coneWidth);
+        else if (F.p1.x > 0.0) shadeWater(h, rd, coneWidth);
         else h.albedo = floorAlbedo(h.pos, rd, coneWidth);
+    } else if (objs[h.obj].info.z == 5u) {
+        shadeBlade(h, rd);
+    } else if (objs[h.obj].info.z == 4u) {
+        // Cristal iridiscente: el rayo sigue a través (ver tracePath).
+        h.glass = true;
+        h.albedo = thinFilmTint(abs(dot(rd, h.n)), objs[h.obj].info.y, h.kind == 2);
+        h.refl = 0.0;
     } else if (objs[h.obj].info.z == 2u) {
         shadeMosaic(h, rd, coneWidth);
     } else if (objs[h.obj].info.z == 3u) {
@@ -875,6 +969,15 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
             if (bounce < kMaxBounces - 1)
                 result += throughput * R * shadeOnce(h.pos + nf * kEps, reflect(rd, nf), travelled, coneWidth,
                                                      maxc(throughput) * R, pix, uint(step) + 16u);
+            // Los cristales del valle (cajas de material 4) son algo opacos: un 35 % de su propio
+            // color aguamarina, iluminado por el cielo y el sol (sin sombras: es un brillo
+            // suave). Si fueran del todo transparentes se verían del color del pasto de detrás.
+            if (h.kind == 2 && objs[h.obj].info.z == 4u) {
+                const float opacity = 0.35;
+                vec3 glow = vec3(0.05, 0.45, 0.6) * (skyFill(nf) * 2.5 + F.sunColor.rgb * (0.5 * max(dot(nf, F.sunTime.xyz), 0.0)));
+                result += throughput * (1.0 - R) * opacity * glow;
+                throughput *= 1.0 - opacity;
+            }
             throughput *= (1.0 - R) * h.albedo;
             ro = h.pos - nf * kEps; // al otro lado del cristal
             continue;
@@ -918,6 +1021,18 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
 // El Reinhard de antes (x / (1 + x)) aplastaba las altas luces y lo desaturaba todo hacia un
 // pastel lavado. La exposición es distinta de día y de noche, como haría una cámara.
 const float kExposureDay = 0.9, kExposureNight = 1.6;
+
+// Visión nocturna (efecto Purkinje): con poca luz el ojo pierde los colores y lo ve todo algo
+// azulado. De noche, lo que está poco iluminado se desatura hacia un gris azulado; lo que está
+// bien iluminado (bajo una lámpara) conserva su color. Sin esto, el prado a la luz de la luna se
+// veía verde chillón.
+vec3 nightVision(vec3 c) {
+    float night = F.sunColor.w;
+    if (night <= 0.0) return c;
+    float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    float dim = night * (1.0 - smoothstep(0.01, 0.12, lum)) * 0.6;
+    return mix(c, lum * vec3(0.75, 0.9, 1.25), dim);
+}
 vec3 filmic(vec3 x) {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
@@ -943,7 +1058,7 @@ void main() {
         if (s == 0) primary = h;
         // Tonemap antes de promediar: así un reflejo del sol muy brillante en una de las
         // muestras no domina el píxel entero, y los bordes quedan suaves de verdad.
-        c += filmic(r * mix(kExposureDay, kExposureNight, F.sunColor.w));
+        c += filmic(nightVision(r) * mix(kExposureDay, kExposureNight, F.sunColor.w));
     }
     c /= float(spp);
 
