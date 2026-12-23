@@ -167,15 +167,64 @@ static void meshTransform(const MeshInstance& mi, float m[3][4]) {
 
 // Postura del modelo del centro: de pie sobre la plataforma, girando despacio como en un
 // escaparate, y escalado para que su lado largo mida 6.2 (la plataforma mide 10).
-static MeshInstance centerPose(const Vec3& bmin, const Vec3& bmax, float t) {
+static MeshInstance centerPose(const Vec3& bmin, const Vec3& bmax, float t, float top) {
     MeshInstance mi;
     const Vec3 size = bmax - bmin;
     mi.scale = 6.2f / std::max(size.x, size.z);
     mi.pivot = Vec3(0.5f * (bmin.x + bmax.x), bmin.y, 0.5f * (bmin.z + bmax.z));
-    mi.pos = Vec3(0, kPlatformTop, 0);
+    mi.pos = Vec3(0, top, 0);
     mi.yaw = 0.25f * t;
     mi.boundRadius = 0.5f * mi.scale * length(size);
     return mi;
+}
+
+// ---------------------------------------------------------------- escenario 1: el valle
+//
+// Un valle de pasto al estilo "Frutiger Aero" (la estética de los fondos de escritorio de
+// mediados de los 2000): prado verde vivo, cielo azul con nubes, y cosas de cristal brillante:
+// burbujas iridiscentes flotando, racimos de cristales aguamarina en las laderas y el coche
+// sobre una plataforma blanca con cuatro pilares de cristal. De noche, orbes de luz alrededor.
+static constexpr float kValleyTop = 0.5f, kValleyBottom = -0.3f, kValleyHalf = 6.0f;
+
+// Altura del terreno: llano en el centro (donde va la plataforma) y colinas alrededor. La
+// misma fórmula que valleyHeight() del shader (allí se traza; aquí, para posar cosas encima).
+static float valleyHeight(float x, float z) {
+    auto smooth = [](float a, float b, float v) {
+        float t = std::clamp((v - a) / (b - a), 0.0f, 1.0f);
+        return t * t * (3.0f - 2.0f * t);
+    };
+    const float r = std::sqrt(x * x + z * z);
+    const float rim = smooth(14.0f, 70.0f, r);
+    const float hills = 9.0f + 6.0f * std::sin(x * 0.035f + 0.7f) * std::sin(z * 0.029f + 1.9f);
+    const float roll = 0.45f * std::sin(x * 0.11f + 0.3f) * std::sin(z * 0.09f + 1.1f);
+    return rim * hills + smooth(8.0f, 20.0f, r) * (roll + 0.45f);
+}
+
+// Caja girada: yaw alrededor de y y luego inclinada tilt alrededor de x (los cristales).
+static void rotatedBox(const Vec3& c, const Vec3& half, float yaw, float tilt, float m[3][4]) {
+    const float cy = std::cos(yaw), sy = std::sin(yaw), ct = std::cos(tilt), st = std::sin(tilt);
+    // R = Ry(yaw) · Rx(tilt); columnas escaladas por half.
+    const float R[3][3] = {{cy, sy * st, sy * ct}, {0, ct, -st}, {-sy, cy * st, cy * ct}};
+    for (int i = 0; i < 3; ++i) {
+        m[i][0] = R[i][0] * half.x;
+        m[i][1] = R[i][1] * half.y;
+        m[i][2] = R[i][2] * half.z;
+    }
+    m[0][3] = c.x;
+    m[1][3] = c.y;
+    m[2][3] = c.z;
+}
+
+// Orbes de luz que giran despacio alrededor de la plataforma (sólo de noche).
+static std::vector<PointLight> valleyLights(float t) {
+    std::vector<PointLight> L;
+    const Vec3 colors[3] = {Vec3(0.4f, 0.9f, 1.0f), Vec3(0.9f, 0.95f, 1.0f), Vec3(0.5f, 1.0f, 0.6f)};
+    for (int i = 0; i < 6; ++i) {
+        float a = float(i) * 1.0472f + 0.12f * t;
+        float y = 2.6f + 0.4f * std::sin(0.9f * t + float(i) * 1.7f);
+        L.push_back({Vec3(std::cos(a) * 8.5f, y, std::sin(a) * 8.5f), 0.18f, colors[i % 3] * 4.0f, 14.0f});
+    }
+    return L;
 }
 
 static std::vector<uint32_t> readSpirv(const char* path) {
@@ -336,8 +385,33 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
     sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
     sci.maxLod = VK_LOD_CLAMP_NONE;
     VK_CHECK(vkCreateSampler(vk->device, &sci, nullptr, &sampler));
-    // Hasta que haya mallas, datos mínimos para que los descriptores sean válidos.
-    uploadMeshData();
+    // El parche de pasto del valle: 700 briznas en 1x1 m, cada una un triángulo afilado (dos
+    // esquinas en la base y la punta) con altura, grosor, giro e inclinación al azar. UV: v = 0
+    // en la base y 1 en la punta (el shader la oscurece abajo y la aclara arriba).
+    {
+        std::vector<Vec3> P;
+        std::vector<uint32_t> I;
+        std::vector<float> UV;
+        for (uint32_t b = 0; b < 700; ++b) {
+            const uint32_t k = 0x6000u + b * 8u;
+            const Vec3 base(hash01(k) - 0.5f, 0.0f, hash01(k + 1) - 0.5f);
+            const float yaw = hash01(k + 2) * 6.2831853f, w = 0.010f + 0.014f * hash01(k + 3);
+            const float hgt = 0.10f + 0.24f * hash01(k + 4) * hash01(k + 4) + 0.06f * hash01(k + 5);
+            const float leanA = hash01(k + 6) * 6.2831853f, lean = (0.25f + 0.45f * hash01(k + 7)) * hgt;
+            const Vec3 side(std::cos(yaw) * w, 0.0f, std::sin(yaw) * w);
+            const Vec3 tip = base + Vec3(std::cos(leanA) * lean, hgt, std::sin(leanA) * lean);
+            const uint32_t i0 = uint32_t(P.size());
+            P.push_back(base - side);
+            P.push_back(base + side);
+            P.push_back(tip);
+            I.insert(I.end(), {i0, i0 + 1, i0 + 2});
+            UV.insert(UV.end(), {0.0f, 0.0f, 1.0f, 0.0f, 0.5f, 1.0f});
+        }
+        Mesh patch;
+        patch.setTriangles(std::move(P), std::move(I), std::move(UV));
+        std::string err;
+        grassMesh = addMesh(patch, err);
+    }
     return true;
 }
 
@@ -778,7 +852,123 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     float m[3][4], pm[3][4];
     const MeshGPU* teapot = teapotMesh >= 0 ? &meshes[size_t(teapotMesh)] : nullptr;
     lights.clear();
-    if (in.platform) {
+    // En el centro, el coche (o, si no hay, la tetera), girando sobre sí mismo, sobre la
+    // plataforma del escenario (cuya cara de arriba está a la altura top).
+    auto addCenter = [&](float top) {
+        if (centerMesh >= 0) {
+            const MeshGPU& cm = meshes[size_t(centerMesh)];
+            MeshInstance mi = centerPose(cm.bmin, cm.bmax, in.scene.ocean.time, top);
+            meshTransform(mi, m);
+            meshTransform(centerPose(cm.bmin, cm.bmax, in.prevScene.ocean.time, top), pm);
+            add(m, pm, 1, Vec3(1, 1, 1), 0.25f, 0, mi.boundRadius, 3, &cm);
+            add(m, pm, 1, Vec3(1, 1, 1), 0.25f, 0, mi.boundRadius, 3, &cm, true); // sus cristales
+        } else if (in.scene.meshInst.mesh && teapot) {
+            MeshInstance mi = in.scene.meshInst, pmi = in.prevScene.meshInst.mesh ? in.prevScene.meshInst : mi;
+            mi.pos = Vec3(0, top, 0);
+            pmi.pos = mi.pos;
+            meshTransform(mi, m);
+            meshTransform(pmi, pm);
+            add(m, pm, 1, mi.albedo, mi.reflectivity, 0, mi.boundRadius, 0, teapot); // porcelana lisa
+        }
+    };
+    if (in.platform && in.scenario == 1) {
+        const float t = in.scene.ocean.time, pt = in.prevScene.ocean.time;
+        // Plataforma blanca brillante, hundida un poco en el prado.
+        boxTransform(Vec3(0, 0.5f * (kValleyTop + kValleyBottom), 0),
+                     Vec3(kValleyHalf, 0.5f * (kValleyTop - kValleyBottom), kValleyHalf), m);
+        add(m, m, 2, Vec3(0.92f, 0.93f, 0.95f), 0.12f, 0, 1e6f, 0, nullptr);
+        // Cuatro pilares de cristal aguamarina en las esquinas, girados 45°. material 4 =
+        // cristal (como el del coche: se ve a través y no hace sombra, máscara 0x04).
+        for (int i = 0; i < 4; ++i) {
+            const float sx = (i & 1) ? 1.0f : -1.0f, sz = (i & 2) ? 1.0f : -1.0f;
+            rotatedBox(Vec3(sx * 5.1f, kValleyTop + 1.4f, sz * 5.1f), Vec3(0.3f, 1.4f, 0.3f), 0.785f, 0.0f, m);
+            add(m, m, 2, Vec3(1, 1, 1), 0, 0xA0u + uint32_t(i), 1e6f, 4, nullptr, true);
+        }
+        // Racimos de cristales en las laderas: 3 por racimo, inclinados en distintas direcciones.
+        for (int c = 0; c < 12; ++c) {
+            const uint32_t k = 0x5000u + uint32_t(c) * 16u;
+            const float r = 18.0f + hash01(k) * 26.0f, a = hash01(k + 1) * 6.2831853f;
+            const float cx = std::cos(a) * r, cz = std::sin(a) * r;
+            for (int j = 0; j < 3; ++j) {
+                const uint32_t kj = k + 2 + uint32_t(j) * 4;
+                const float ox = (hash01(kj) - 0.5f) * 1.6f, oz = (hash01(kj + 1) - 0.5f) * 1.6f;
+                const float hy = 0.9f + hash01(kj + 2) * 1.6f, w = 0.3f + 0.25f * hash01(kj + 3);
+                const float ground = valleyHeight(cx + ox, cz + oz);
+                rotatedBox(Vec3(cx + ox, ground + hy * 0.75f, cz + oz), Vec3(w, hy, w), hash01(kj + 5) * 6.28f,
+                           (hash01(kj + 6) - 0.5f) * 0.9f, m);
+                add(m, m, 2, Vec3(1, 1, 1), 0, kj, 1e6f, 4, nullptr, true);
+            }
+        }
+        // Burbujas iridiscentes flotando, que suben y bajan despacio.
+        for (int b = 0; b < 40; ++b) {
+            const uint32_t k = 0x9000u + uint32_t(b) * 8u;
+            const float r = 8.5f + hash01(k) * 32.0f, a = hash01(k + 1) * 6.2831853f, rad = 0.35f + 1.1f * hash01(k + 2);
+            const float x = std::cos(a) * r, z = std::sin(a) * r, ph = hash01(k + 3) * 6.2831853f;
+            const float y0 = valleyHeight(x, z) + rad + 1.0f + hash01(k + 4) * 6.0f;
+            Sphere sb{Vec3(x, y0 + 0.35f * std::sin(0.6f * t + ph), z), rad, Vec3(1, 1, 1), 0};
+            Sphere sp{Vec3(x, y0 + 0.35f * std::sin(0.6f * pt + ph), z), rad, Vec3(1, 1, 1), 0};
+            sphereTransform(sb, m);
+            sphereTransform(sp, pm);
+            add(m, pm, 0, Vec3(1, 1, 1), 0, k, rad, 4, nullptr, true);
+        }
+        // Orbes de luz: de noche brillan (y alumbran); de día, esferas de cristal esmerilado.
+        lights = valleyLights(t);
+        std::vector<PointLight> prevLights = valleyLights(pt);
+        for (size_t i = 0; i < lights.size(); ++i) {
+            Sphere b{lights[i].pos, lights[i].bulbRadius, Vec3(0, 0, 0), 0};
+            Sphere pb{prevLights[i].pos, prevLights[i].bulbRadius, Vec3(0, 0, 0), 0};
+            sphereTransform(b, m);
+            sphereTransform(pb, pm);
+            const Vec3& c = lights[i].color;
+            const float peak = std::max(c.x, std::max(c.y, c.z));
+            if (in.night) add(m, pm, 3, c * (1.1f / peak), 0, 0, lights[i].bulbRadius, 0, nullptr);
+            else add(m, pm, 0, c * (0.8f / peak), 0.1f, 0, lights[i].bulbRadius, 0, nullptr);
+        }
+        if (!in.night) lights.clear();
+        // Pasto de verdad hasta el horizonte: parches de briznas (la misma malla) en anillos
+        // alrededor de la cámara, cada anillo con parches más grandes: 1 m hasta 24 m, 3 m hasta
+        // 70 m y 9 m hasta 220 m. Lejos cada brizna ocupa menos de un píxel, así que parches más
+        // grandes (briznas más anchas y separadas, y algo más altas) se ven igual de densos y
+        // bastan unos pocos miles. Cada parche va girado al azar (que no se note la repetición)
+        // e inclinado para seguir la pendiente del terreno (una cizalla: la altura sube con la
+        // pendiente, las briznas siguen verticales). En el último anillo se acortan hasta
+        // desaparecer en la textura del prado, ya dentro de la bruma.
+        if (grassMesh >= 0) {
+            const MeshGPU& gm = meshes[size_t(grassMesh)];
+            struct Ring { float cell, r0, r1, height; };
+            const Ring rings[3] = {{1.0f, 0.0f, 24.0f, 1.0f}, {3.0f, 24.0f, 70.0f, 1.4f}, {9.0f, 70.0f, 220.0f, 2.2f}};
+            const Vec3 cp = in.camera.pos, cf = in.camera.forward;
+            for (int ri = 0; ri < 3; ++ri) {
+                const Ring& rg = rings[ri];
+                const float S = rg.cell;
+                const int cx0 = int(std::floor(cp.x / S)), cz0 = int(std::floor(cp.z / S));
+                const int R = int(rg.r1 / S) + 1;
+                for (int iz = cz0 - R; iz <= cz0 + R; ++iz)
+                    for (int ix = cx0 - R; ix <= cx0 + R; ++ix) {
+                        const float px = (float(ix) + 0.5f) * S, pz = (float(iz) + 0.5f) * S;
+                        if (std::fabs(px) < kValleyHalf - 0.5f * S && std::fabs(pz) < kValleyHalf - 0.5f * S)
+                            continue; // entero bajo la plataforma (lo que asome por el borde queda dentro de la caja)
+                        const float dx = px - cp.x, dz = pz - cp.z, d = std::sqrt(dx * dx + dz * dz);
+                        if (d < rg.r0 || d >= rg.r1) continue;
+                        // Los que quedan detrás de la cámara (lejos) no aportan a la imagen.
+                        if (d > 6.0f + 2.0f * S && (dx * cf.x + dz * cf.z) < -0.3f * d) continue;
+                        const float h = valleyHeight(px, pz), e = 0.25f * S;
+                        const float gx = (valleyHeight(px + e, pz) - valleyHeight(px - e, pz)) / (2.0f * e);
+                        const float gz = (valleyHeight(px, pz + e) - valleyHeight(px, pz - e)) / (2.0f * e);
+                        const uint32_t seed = hashU(uint32_t(ix) * 73856093u ^ uint32_t(iz) * 19349663u ^ uint32_t(ri) * 83492791u);
+                        const float yaw = float(seed & 1023u) * (6.2831853f / 1024.0f);
+                        const float c = std::cos(yaw) * S, sn = std::sin(yaw) * S;
+                        float k = rg.height;
+                        if (ri == 2) k *= std::clamp((rg.r1 - d) / 60.0f, 0.0f, 1.0f); // se desvanece al final
+                        float gmat[3][4] = {{c, 0, sn, px},
+                                            {gx * c - gz * sn, k, gx * sn + gz * c, h - 0.01f * S},
+                                            {-sn, 0, c, pz}};
+                        add(gmat, gmat, 1, Vec3(1, 1, 1), 0.0f, seed, 0.75f * S, 5, &gm);
+                    }
+            }
+        }
+        addCenter(kValleyTop);
+    } else if (in.platform) {
         // Plataforma de mosaico (estática).
         const Vec3 half(kPlatformHalf, 0.5f * (kPlatformTop - kPlatformBottom), kPlatformHalf);
         const Vec3 center(0, 0.5f * (kPlatformTop + kPlatformBottom), 0);
@@ -813,22 +1003,7 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
         // De día, farolas y farolillos apagados; las lámparas de interior siguen encendidas.
         if (!in.night) lights.erase(std::remove_if(lights.begin(), lights.end(), [](const PointLight& l) { return !l.indoor; }),
                                     lights.end());
-        // En el centro, el coche (o, si no hay, la tetera), girando sobre sí mismo.
-        if (centerMesh >= 0) {
-            const MeshGPU& cm = meshes[size_t(centerMesh)];
-            MeshInstance mi = centerPose(cm.bmin, cm.bmax, in.scene.ocean.time);
-            meshTransform(mi, m);
-            meshTransform(centerPose(cm.bmin, cm.bmax, in.prevScene.ocean.time), pm);
-            add(m, pm, 1, Vec3(1, 1, 1), 0.25f, 0, mi.boundRadius, 3, &cm);
-            add(m, pm, 1, Vec3(1, 1, 1), 0.25f, 0, mi.boundRadius, 3, &cm, true); // sus cristales
-        } else if (in.scene.meshInst.mesh && teapot) {
-            MeshInstance mi = in.scene.meshInst, pmi = in.prevScene.meshInst.mesh ? in.prevScene.meshInst : mi;
-            mi.pos = Vec3(0, kPlatformTop, 0);
-            pmi.pos = mi.pos;
-            meshTransform(mi, m);
-            meshTransform(pmi, pm);
-            add(m, pm, 1, mi.albedo, mi.reflectivity, 0, mi.boundRadius, 0, teapot); // porcelana lisa
-        }
+        addCenter(kPlatformTop);
     } else {
         // Plaza: esferas animadas...
         const auto& sph = in.scene.spheres;
@@ -849,7 +1024,8 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     }
     // Mundo infinito: todos los objetos a menos de la distancia de visión.
     auto c0 = std::chrono::steady_clock::now();
-    collectGridObjects(in.camera.pos, in.viewDist, in.scene.ocean, gridNow);
+    if (in.scenario == 0) collectGridObjects(in.camera.pos, in.viewDist, in.scene.ocean, gridNow);
+    else gridNow.clear(); // el valle no tiene el mundo infinito de esferas y teteras
     for (const GridObject& g : gridNow) {
         GridObject prev;
         if (!gridObjectAt(g.ix, g.iz, in.prevScene.ocean, prev) || prev.teapot != g.teapot) prev = g;
@@ -872,7 +1048,7 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     const Camera &c = in.camera, &p = in.prevCamera;
     put(u.camPos, c.pos, c.tanHalfFovY);
     put(u.camFwd, c.forward, c.aspect);
-    put(u.camRight, c.right, 0);
+    put(u.camRight, c.right, float(in.scenario)); // w = escenario
     put(u.camUp, c.up, in.gi ? 1.0f : 0.0f); // w = iluminación global
     put(u.prevPos, p.pos, p.tanHalfFovY);
     put(u.prevFwd, p.forward, p.aspect);
@@ -930,7 +1106,8 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     u.p0[0] = in.jitterX;
     u.p0[1] = in.jitterY;
     u.p0[2] = 2.0f * c.tanHalfFovY / float(renderH) * in.footprint; // ángulo del ray cone por píxel
-    u.p0[3] = in.viewDist;
+    // Distancia de la bruma: en el valle, lejos, para que el prado llegue hasta el horizonte.
+    u.p0[3] = in.scenario == 1 ? 350.0f : in.viewDist;
     u.p1[0] = in.scene.ocean.amp;
     u.p1[1] = c.nearZ;
     u.p1[2] = c.farZ;
