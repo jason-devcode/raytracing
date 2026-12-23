@@ -1,0 +1,116 @@
+// Benchmark (--bench [carpeta] [--vista nombre]): vistas fijas con la animación a 60 Hz desde
+// t = 10 s, sin vsync. Para cada vista y modo (DLSS Performance y nativo) imprime los tiempos
+// medios de la GPU (TLAS, rayos, post), la CPU de las instancias y el tiempo real por fotograma,
+// y guarda la imagen nativa (para comprobar que una optimización no cambia el resultado).
+#include "app.h"
+#include "image_io.h"
+
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+
+int App::runBenchmark() {
+    struct View {
+        const char* name;
+        Vec3 pos;
+        float yaw, pitch;
+        bool night;
+        int lanterns;
+        int scenario = 0;
+    };
+    const View views[] = {{"plataforma", Vec3(11.5f, 4.0f, 3.4f), 3.43f, -0.22f, true, 0},
+                          {"coche", Vec3(4.3f, 2.0f, 1.25f), 3.43f, -0.22f, true, 0},
+                          {"mar_dia", Vec3(7.2f, 3.0f, 2.1f), 0.3f, -0.08f, false, 0},
+                          // Muchas luces: los farolillos, vistos desde lo alto de la plataforma.
+                          {"farolillos", Vec3(9.0f, 6.5f, 9.0f), 3.93f, -0.38f, true, cfg.lanternCount},
+                          // La plataforma de día, con farolillos (para comparar la paleta de día).
+                          {"dia", Vec3(9.0f, 3.2f, 9.0f), 3.93f, -0.18f, false, cfg.lanternCount},
+                          // Las zonas techadas (pérgolas), de día: sombra bajo los techos.
+                          {"techos", Vec3(6.5f, 2.2f, 0.0f), 3.6f, -0.12f, false, 0},
+                          {"techos_noche", Vec3(6.5f, 2.2f, 0.0f), 3.6f, -0.12f, true, 0},
+                          // El interior de la caseta, abierta hacia el centro.
+                          {"caseta", Vec3(5.5f, 2.0f, 1.0f), 2.41f, -0.12f, false, 0},
+                          // El valle (escenario 1), de día y de noche.
+                          {"valle", Vec3(11.5f, 4.0f, 3.4f), 3.43f, -0.15f, false, 0, 1},
+                          {"valle_noche", Vec3(11.5f, 4.0f, 3.4f), 3.43f, -0.15f, true, 0, 1},
+                          // A ras de suelo, desde el prado, mirando la plataforma.
+                          {"valle_suelo", Vec3(3.0f, 1.7f, 22.0f), 4.577f, -0.06f, false, 0, 1},
+                          // De cerca, un cristal de cuarzo de la plataforma con el prado detrás.
+                          {"cristales", Vec3(8.6f, 2.0f, 8.2f), 3.85f, -0.08f, false, 0, 1}};
+    const AaMode modes[] = {AaMode::Dlss, AaMode::Native};
+    const int warm = 60, measured = 300;
+    if (!cfg.benchDir.empty()) {
+        std::error_code ec;
+        std::filesystem::create_directories(cfg.benchDir, ec);
+        if (ec) std::fprintf(stderr, "Aviso: no se pudo crear %s (sin imágenes)\n", cfg.benchDir.c_str());
+    }
+    bool quit = false;
+    std::printf("\n%-11s %-7s %9s %9s %9s %9s %9s %9s %7s\n", "vista", "modo", "TLAS", "rayos", "post", "GPU tot",
+                "CPU inst", "fotogr.", "inst");
+    double sumRays[2] = {0, 0};
+    for (const View& v : views) {
+        if (!cfg.benchView.empty() && cfg.benchView != v.name) continue;
+        for (AaMode m : modes) {
+            if (quit) break;
+            cfg.aa = m;
+            reconfigure();
+            FlyCamera cam;
+            cam.pos = v.pos;
+            cam.yaw = v.yaw;
+            cam.pitch = v.pitch;
+            double acc[4] = {0, 0, 0, 0};
+            auto wall0 = std::chrono::steady_clock::now();
+            for (int f = 0; f < warm + measured && !quit; ++f) {
+                // Ctrl+C o cerrar la ventana: terminar (SDL convierte las dos cosas en SDL_QUIT).
+                SDL_Event ev;
+                while (SDL_PollEvent(&ev))
+                    if (ev.type == SDL_QUIT || (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_ESCAPE)) quit = true;
+                // Animación fija a 60 Hz desde t = 10 s: misma escena en cada ejecución.
+                const float tt = 10.0f + float(f) / 60.0f;
+                FrameInput in;
+                in.camera = cam.toCamera(aspect);
+                in.prevCamera = in.camera;
+                in.scene = Scene::at(tt, true);
+                in.prevScene = Scene::at(tt - 1.0f / 60.0f, true);
+                in.viewDist = viewDistance();
+                if (m == AaMode::Dlss) {
+                    int i = (f % 32) + 1;
+                    in.jitterX = halton(i, 2) - 0.5f;
+                    in.jitterY = halton(i, 3) - 0.5f;
+                }
+                in.footprint = float(renderer.width()) / float(outW);
+                in.night = v.night;
+                in.restir = cfg.restir;
+                in.gi = cfg.gi;
+                in.lanterns = v.lanterns;
+                in.scenario = v.scenario;
+                in.resetHistory = f == 0;
+                in.frameIndex = f;
+                overlay.setContent("", {});
+                if (!renderFrame(in, f == 0)) continue;
+                if (f == warm + VkContext::kFramesInFlight) wall0 = std::chrono::steady_clock::now();
+                if (f >= warm + VkContext::kFramesInFlight) {
+                    acc[0] += renderer.gpuTlasMs();
+                    acc[1] += renderer.gpuRaysMs();
+                    acc[2] += renderer.gpuPostMs();
+                    acc[3] += renderer.cpuInstanceMs();
+                }
+            }
+            if (quit) break;
+            const double n = measured - VkContext::kFramesInFlight;
+            // fotogr.: tiempo real entre fotogramas (sin vsync: el mayor de CPU y GPU).
+            const double wallMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wall0).count() / (n - 1);
+            std::printf("%-11s %-7s %9.3f %9.3f %9.3f %9.3f %9.3f %9.3f %7zu\n", v.name, m == AaMode::Dlss ? "DLSS-P" : "nativo",
+                        acc[0] / n, acc[1] / n, acc[2] / n, (acc[0] + acc[1] + acc[2]) / n, acc[3] / n, wallMs,
+                        renderer.lastInstanceCount());
+            sumRays[m == AaMode::Dlss ? 0 : 1] += acc[1] / n;
+            // Imagen de referencia: nativo, último fotograma (t y número de fotograma fijos).
+            if (m == AaMode::Native && !cfg.benchDir.empty() &&
+                !saveImagePpm(vk, renderer.color(), cfg.benchDir + "/" + v.name + ".ppm"))
+                std::fprintf(stderr, "Aviso: no se pudo guardar %s/%s.ppm\n", cfg.benchDir.c_str(), v.name);
+        }
+    }
+    if (quit) std::printf("benchmark interrumpido\n");
+    else std::printf("suma de rayos: DLSS-P %.3f ms, nativo %.3f ms\n", sumRays[0], sumRays[1]);
+    return 0;
+}

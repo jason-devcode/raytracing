@@ -28,14 +28,24 @@ find_package(PNG REQUIRED)
 
 add_executable(raytracer_gpu
   src/main.cpp
+  src/app.cpp
+  src/benchmark.cpp
+  src/hud.cpp
+  src/image_io.cpp
   src/vk_context.cpp
   src/accel.cpp
+  src/compute_pipeline.cpp
   src/renderer.cpp
+  src/instance_builder.cpp
+  src/scenario_sea.cpp
+  src/scenario_valley.cpp
+  src/mesh_library.cpp
+  src/sky_baker.cpp
+  src/light_grid.cpp
   src/dlss_gpu.cpp
   src/taa.cpp
   src/overlay.cpp
   src/tga.cpp
-  src/compute_pipeline.cpp
   # El mundo (escena, cámara, olas, mallas) es el mismo que el de la versión CPU.
   ${CMAKE_SOURCE_DIR}/src/raytracer.cpp
   ${CMAKE_SOURCE_DIR}/src/mesh.cpp

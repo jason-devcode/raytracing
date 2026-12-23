@@ -1,0 +1,254 @@
+#include "app.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+
+const char* aaName(AaMode m) {
+    switch (m) {
+        case AaMode::Dlss: return "DLSS";
+        case AaMode::Native: return "nativo";
+        case AaMode::NativeTaa: return "nativo + TAA";
+        case AaMode::NativeSsaa4: return "nativo + SSAA x4";
+    }
+    return "?";
+}
+
+bool Settings::parse(int argc, char** argv) {
+    centerModel = RT_ASSETS_DIR "/carconcept/CarConcept.glb";
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--no-vsync") vsync = false;
+        else if (arg == "--centro" && i + 1 < argc) centerModel = argv[++i];
+        else if (arg == "--restir") restir = true;
+        else if (arg == "--sin-restir") restir = false;
+        else if (arg == "--sin-gi") gi = false;
+        else if (arg == "--escenario" && i + 1 < argc) scenario = std::string(argv[++i]) == "valle" ? 1 : 0;
+        else if (arg == "--vista" && i + 1 < argc) benchView = argv[++i]; // benchmark: sólo esa vista
+        else if (arg == "--farolillos" && i + 1 < argc) {
+            lanternCount = std::clamp(std::atoi(argv[++i]), 0, 1000);
+            lanternsOn = true;
+        } else if (arg == "--bench") {
+            // Benchmark: vistas fijas, animación determinista, sin vsync. Imprime los tiempos
+            // medios de la GPU y guarda una imagen de cada vista (para comprobar que una
+            // optimización no cambia el resultado) en la carpeta indicada.
+            bench = true;
+            vsync = false;
+            if (i + 1 < argc && argv[i + 1][0] != '-') benchDir = argv[++i];
+        }
+    }
+    return true;
+}
+
+bool App::init(int argc, char** argv) {
+    if (!cfg.parse(argc, argv)) return false;
+    std::string err;
+    auto fail = [&]() {
+        std::fprintf(stderr, "Error: %s\n", err.c_str());
+        return false;
+    };
+    if (!vk.init("Raytracer GPU", kWinW, kWinH, cfg.vsync, err)) return fail();
+    if (!dlss.init(vk, err)) return fail();
+    dlss.setPreset(cfg.preset);
+    if (!dlss.configure(outW, outH, cfg.dlssMode, err)) return fail();
+    if (!renderer.init(vk, dlss.renderWidth(), dlss.renderHeight(), err)) return fail();
+    // La tetera: en el centro de la plaza y, como instancias, por el mundo infinito.
+    if (teapot.load(RT_ASSETS_DIR "/teapot.obj", err)) {
+        setSceneMesh(&teapot);
+        setGridTeapots(0.5f);
+        renderer.setMesh(teapot);
+        std::printf("Malla: %zu triángulos (un único BLAS para todas las teteras)\n", teapot.triangleCount());
+    } else {
+        std::fprintf(stderr, "Aviso: %s (sigo sin teteras)\n", err.c_str());
+    }
+    // El coche, en el centro de la plataforma, con sus materiales y texturas.
+    err.clear();
+    if (centerMesh.load(cfg.centerModel, err)) {
+        std::string texErr;
+        renderer.setCenterModel(centerMesh, texErr);
+        if (!texErr.empty()) std::fprintf(stderr, "Aviso: %s", texErr.c_str());
+        std::printf("Centro: %s (%zu triángulos, %zu materiales)\n", cfg.centerModel.c_str(), centerMesh.triangleCount(),
+                    centerMesh.materials().size());
+    } else {
+        std::fprintf(stderr, "Aviso: %s (en el centro, la tetera)\n", err.c_str());
+    }
+    if (!taa.init(vk, err)) return fail();
+    taa.setInputs(renderer.color(), renderer.motion());
+    if (!overlay.init(vk, err)) return fail();
+    return true;
+}
+
+// Con DLSS, él decide la resolución de render; sin DLSS se renderiza directamente a la
+// resolución de salida.
+void App::reconfigure() {
+    std::string err;
+    if (cfg.aa == AaMode::Dlss) {
+        if (!dlss.configure(outW, outH, cfg.dlssMode, err)) std::fprintf(stderr, "%s\n", err.c_str());
+        renderer.resize(dlss.renderWidth(), dlss.renderHeight());
+    } else {
+        renderer.resize(outW, outH);
+    }
+    taa.setInputs(renderer.color(), renderer.motion());
+}
+
+void App::handleKey(int k, bool& reset) {
+    Settings& s = cfg;
+    switch (k) {
+        case SDLK_p: s.paused = !s.paused; return;
+        case SDLK_o: s.ao = !s.ao; return;
+        case SDLK_b: s.normalMaps = !s.normalMaps; return;
+        case SDLK_h: s.helpOpen = !s.helpOpen; return;
+        case SDLK_m: s.sea = !s.sea; break;
+        case SDLK_n: s.night = !s.night; break;
+        case SDLK_r: s.restir = !s.restir; break;
+        case SDLK_g: s.gi = !s.gi; break;
+        case SDLK_TAB: s.scenario = (s.scenario + 1) % 2; break;
+        case SDLK_f: s.lanternsOn = !s.lanternsOn; break;
+        case SDLK_l:
+            s.preset = DlssPreset((int(s.preset) + 1) % 3);
+            dlss.setPreset(s.preset);
+            if (s.aa == AaMode::Dlss) reconfigure();
+            break;
+        case SDLK_t: {
+            const float r = gridTeapots();
+            setGridTeapots(r < 0.25f ? 0.5f : r < 0.75f ? 1.0f : 0.0f);
+            break;
+        }
+        case SDLK_v: {
+            const float d = viewDistance();
+            setViewDistance(d < 120.0f ? 160.0f : d < 240.0f ? 320.0f : 80.0f);
+            return;
+        }
+        case SDLK_SPACE:
+            s.aa = AaMode((int(s.aa) + 1) % 4);
+            reconfigure();
+            break;
+        case SDLK_MINUS: case SDLK_KP_MINUS: case SDLK_PLUS: case SDLK_EQUALS: case SDLK_KP_PLUS: {
+            const bool smaller = (k == SDLK_MINUS || k == SDLK_KP_MINUS);
+            s.outIndex = std::clamp(s.outIndex + (smaller ? 1 : -1), 0, 4);
+            outH = uint32_t(kOutHeights[s.outIndex]);
+            outW = (uint32_t(float(outH) * aspect) + 1) & ~1u;
+            reconfigure();
+            break;
+        }
+        default:
+            if (k >= SDLK_1 && k <= SDLK_5) {
+                s.dlssMode = DlssMode(k - SDLK_1);
+                reconfigure();
+                break;
+            }
+            return; // otra tecla: nada
+    }
+    reset = true; // lo que cambia la imagen invalida la historia (DLSS, TAA, ReSTIR, GI)
+}
+
+bool App::renderFrame(const FrameInput& in, bool reset) {
+    uint32_t idx;
+    if (!vk.beginFrame(idx)) return false;
+    VkCommandBuffer cmd = vk.frame().cmd;
+    renderer.record(cmd, vk.slot(), in);
+    const Image* out = &renderer.color();
+    if (cfg.aa == AaMode::Dlss) {
+        // DLSS espera el jitter con el signo contrario al desplazamiento del rayo.
+        dlss.evaluate(cmd, renderer.color(), renderer.depth(), renderer.motion(), -in.jitterX, -in.jitterY, reset);
+        out = &dlss.output();
+    } else if (cfg.aa == AaMode::NativeTaa) {
+        out = &taa.record(cmd, reset);
+    }
+    renderer.markPostProcessDone(cmd);
+    overlay.present(cmd, *out, vk.swapchainImage(idx), vk.swapchainExtent());
+    vk.endFrame(idx);
+    return true;
+}
+
+int App::run() {
+    if (cfg.bench) return runBenchmark();
+    FlyCamera fly;
+    // Empezar mirando la plataforma con algo de altura, desde dentro de la plaza (a 7.5 del
+    // centro): el mundo infinito la deja libre, así que no puede haber una esfera encima de la
+    // cámara.
+    fly.pos = Vec3(11.5f, 4.0f, 3.4f);
+    fly.yaw = 3.43f;
+    fly.pitch = -0.22f;
+    Camera prevCam = fly.toCamera(aspect);
+    bool running = true, reset = true;
+    float t = 0.0f;
+    int frame = 0;
+    auto last = std::chrono::steady_clock::now();
+    double fpsAccum = 0;
+    int fpsFrames = 0;
+
+    while (running) {
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) {
+            if (e.type == SDL_QUIT) running = false;
+            if (e.type == SDL_MOUSEMOTION && (e.motion.state & SDL_BUTTON_LMASK))
+                fly.look(float(e.motion.xrel), float(e.motion.yrel));
+            if (e.type != SDL_KEYDOWN) continue;
+            if (e.key.keysym.sym == SDLK_ESCAPE) running = false;
+            else handleKey(e.key.keysym.sym, reset);
+        }
+        const auto now = std::chrono::steady_clock::now();
+        const float dt = std::chrono::duration<float>(now - last).count();
+        last = now;
+        const float simDt = cfg.paused ? 0.0f : std::min(dt, 0.1f);
+        t += simDt;
+        fly.update(SDL_GetKeyboardState(nullptr), std::min(dt, 0.1f));
+
+        FrameInput in;
+        in.camera = fly.toCamera(aspect);
+        in.prevCamera = prevCam;
+        prevCam = in.camera;
+        in.scene = Scene::at(t, cfg.sea);
+        in.prevScene = Scene::at(t - simDt, cfg.sea);
+        in.viewDist = viewDistance();
+        if (cfg.aa == AaMode::Dlss || cfg.aa == AaMode::NativeTaa) {
+            // DLSS y TAA necesitan que el rayo de cada píxel caiga en un sitio distinto en cada
+            // fotograma (jitter Halton(2,3)); así, al acumular, se ve el píxel entero.
+            const int i = (frame % 32) + 1;
+            in.jitterX = halton(i, 2) - 0.5f;
+            in.jitterY = halton(i, 3) - 0.5f;
+        }
+        // Huella de filtrado de texturas: al tamaño del píxel de salida.
+        in.footprint = float(renderer.width()) / float(outW);
+        in.samplesPerPixel = cfg.aa == AaMode::NativeSsaa4 ? 4 : 1;
+        in.night = cfg.night;
+        in.ambientOcclusion = cfg.ao;
+        in.normalMaps = cfg.normalMaps;
+        in.restir = cfg.restir;
+        in.gi = cfg.gi;
+        in.lanterns = cfg.lanternsOn ? cfg.lanternCount : 0;
+        in.scenario = cfg.scenario;
+        in.resetHistory = reset;
+        in.frameIndex = frame++;
+
+        updateHud();
+        if (!renderFrame(in, reset)) continue;
+        reset = false;
+
+        fpsAccum += dt;
+        if (++fpsFrames == 30) {
+            char title[320];
+            std::snprintf(title, sizeof title,
+                          "Raytracer GPU | %s | render %ux%u -> %ux%u | %zu instancias | %.1f fps | GPU: TLAS %.2f ms, "
+                          "rayos %.2f ms, suavizado %.2f ms | CPU instancias %.2f ms",
+                          cfg.aa == AaMode::Dlss ? dlssModeName(cfg.dlssMode) : aaName(cfg.aa), renderer.width(),
+                          renderer.height(), outW, outH, renderer.lastInstanceCount(), fpsFrames / fpsAccum,
+                          renderer.gpuTlasMs(), renderer.gpuRaysMs(), renderer.gpuPostMs(), renderer.cpuInstanceMs());
+            SDL_SetWindowTitle(vk.window, title);
+            std::printf("%s\n", title);
+            fpsAccum = 0;
+            fpsFrames = 0;
+        }
+    }
+    return 0;
+}
+
+void App::destroy() {
+    overlay.destroy();
+    taa.destroy();
+    renderer.destroy();
+    dlss.destroy();
+    vk.destroy();
+}

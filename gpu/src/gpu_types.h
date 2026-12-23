@@ -1,0 +1,58 @@
+// Estructuras que comparten la CPU y el shader de rayos (shaders/rt/bindings.glsl): mismo
+// formato byte a byte (std430 / std140). Si se cambia algo aquí, cambiarlo también allí.
+#pragma once
+#include "math.h"
+
+#include <cstdint>
+
+inline constexpr uint32_t kMaxObjects = 1u << 18;
+inline constexpr int kMaxLights = 1024;
+inline constexpr int kMaterialFloats = 28; // "struct Material" del shader: 7 vec4
+
+// Tipo de objeto (Obj.info.x).
+enum ObjKind : uint32_t { kKindSphere = 0, kKindMesh = 1, kKindBox = 2, kKindBulb = 3 };
+// Material (Obj.info.z): cómo lo sombrea el shader.
+enum ObjMaterial : uint32_t {
+    kMatPlain = 0,      // color liso
+    kMatProcedural = 1, // textura procedural de las esferas (textures.glsl)
+    kMatMosaic = 2,     // mosaico de la plataforma
+    kMatMesh = 3,       // materiales de la malla (.mtl / glTF)
+    kMatCrystal = 4,    // cuarzo que refracta, o burbuja de jabón si es una esfera
+    kMatGrass = 5,      // briznas de pasto
+    kMatDroplet = 6,    // gota maciza de vidrio de color (albedo = absorción σ)
+};
+
+// "struct Obj" del shader (std430).
+struct ObjGPU {
+    float albedoRefl[4];
+    uint32_t info[4]; // x = tipo, y = semilla de textura, z = material, w = primer triángulo (mallas)
+    float prev[3][4]; // transformación objeto->mundo del fotograma anterior
+    float extra[4];   // x = radio envolvente (ray cone y filtrado de texturas), yzw = centro de la malla
+};
+static_assert(sizeof(ObjGPU) == 96, "ObjGPU debe coincidir con el shader");
+
+// "struct Light" del shader.
+struct LightGPU {
+    float pos[4];   // xyz, w = radio de la bombilla
+    float color[4]; // rgb = color x intensidad, w = alcance
+};
+
+// El uniform "Frame" del shader (std140: todo vec4).
+struct FrameUBO {
+    float camPos[4], camFwd[4], camRight[4], camUp[4]; // camRight.w = escenario, camUp.w = GI
+    float prevPos[4], prevFwd[4], prevRight[4], prevUp[4];
+    float sunTime[4];    // xyz = sol o luna, w = tiempo
+    float p0[4];         // jitter, ángulo del ray cone, distancia de la bruma
+    float p1[4];         // amplitud de las olas, near, far, AO
+    int32_t size[4];     // ancho, alto, muestras por píxel, número de fotograma
+    float sunColor[4];   // rgb = luz del sol o de la luna, w = noche
+    int32_t lightInfo[4]; // número de luces, mapas de normales, ReSTIR, historia válida
+    float skyInfo[4];    // x = cuánto de la textura de cielo nueva (frente a la anterior)
+};
+
+inline void put(float* dst, const Vec3& v, float w) {
+    dst[0] = v.x;
+    dst[1] = v.y;
+    dst[2] = v.z;
+    dst[3] = w;
+}

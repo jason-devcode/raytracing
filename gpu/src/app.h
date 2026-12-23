@@ -1,0 +1,69 @@
+// La aplicación: ventana, opciones (teclas y línea de órdenes), bucle de fotogramas, panel de
+// atajos y benchmark. Lo que hace cada fotograma: FrameInput -> GpuRenderer -> suavizado (DLSS,
+// TAA o nada) -> panel -> pantalla.
+#pragma once
+#include "dlss_gpu.h"
+#include "fly_camera.h"
+#include "overlay.h"
+#include "renderer.h"
+#include "taa.h"
+#include "vk_context.h"
+
+#include <string>
+
+// Formas de obtener la imagen final, para comparar con la tecla Espacio.
+enum class AaMode { Dlss, Native, NativeTaa, NativeSsaa4 };
+const char* aaName(AaMode m);
+
+// Todo lo que el usuario puede cambiar (con teclas o al arrancar).
+struct Settings {
+    bool vsync = true;
+    bool bench = false;
+    std::string benchDir, benchView; // --bench [carpeta] y --vista nombre
+    std::string centerModel;         // --centro otro.obj/.glb
+    bool restir = true;              // R: ReSTIR para las sombras de las luces puntuales (--sin-restir)
+    bool gi = true;                  // G: iluminación global (--sin-gi: ambiente constante + AO)
+    int scenario = 0;                // Tab: 0 = el mar, 1 = el valle (--escenario valle)
+    int lanternCount = 300;          // --farolillos N: cuántos farolillos pone la tecla F
+    bool lanternsOn = false;         // F: farolillos flotando en el mar (muchas luces)
+    bool sea = true;                 // M: mar / tablero
+    bool night = true;               // N: día / noche
+    bool ao = true;                  // O: oclusión ambiental (sin GI)
+    bool normalMaps = true;          // B: mapas de normales del coche
+    bool paused = false;             // P
+    bool helpOpen = false;           // H: panel de atajos desplegado
+    AaMode aa = AaMode::Dlss;        // Espacio
+    DlssMode dlssMode = DlssMode::Performance; // 1..5
+    DlssPreset preset = DlssPreset::K;         // L
+    int outIndex = 0;                // - / +: índice en kOutHeights
+
+    bool parse(int argc, char** argv); // false si hay que salir
+};
+
+class App {
+public:
+    bool init(int argc, char** argv);
+    int run(); // el bucle interactivo, o el benchmark con --bench
+    void destroy();
+
+private:
+    static constexpr int kWinW = 1920, kWinH = 1080;
+    static constexpr int kOutHeights[5] = {1080, 900, 720, 540, 360};
+
+    void reconfigure();                   // tras cambiar el modo o la resolución de salida
+    void handleKey(int key, bool& reset); // un SDL_Keycode
+    void updateHud();                     // el panel de atajos (hud.cpp)
+    // Graba y presenta un fotograma: rayos, suavizado y panel.
+    bool renderFrame(const FrameInput& in, bool reset);
+    int runBenchmark(); // benchmark.cpp
+
+    Settings cfg;
+    VkContext vk;
+    DlssGpu dlss;
+    GpuRenderer renderer;
+    TaaPass taa;
+    Overlay overlay;
+    Mesh teapot, centerMesh; // las mallas tienen que vivir mientras se usan (setSceneMesh)
+    uint32_t outW = kWinW, outH = kWinH;
+    float aspect = float(kWinW) / float(kWinH);
+};
