@@ -44,6 +44,9 @@ public:
     // glTF 2.0 (el formato de Khronos): todas las mallas de la escena, cada una con la
     // transformación de su nodo, juntas en una sola; materiales PBR traducidos a los nuestros.
     bool loadGltf(const std::string& path, std::string& error);
+    // Malla generada por código (no leída de un archivo): posiciones, índices (3 por triángulo)
+    // y UV por esquina (2 por esquina). Normales de cada cara, sin materiales.
+    void setTriangles(std::vector<Vec3> positions, std::vector<uint32_t> indices, std::vector<float> cornerUV);
 
     // Rayo en espacio del objeto. d no tiene por qué estar normalizado (así t es la misma
     // que en el mundo aunque el objeto esté escalado). tMax: impacto más cercano conocido.

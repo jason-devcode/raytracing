@@ -187,6 +187,30 @@ bool Mesh::load(const std::string& path, std::string& error) {
     return true;
 }
 
+void Mesh::setTriangles(std::vector<Vec3> positions, std::vector<uint32_t> indices, std::vector<float> cornerUV) {
+    pos = std::move(positions);
+    idx = std::move(indices);
+    cuv = std::move(cornerUV);
+    cuv.resize(idx.size() * 2, 0.0f);
+    mats.clear();
+    tmat.assign(idx.size() / 3, -1);
+    cnrm.resize(idx.size());
+    nrm.assign(pos.size(), Vec3(0, 0, 0));
+    for (size_t t = 0; t < idx.size(); t += 3) {
+        const Vec3 &a = pos[idx[t]], &b = pos[idx[t + 1]], &c = pos[idx[t + 2]];
+        Vec3 fn = cross(b - a, c - a);
+        const Vec3 n = length(fn) > 0 ? normalize(fn) : Vec3(0, 1, 0);
+        for (int k = 0; k < 3; ++k) {
+            cnrm[t + size_t(k)] = n;
+            nrm[idx[t + size_t(k)]] += fn;
+        }
+    }
+    for (Vec3& n : nrm) n = length(n) > 0 ? normalize(n) : Vec3(0, 1, 0);
+    ctan.assign(idx.size() * 4, 0.0f);
+    computeMissingTangents();
+    build();
+}
+
 void Mesh::computeMissingTangents() {
     for (size_t t = 0; t < idx.size() / 3; ++t) {
         const Vec3 &p0 = pos[idx[3 * t]], &p1 = pos[idx[3 * t + 1]], &p2 = pos[idx[3 * t + 2]];
