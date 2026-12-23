@@ -37,6 +37,7 @@ add_executable(raytracer_gpu
   src/dlss_gpu.cpp
   src/taa.cpp
   src/overlay.cpp
+  src/tga.cpp
   # El mundo (escena, cámara, olas, mallas) es el mismo que el de la versión CPU.
   ${CMAKE_SOURCE_DIR}/src/raytracer.cpp
   ${CMAKE_SOURCE_DIR}/src/mesh.cpp)

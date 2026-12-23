@@ -1,0 +1,78 @@
+#include "tga.h"
+
+#include <fstream>
+#include <iterator>
+
+bool loadTga(const std::string& path, RgbaImage& out, std::string& error) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) {
+        error = "No se pudo abrir " + path;
+        return false;
+    }
+    std::vector<uint8_t> d((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (d.size() < 18) {
+        error = "TGA demasiado corto: " + path;
+        return false;
+    }
+    // Cabecera de 18 bytes.
+    const uint8_t idLen = d[0], colorMapType = d[1], type = d[2];
+    const uint32_t w = d[12] | (d[13] << 8), h = d[14] | (d[15] << 8);
+    const uint8_t bpp = d[16], desc = d[17];
+    if (colorMapType != 0 || (type != 2 && type != 10) || (bpp != 24 && bpp != 32) || w == 0 || h == 0) {
+        error = "TGA no soportado (sólo color verdadero de 24/32 bits): " + path;
+        return false;
+    }
+    const size_t bytes = bpp / 8, count = size_t(w) * h;
+    size_t at = 18 + idLen;
+    std::vector<uint8_t> px(count * 4);
+    auto readPixel = [&](size_t i) -> bool {
+        if (at + bytes > d.size()) return false;
+        // En el archivo van como BGR(A).
+        px[4 * i] = d[at + 2];
+        px[4 * i + 1] = d[at + 1];
+        px[4 * i + 2] = d[at];
+        px[4 * i + 3] = bytes == 4 ? d[at + 3] : 255;
+        at += bytes;
+        return true;
+    };
+    bool ok = true;
+    if (type == 2) {
+        for (size_t i = 0; i < count && ok; ++i) ok = readPixel(i);
+    } else {
+        // RLE: cada paquete es 1 byte de cabecera + 1 píxel repetido o n píxeles sueltos.
+        size_t i = 0;
+        while (i < count && ok) {
+            if (at >= d.size()) { ok = false; break; }
+            const uint8_t head = d[at++];
+            const size_t n = (head & 0x7f) + 1;
+            if (head & 0x80) {
+                ok = readPixel(i);
+                for (size_t k = 1; k < n && i + k < count; ++k)
+                    for (int c = 0; c < 4; ++c) px[4 * (i + k) + c] = px[4 * i + c];
+            } else {
+                for (size_t k = 0; k < n && i + k < count && ok; ++k) ok = readPixel(i + k);
+            }
+            i += n;
+        }
+    }
+    if (!ok) {
+        error = "TGA truncado: " + path;
+        return false;
+    }
+    // El bit 5 del descriptor dice si la primera fila es la de arriba; la queremos abajo.
+    if (desc & 0x20) {
+        const size_t row = size_t(w) * 4;
+        for (uint32_t y = 0; y < h / 2; ++y)
+            std::swap_ranges(px.begin() + y * row, px.begin() + (y + 1) * row, px.begin() + (h - 1 - y) * row);
+    }
+    // El bit 4 dice si las columnas van de derecha a izquierda (rarísimo, pero cuesta poco).
+    if (desc & 0x10)
+        for (uint32_t y = 0; y < h; ++y)
+            for (uint32_t x = 0; x < w / 2; ++x)
+                for (int c = 0; c < 4; ++c)
+                    std::swap(px[4 * (size_t(y) * w + x) + c], px[4 * (size_t(y) * w + (w - 1 - x)) + c]);
+    out.width = w;
+    out.height = h;
+    out.pixels.swap(px);
+    return true;
+}
