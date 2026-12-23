@@ -4,7 +4,7 @@
 // Teclas (las mismas que la versión CPU, salvo Espacio):
 //   W A S D  moverse (Shift = correr)   Q / E  bajar / subir
 //   flechas / ratón (arrastrar)  mirar
-//   Espacio  DLSS / render nativo a resolución completa
+//   Espacio  modo de suavizado: DLSS / nativo (sin suavizar) / nativo + TAA / nativo + SSAA x4
 //   1..5     modo DLSS: Ultra Perf, Perf, Balanced, Quality, DLAA
 //   - / +    resolución de salida (1080p, 900p, 720p, 540p, 360p)
 //   T        teteras en el mundo infinito: 0 % / 50 % / 100 %
@@ -13,10 +13,23 @@
 #include "dlss_gpu.h"
 #include "fly_camera.h"
 #include "renderer.h"
+#include "taa.h"
 #include "vk_context.h"
 
 #include <chrono>
 #include <cstdio>
+
+// Formas de obtener la imagen final, para comparar con la tecla Espacio.
+enum class AaMode { Dlss, Native, NativeTaa, NativeSsaa4 };
+static const char* aaName(AaMode m) {
+    switch (m) {
+        case AaMode::Dlss: return "DLSS";
+        case AaMode::Native: return "nativo";
+        case AaMode::NativeTaa: return "nativo + TAA";
+        case AaMode::NativeSsaa4: return "nativo + SSAA x4";
+    }
+    return "?";
+}
 
 int main(int argc, char** argv) {
     const int winW = 1920, winH = 1080;
@@ -40,7 +53,7 @@ int main(int argc, char** argv) {
     int outIndex = 0;
     uint32_t outW = winW, outH = winH;
     DlssMode mode = DlssMode::Performance;
-    bool useDlss = true;
+    AaMode aa = AaMode::Dlss;
     if (!dlss.configure(outW, outH, mode, err)) {
         std::fprintf(stderr, "Error: %s\n", err.c_str());
         return 1;
@@ -60,15 +73,23 @@ int main(int argc, char** argv) {
     } else {
         std::fprintf(stderr, "Aviso: %s (sigo sin teteras)\n", err.c_str());
     }
-    // Aplica un cambio de modo/resolución: DLSS decide la resolución de render.
+    TaaPass taa;
+    if (!taa.init(vk, err)) {
+        std::fprintf(stderr, "Error: %s\n", err.c_str());
+        return 1;
+    }
+    // Aplica un cambio de modo/resolución: con DLSS, él decide la resolución de render; sin
+    // DLSS se renderiza directamente a la resolución de salida.
     auto reconfigure = [&]() {
-        if (useDlss) {
+        if (aa == AaMode::Dlss) {
             if (!dlss.configure(outW, outH, mode, err)) std::fprintf(stderr, "%s\n", err.c_str());
             renderer.resize(dlss.renderWidth(), dlss.renderHeight());
         } else {
-            renderer.resize(outW, outH); // nativo: un rayo por píxel de salida
+            renderer.resize(outW, outH);
         }
+        taa.setInputs(renderer.color(), renderer.motion());
     };
+    taa.setInputs(renderer.color(), renderer.motion());
 
     const float aspect = float(winW) / float(winH);
     FlyCamera fly;
@@ -99,7 +120,7 @@ int main(int argc, char** argv) {
                 float d = viewDistance();
                 setViewDistance(d < 120.0f ? 160.0f : d < 240.0f ? 320.0f : 80.0f);
             }
-            else if (k == SDLK_SPACE) { useDlss = !useDlss; reconfigure(); reset = true; }
+            else if (k == SDLK_SPACE) { aa = AaMode((int(aa) + 1) % 4); reconfigure(); reset = true; }
             else if (k >= SDLK_1 && k <= SDLK_5) { mode = DlssMode(k - SDLK_1); reconfigure(); reset = true; }
             else if (k == SDLK_MINUS || k == SDLK_KP_MINUS || k == SDLK_PLUS || k == SDLK_EQUALS || k == SDLK_KP_PLUS) {
                 bool smaller = (k == SDLK_MINUS || k == SDLK_KP_MINUS);
@@ -124,24 +145,31 @@ int main(int argc, char** argv) {
         in.scene = Scene::at(t, sea);
         in.prevScene = Scene::at(t - simDt, sea);
         in.viewDist = viewDistance();
-        if (useDlss) {
-            // Jitter Halton(2,3) y huella de filtrado al tamaño del píxel de salida (como la CPU).
+        if (aa == AaMode::Dlss || aa == AaMode::NativeTaa) {
+            // DLSS y TAA necesitan que el rayo de cada píxel caiga en un sitio distinto en cada
+            // fotograma (jitter Halton(2,3)); así, al acumular, se ve el píxel entero.
             int i = (frame % 32) + 1;
             in.jitterX = halton(i, 2) - 0.5f;
             in.jitterY = halton(i, 3) - 0.5f;
-            in.footprint = float(renderer.width()) / float(outW);
         }
+        // Huella de filtrado de texturas: al tamaño del píxel de salida.
+        in.footprint = float(renderer.width()) / float(outW);
+        in.samplesPerPixel = aa == AaMode::NativeSsaa4 ? 4 : 1;
         ++frame;
 
         uint32_t idx;
         if (!vk.beginFrame(idx)) continue;
         VkCommandBuffer cmd = vk.frame().cmd;
         renderer.record(cmd, vk.slot(), in);
-        if (useDlss) {
+        if (aa == AaMode::Dlss) {
             // DLSS espera el jitter con el signo contrario al desplazamiento del rayo.
             dlss.evaluate(cmd, renderer.color(), renderer.depth(), renderer.motion(), -in.jitterX, -in.jitterY, reset);
             renderer.markPostProcessDone(cmd);
             renderer.blitToSwapchain(cmd, vk.swapchainImage(idx), vk.swapchainExtent(), dlss.output());
+        } else if (aa == AaMode::NativeTaa) {
+            const Image& out = taa.record(cmd, reset);
+            renderer.markPostProcessDone(cmd);
+            renderer.blitToSwapchain(cmd, vk.swapchainImage(idx), vk.swapchainExtent(), out);
         } else {
             renderer.markPostProcessDone(cmd);
             renderer.blitToSwapchain(cmd, vk.swapchainImage(idx), vk.swapchainExtent(), renderer.color());
@@ -154,8 +182,9 @@ int main(int argc, char** argv) {
             char title[320];
             std::snprintf(title, sizeof title,
                           "Raytracer GPU | %s | render %ux%u -> %ux%u | %zu instancias | %.1f fps | GPU: TLAS %.2f ms, "
-                          "rayos %.2f ms, DLSS %.2f ms | CPU instancias %.2f ms",
-                          useDlss ? dlssModeName(mode) : "nativo", renderer.width(), renderer.height(), outW, outH,
+                          "rayos %.2f ms, suavizado %.2f ms | CPU instancias %.2f ms",
+                          aa == AaMode::Dlss ? dlssModeName(mode) : aaName(aa), renderer.width(), renderer.height(),
+                          outW, outH,
                           renderer.lastInstanceCount(), fpsFrames / fpsAccum, renderer.gpuTlasMs(),
                           renderer.gpuRaysMs(), renderer.gpuPostMs(), renderer.cpuInstanceMs());
             SDL_SetWindowTitle(vk.window, title);
@@ -164,6 +193,7 @@ int main(int argc, char** argv) {
             fpsFrames = 0;
         }
     }
+    taa.destroy();
     renderer.destroy();
     dlss.destroy();
     vk.destroy();

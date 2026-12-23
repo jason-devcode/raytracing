@@ -1,0 +1,95 @@
+#version 460
+// TAA (antialiasing temporal): DLSS sin la red neuronal.
+//
+// Cada fotograma el raytracer lanza el rayo de cada píxel por un punto distinto dentro
+// del píxel (jitter). Aquí se mezcla ese color nuevo con el "historial" (el resultado del
+// fotograma anterior, buscado con los motion vectors en el sitio donde estaba ese punto).
+// Con una mezcla de ~10 % nuevo y ~90 % historial, al cabo de unos fotogramas cada píxel
+// es la media de muchos rayos: bordes suaves y sin parpadeo.
+//
+// El problema clásico son las estelas (ghosting): si algo se mueve o aparece, el historial
+// tiene colores que ya no están. Se evita recortando el historial al rango de colores que
+// tienen ahora el píxel y sus 8 vecinos (variance clipping): un color del historial que no
+// podría estar en este entorno se lleva al borde de ese rango.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, rgba16f) uniform readonly image2D curColor;
+layout(set = 0, binding = 1, rg16f) uniform readonly image2D motion;
+layout(set = 0, binding = 2, rgba16f) uniform readonly image2D historyIn;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D historyOut;
+
+layout(push_constant) uniform Params {
+    ivec2 size;
+    float blend; // peso del color nuevo (0.1 = 10 %)
+    int reset;   // 1: no hay historial válido (primer fotograma, cambio de modo...)
+} P;
+
+// YCoCg: luminancia + dos ejes de color. Recortar en este espacio da menos cambios de
+// tono que hacerlo en RGB.
+vec3 toYCoCg(vec3 c) {
+    return vec3(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b);
+}
+vec3 fromYCoCg(vec3 c) { return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
+
+vec3 loadColor(ivec2 p) { return imageLoad(curColor, clamp(p, ivec2(0), P.size - 1)).rgb; }
+vec3 loadHistory(ivec2 p) { return imageLoad(historyIn, clamp(p, ivec2(0), P.size - 1)).rgb; }
+
+// Historial en una posición no entera, con un filtro Catmull-Rom (4x4 muestras). Uno
+// bilineal emborronaría la imagen un poco en cada fotograma, y eso se acumula.
+vec3 sampleHistoryCatmullRom(vec2 pos) {
+    vec2 p = pos - 0.5;
+    ivec2 base = ivec2(floor(p));
+    vec2 f = p - vec2(base);
+    vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    vec2 w3 = f * f * (-0.5 + 0.5 * f);
+    vec2 wx[4] = vec2[4](w0, w1, w2, w3);
+    vec3 sum = vec3(0);
+    for (int j = 0; j < 4; ++j)
+        for (int i = 0; i < 4; ++i) sum += loadHistory(base + ivec2(i - 1, j - 1)) * (wx[i].x * wx[j].y);
+    return max(sum, vec3(0));
+}
+
+void main() {
+    ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
+    if (pix.x >= P.size.x || pix.y >= P.size.y) return;
+
+    vec3 cur = loadColor(pix);
+    if (P.reset != 0) {
+        imageStore(historyOut, pix, vec4(cur, 1.0));
+        return;
+    }
+
+    // 1) Media y desviación de color del píxel y sus 8 vecinos (en YCoCg).
+    vec3 m1 = vec3(0), m2 = vec3(0);
+    for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x) {
+            vec3 c = toYCoCg(loadColor(pix + ivec2(x, y)));
+            m1 += c;
+            m2 += c * c;
+        }
+    m1 /= 9.0;
+    vec3 sigma = sqrt(max(m2 / 9.0 - m1 * m1, vec3(0)));
+    const float gamma = 1.25; // tamaño de la "caja" de colores permitidos, en desviaciones
+    vec3 boxMin = m1 - gamma * sigma, boxMax = m1 + gamma * sigma;
+
+    // 2) ¿Dónde estaba este punto en el fotograma anterior? (motion vector = anterior - actual)
+    vec2 prevPos = vec2(pix) + 0.5 + imageLoad(motion, pix).xy;
+    vec3 result;
+    if (any(lessThan(prevPos, vec2(0))) || any(greaterThanEqual(prevPos, vec2(P.size)))) {
+        result = cur; // venía de fuera de la pantalla: no hay historial
+    } else {
+        vec3 hist = toYCoCg(sampleHistoryCatmullRom(prevPos));
+        // 3) Recortar el historial hacia el centro de la caja (variance clipping).
+        vec3 center = 0.5 * (boxMin + boxMax), ext = max(0.5 * (boxMax - boxMin), vec3(1e-4));
+        vec3 d = hist - center;
+        vec3 a = abs(d / ext);
+        float k = max(a.x, max(a.y, a.z));
+        if (k > 1.0) hist = center + d / k;
+        // 4) Mezcla: un poco del color nuevo y mucho del historial.
+        result = fromYCoCg(mix(hist, toYCoCg(cur), P.blend));
+    }
+    imageStore(historyOut, pix, vec4(max(result, vec3(0)), 1.0));
+}

@@ -9,8 +9,15 @@ add_custom_command(
   OUTPUT ${SHADER_SPV}
   COMMAND ${GLSLANG} --target-env vulkan1.2 -V ${SHADER_SRC} -o ${SHADER_SPV}
   DEPENDS ${SHADER_SRC} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common.glsl ${CMAKE_CURRENT_SOURCE_DIR}/shaders/textures.glsl
-  COMMENT "Compilando shaders")
-add_custom_target(gpu_shaders DEPENDS ${SHADER_SPV})
+  COMMENT "Compilando el shader de rayos")
+set(TAA_SRC ${CMAKE_CURRENT_SOURCE_DIR}/shaders/taa.comp)
+set(TAA_SPV ${CMAKE_CURRENT_BINARY_DIR}/taa.spv)
+add_custom_command(
+  OUTPUT ${TAA_SPV}
+  COMMAND ${GLSLANG} --target-env vulkan1.2 -V ${TAA_SRC} -o ${TAA_SPV}
+  DEPENDS ${TAA_SRC}
+  COMMENT "Compilando el shader de TAA")
+add_custom_target(gpu_shaders DEPENDS ${SHADER_SPV} ${TAA_SPV})
 
 add_executable(raytracer_gpu
   src/main.cpp
@@ -18,6 +25,7 @@ add_executable(raytracer_gpu
   src/accel.cpp
   src/renderer.cpp
   src/dlss_gpu.cpp
+  src/taa.cpp
   # El mundo (escena, cámara, olas, mallas) es el mismo que el de la versión CPU.
   ${CMAKE_SOURCE_DIR}/src/raytracer.cpp
   ${CMAKE_SOURCE_DIR}/src/mesh.cpp)
@@ -25,7 +33,7 @@ add_dependencies(raytracer_gpu gpu_shaders)
 
 target_include_directories(raytracer_gpu PRIVATE ${CMAKE_SOURCE_DIR}/src ${VULKAN_INCLUDE} ${DLSS_SDK_DIR}/include
                            ${SDL2_INCLUDE_DIRS})
-target_compile_definitions(raytracer_gpu PRIVATE RT_SHADER_PATH="${SHADER_SPV}"
+target_compile_definitions(raytracer_gpu PRIVATE RT_SHADER_PATH="${SHADER_SPV}" RT_TAA_SHADER_PATH="${TAA_SPV}"
                            RT_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets" DLSS_SNIPPET_DIR=L"${DLSS_SNIPPET_DIR}")
 target_link_libraries(raytracer_gpu PRIVATE
   ${DLSS_SDK_DIR}/lib/Linux_x86_64/libnvsdk_ngx.a
