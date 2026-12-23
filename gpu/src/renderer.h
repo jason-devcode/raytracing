@@ -94,7 +94,7 @@ private:
     std::vector<MeshGPU> meshes;
     int teapotMesh = -1, centerMesh = -1;
     // Por esquina: normal (xyz, 0) y UV. Por triángulo: material y base del nivel de mip.
-    // Por material: color difuso + capa de textura (-1 = sin textura) y reflectividad.
+    // Por material: color difuso + capa de textura (-1 = sin textura), reflectividad y emisión.
     std::vector<float> allNormals, allUVs, allTriLod, allMaterials;
     std::vector<int32_t> allTriMat;
     std::vector<RgbaImage> textures;

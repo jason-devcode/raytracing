@@ -1,7 +1,29 @@
 #include "tga.h"
 
+#include <png.h>
+
 #include <fstream>
 #include <iterator>
+
+// glTF pone la v = 0 en la primera fila de la imagen, así que las filas se dejan tal cual.
+bool decodePng(const uint8_t* data, size_t size, RgbaImage& out, std::string& error) {
+    png_image img{};
+    img.version = PNG_IMAGE_VERSION;
+    if (!png_image_begin_read_from_memory(&img, data, size)) {
+        error = std::string("PNG no válido: ") + img.message;
+        return false;
+    }
+    img.format = PNG_FORMAT_RGBA;
+    out.width = img.width;
+    out.height = img.height;
+    out.pixels.resize(PNG_IMAGE_SIZE(img));
+    if (!png_image_finish_read(&img, nullptr, out.pixels.data(), 0, nullptr)) {
+        error = std::string("PNG no válido: ") + img.message;
+        png_image_free(&img);
+        return false;
+    }
+    return true;
+}
 
 bool loadTga(const std::string& path, RgbaImage& out, std::string& error) {
     std::ifstream f(path, std::ios::binary);

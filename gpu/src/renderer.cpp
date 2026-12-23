@@ -13,6 +13,7 @@
 #endif
 
 static constexpr uint32_t kMaxObjects = 1u << 18;
+static constexpr int kMaterialFloats = 12; // "struct Material" del shader: 3 vec4
 
 // Mismo formato que "struct Obj" del shader (std430).
 struct ObjGPU {
@@ -298,21 +299,25 @@ int GpuRenderer::addMesh(const Mesh& mesh, std::string& error) {
     g.firstTriangle = uint32_t(allTriMat.size());
 
     // Materiales: sus texturas pasan a ser capas del array de texturas.
-    const int firstMat = int(allMaterials.size() / 8);
+    const int firstMat = int(allMaterials.size() / kMaterialFloats);
     for (const Mesh::Material& m : mesh.materials()) {
         float layer = -1.0f;
-        if (!m.texture.empty()) {
+        if (!m.texture.empty() || !m.textureData.empty()) {
             RgbaImage img;
             std::string e;
-            if (loadTga(m.texture, img, e)) {
+            const bool ok = m.textureData.empty() ? loadTga(m.texture, img, e)
+                                                  : decodePng(m.textureData.data(), m.textureData.size(), img, e);
+            if (ok) {
                 layer = float(textures.size());
                 textures.push_back(std::move(img));
             } else {
-                error += e + "\n"; // sin textura: se queda con su color difuso
+                error += m.name + ": " + e + "\n"; // sin textura: se queda con su color difuso
             }
         }
-        const float mat[8] = {m.kd.x, m.kd.y, m.kd.z, layer, m.reflectivity, 0, 0, 0};
-        allMaterials.insert(allMaterials.end(), mat, mat + 8);
+        const float mat[kMaterialFloats] = {m.kd.x,       m.kd.y,       m.kd.z,       layer,
+                                            m.reflectivity, 0,          0,            0,
+                                            m.emission.x, m.emission.y, m.emission.z, 0};
+        allMaterials.insert(allMaterials.end(), mat, mat + kMaterialFloats);
     }
     // Por esquina: normal y UV. Por triángulo: material, y cuánto mide su textura respecto a
     // su superficie (para elegir el nivel de mip; ver el shader).

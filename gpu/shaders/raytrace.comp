@@ -40,6 +40,7 @@ layout(std430, set = 0, binding = 8) readonly buffer TriInfos { TriInfo triInfo[
 struct Material {
     vec4 kdLayer; // rgb = color difuso (Kd), w = capa en el array de texturas (-1 = sin textura)
     vec4 params;  // x = reflectividad
+    vec4 emission; // rgb = luz que emite (faros, pilotos)
 };
 layout(std430, set = 0, binding = 9) readonly buffer Materials { Material materials[]; };
 layout(set = 0, binding = 10) uniform sampler2DArray textures;
@@ -141,12 +142,14 @@ struct Hit {
     vec2 uv;     // coordenadas de textura (mallas)
     int tri;     // triángulo en los arrays globales (mallas)
     float scale; // escala objeto -> mundo (para pasar el ray cone a espacio del objeto)
+    vec3 emission; // luz propia de la superficie (faros)
 };
 
 Hit intersectScene(vec3 ro, vec3 rd, float travelled) {
     Hit h;
     h.t = INF;
     h.kind = -3;
+    h.emission = vec3(0);
     h.obj = -1;
     float tw;
     bool water = intersectWater(ro, rd, INF, travelled, F.sunTime.w, F.p1.x, tw);
@@ -378,6 +381,7 @@ void shadeMeshMaterial(inout Hit h, vec3 rd, float coneWidth) {
     Material m = materials[ti.material];
     h.albedo = m.kdLayer.rgb;
     h.refl = m.params.x;
+    h.emission = m.emission.rgb;
     if (m.kdLayer.w >= 0.0) {
         vec2 ts = vec2(textureSize(textures, 0).xy);
         float cosT = max(abs(dot(h.n, rd)), 0.05);
@@ -427,7 +431,7 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
         // Niebla hacia el color del cielo.
         float fog = clamp((h.t - 0.45 * viewDist) / (0.55 * viewDist), 0.0, 1.0);
         fog *= fog;
-        result += throughput * (lit * ((1.0 - h.refl) * (1.0 - fog)) + skyColor(rd) * fog);
+        result += throughput * ((lit + h.emission) * ((1.0 - h.refl) * (1.0 - fog)) + skyColor(rd) * fog);
         throughput *= h.refl * (1.0 - fog);
         if (h.refl < 0.01) break;
         if (h.kind == 0 || h.kind == 1) coneSpread += 2.0 * coneWidth / h.radius; // espejo convexo: el cono se abre
