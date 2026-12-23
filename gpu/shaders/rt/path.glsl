@@ -150,7 +150,9 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
                 ao = ambientOcclusion(p, h.n, pix, sampleIndex);
             lit += amb * ao + dif * mix(1.0, ao, 0.5);
         }
-        result += throughput * ((lit + h.emission) * ((1.0 - h.refl) * (1.0 - fog)) + fogColor(rd) * fog);
+        // El color de la bruma (8 lecturas de la textura del cielo) sólo si hay bruma.
+        vec3 haze = fog > 0.0 ? fogColor(rd) * fog : vec3(0);
+        result += throughput * ((lit + h.emission) * ((1.0 - h.refl) * (1.0 - fog)) + haze);
         throughput *= h.refl * (1.0 - fog);
         if (h.refl < 0.01 || ++bounce >= kMaxBounces) break;
         if (h.kind == 0 || h.kind == 1) coneSpread += 2.0 * coneWidth / h.radius; // espejo convexo: el cono se abre

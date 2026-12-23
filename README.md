@@ -253,15 +253,29 @@ Teclas: las mismas que la versión CPU (WASD, Q/E, flechas, ratón, 1–5, −/+
 estado actual de cada opción. El título de la
 ventana muestra los tiempos de la GPU (TLAS, rayos, DLSS) medidos con timestamp queries.
 
+Arquitectura (ver [Arquitectura del motor GPU](#arquitectura-del-motor-gpu) más abajo):
+
 ```
-gpu/src/vk_context.*   Vulkan: dispositivo con ray tracing, ventana y swapchain
-gpu/src/accel.*        estructuras de aceleración: BLAS (esfera, tetera, coche) y TLAS
-gpu/src/tga.*          texturas: .tga (lector propio) y PNG dentro de los .glb (libpng)
-gpu/src/renderer.*     instancias de cada fotograma + compute shader
-gpu/src/dlss_gpu.*     DLSS sobre las imágenes de la GPU
-gpu/shaders/raytrace.comp  el raytracer: un hilo por píxel, ray query
-gpu/shaders/common.glsl    mar, cielo, tablero (traducidos de la versión CPU)
-gpu/shaders/textures.glsl  texturas procedurales (traducidas de src/textures.h)
+gpu/src/main.cpp            arranque: App::init / run / destroy
+gpu/src/app.*               opciones (teclas y línea de órdenes) y bucle de fotogramas
+gpu/src/benchmark.cpp       --bench: vistas fijas, tiempos e imágenes de referencia
+gpu/src/hud.cpp             el panel de atajos (tecla H)
+gpu/src/renderer.*          un fotograma: escenario -> instancias -> TLAS -> shader de rayos
+gpu/src/scenario*.{h,cpp}   lo que hay en cada escenario (el mar, el valle), tras una interfaz común
+gpu/src/instance_builder.*  instancias del TLAS + datos de cada objeto para el shader
+gpu/src/mesh_library.*      mallas, BLAS, materiales y texturas en la GPU
+gpu/src/sky_baker.*         el cielo con nubes volumétricas, horneado poco a poco
+gpu/src/light_grid.*        qué luces puntuales llegan a cada zona del suelo
+gpu/src/gpu_types.h         estructuras que comparten la CPU y el shader (byte a byte)
+gpu/src/compute_pipeline.*  cargar un .spv y crear su pipeline de cómputo
+gpu/src/vk_context.*        Vulkan: dispositivo con ray tracing, ventana y swapchain
+gpu/src/accel.*             estructuras de aceleración: BLAS y TLAS
+gpu/src/dlss_gpu.*, taa.*, overlay.*   DLSS, TAA y el panel, sobre imágenes de la GPU
+gpu/src/tga.*, image_io.*   texturas (.tga, PNG de los .glb) y capturas .ppm
+gpu/shaders/raytrace.comp   el raytracer: main() e includes de shaders/rt/
+gpu/shaders/rt/*.glsl       sus módulos (cámara, escena, valle, óptica, cielo, luces, ReSTIR, GI...)
+gpu/shaders/clouds.comp     horneado de las nubes
+gpu/shaders/common.glsl, textures.glsl   mar, tablero y texturas (traducidos de la versión CPU)
 ```
 
 ## Cómo funciona
@@ -799,3 +813,76 @@ sobre los azulejos, la parte de abajo de las esferas. Es lo que el SSAO de los j
 aproxima con el buffer de profundidad, pero aquí con la geometría de verdad. Con 4 rayos
 sale ruido, pero las direcciones cambian en cada fotograma y TAA o DLSS lo promedian.
 Cuesta menos de 0.5 ms a 1080p (`capturas/gpu_oclusion_ambiental.png`).
+
+## Arquitectura del motor GPU
+
+El motor está repartido en piezas pequeñas con una responsabilidad cada una, para que se
+pueda añadir un escenario, un material o un efecto sin tocar el resto.
+
+### Un fotograma
+
+```
+App::run (app.cpp)                  teclas, cámara -> FrameInput
+  GpuRenderer::record (renderer.cpp)
+    Scenario::build                 el escenario activo pone objetos y luces
+      InstanceBuilder::add          instancia del TLAS + objs[] del shader
+    lightgrid::write                qué luces tocan cada celda del suelo
+    SkyBaker::bake                  unas filas más del cielo con nubes
+    Tlas::build                     el TLAS del fotograma (los BLAS ya están hechos)
+    raytrace.comp                   un hilo por píxel: color, profundidad, motion vectors
+  DLSS / TAA (dlss_gpu, taa)        suavizado y escalado
+  Overlay::present                  panel de atajos y a pantalla
+```
+
+### Añadir un escenario
+
+1. Una clase que herede de `Scenario` (`scenario.h`) con su `build()`: añade objetos con
+   `InstanceBuilder::add(transformación, la del fotograma anterior, tipo, color, reflejo,
+   semilla, radio, material, malla)` y deja sus luces en `lights`. Si quiere otra distancia
+   de bruma, `fogDistance()`.
+2. Su `make…Scenario()` en `scenarios[]` de `GpuRenderer::init`.
+3. Si cambia el suelo o el cielo, el shader lo sabe por `F.camRight.w` (el número de
+   escenario): `isValley()` en `shaders/rt/valley.glsl` es el ejemplo.
+
+Los tipos de objeto y de material (`ObjKind`, `ObjMaterial` en `gpu_types.h`) son los que
+entiende el shader (`Obj.info.x` y `.z`); un material nuevo es un valor más ahí y su rama en
+`shadeSurface()` (`shaders/rt/materials.glsl`).
+
+### El shader, por módulos
+
+`raytrace.comp` sólo tiene `main()`; el resto son includes de `shaders/rt/`, en orden de
+dependencias (cada uno usa sólo lo de los anteriores):
+
+| Módulo | Qué hace |
+|---|---|
+| `bindings.glsl` | descriptores, structs compartidas con C++ y constantes |
+| `camera.glsl` | rayos primarios, proyección (motion vectors), profundidad |
+| `geometry.glsl` | esfera y caja analíticas, la struct `Hit` |
+| `valley.glsl` | el terreno del valle (campo de alturas) y el pasto |
+| `optics.glsl` | Fresnel dieléctrico, película fina, cuarzo |
+| `scene.glsl` | `intersectScene()` (TLAS + suelo) y rayos de sombra |
+| `sky.glsl` | cielo de día y de noche con las nubes horneadas |
+| `ao.glsl` | números al azar y oclusión ambiental |
+| `lighting.glsl` | sol, luna y luces puntuales |
+| `restir.glsl` | ReSTIR para las luces puntuales |
+| `materials.glsl` | agua, mosaico, materiales de malla, `shadeSurface()` |
+| `shade.glsl` | bruma y sombreado de un impacto (reflejos) |
+| `gi.glsl` | un rebote difuso con acumulación temporal |
+| `path.glsl` | el camino de un píxel: rebotes, cristal, refracción, burbujas |
+| `post.glsl` | exposición, visión nocturna y tonemap |
+
+CMake recompila los shaders si cambia cualquier `.glsl`.
+
+### Refactorización y optimización (valle, DLSS Performance, RTX 3060 Laptop)
+
+| | Antes | Después |
+|---|---|---|
+| CPU de instancias (ahora medida entera) | ~1.7 ms | ~0.4 ms |
+| Instancias de pasto (recorte por campo de visión) | 10.290 | 5.422 |
+| TLAS | 0.92 ms | 0.65 ms |
+| Rayos (GI en tablero de ajedrez, bruma sólo si la hay) | 8.0 ms | 6.8–7.7 ms |
+
+Medido con `--bench`, que ahora imprime también el tiempo real por fotograma y el número de
+instancias. Los tiempos varían ±10 % si hay otros programas usando la GPU (grabación,
+vídeo). Presentación: MAILBOX si existe, si no FIFO_RELAXED (con FIFO puro, un fotograma que
+llegaba tarde esperaba un refresco entero y se notaban tirones).

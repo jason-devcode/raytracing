@@ -26,5 +26,5 @@ vec3 shadeOnce(vec3 ro, vec3 rd, float travelled, float coneWidth, float weight,
     vec3 c = lighting(h, p, rd, weight * (1.0 - fog), !restir, amb, dif);
     if (restir) restirLights(h, p, rd, weight * (1.0 - fog), pix, false, salt, dif, c);
     c += amb + dif + h.emission;
-    return mix(c, fogColor(rd), fog);
+    return fog > 0.0 ? mix(c, fogColor(rd), fog) : c;
 }
