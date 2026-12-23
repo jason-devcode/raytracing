@@ -240,7 +240,9 @@ void shadeGrass(inout Hit h, vec3 rd, float coneWidth) {
     float fine = fbm(vec3(h.pos.xz * 0.9, 3.0), coneWidth * 0.9);
     // Algo más oscuro que la punta de las briznas: de cerca es lo que asoma entre ellas (la
     // base, en sombra) y de lejos, el pasto visto en conjunto.
-    vec3 deep = vec3(0.08, 0.30, 0.035), fresh = vec3(0.12, 0.40, 0.045); // el verde medio del césped
+    // Lo que asoma entre las briznas es su base, en sombra: más oscuro que ellas (si fuera más
+    // claro, los huecos se verían como manchas). De lejos se mezcla con la bruma.
+    vec3 deep = vec3(0.025, 0.10, 0.014), fresh = vec3(0.05, 0.17, 0.022);
     h.albedo = mix(deep, fresh, smoothstep(0.3, 0.7, big)) * (0.8 + 0.4 * fine);
     h.refl = 0.02;
 }
@@ -253,18 +255,23 @@ void shadeBlade(inout Hit h, vec3 rd) {
     float v = clamp(h.uv.y, 0.0, 1.0); // 0 en la base, 1 en la punta
     uint hh = texMix(uint(h.tri) * 0x9e3779b9u ^ objs[h.obj].info.y);
     float r1 = float(hh & 255u) / 255.0, r2 = float((hh >> 8) & 255u) / 255.0;
-    // Césped cuidado: verde vivo y bastante uniforme (como una alfombra), algo más oscuro en la
-    // base, sin briznas secas.
-    const vec3 base = vec3(0.05, 0.20, 0.025), mid = vec3(0.11, 0.38, 0.04), tip = vec3(0.22, 0.54, 0.06);
+    // Césped: verde natural (no lima), más oscuro en la base, con algo de variación entre
+    // briznas y, sobre todo, a gran escala: zonas más claras, más oscuras y algo amarillentas
+    // (ruido según la posición en el mundo), como en un césped de verdad. Eso además disimula
+    // que los parches se repiten.
+    const vec3 base = vec3(0.025, 0.10, 0.012), mid = vec3(0.065, 0.24, 0.028), tip = vec3(0.13, 0.36, 0.045);
     vec3 col = v < 0.5 ? mix(base, mid, v * 2.0) : mix(mid, tip, v * 2.0 - 1.0);
-    col *= 0.88 + 0.24 * r1;
-    col *= mix(vec3(1.0), vec3(1.08, 1.0, 0.85), r2 * 0.6); // unas más amarillentas, otras más azuladas
+    col *= 0.85 + 0.3 * r1;
+    col *= mix(vec3(1.0), vec3(1.1, 1.0, 0.75), r2 * 0.5);
+    float patchy = valueNoise(vec3(h.pos.xz * 0.11, 2.0)), dry = valueNoise(vec3(h.pos.xz * 0.035, 7.0));
+    col *= 0.72 + 0.5 * patchy;
+    col = mix(col, col * vec3(1.25, 1.05, 0.55), smoothstep(0.55, 0.85, dry) * 0.6);
     h.albedo = col;
     h.refl = 0.0;
-    // La normal, muy inclinada hacia arriba: en un césped denso cada brizna recibe la luz casi
-    // como el conjunto, una superficie suave, y no con el sombreado duro de una lámina suelta.
+    // La normal, inclinada hacia arriba: en un césped denso cada brizna recibe la luz en parte
+    // como el conjunto (una superficie suave), pero conserva algo de su propio sombreado.
     vec3 n = dot(h.n, rd) > 0.0 ? -h.n : h.n;
-    h.n = normalize(n + vec3(0.0, 1.6, 0.0));
+    h.n = normalize(n + vec3(0.0, 0.9, 0.0));
 }
 
 // Cristal iridiscente (las burbujas y los cristales del valle): una película fina refleja unos
@@ -272,7 +279,7 @@ void shadeBlade(inout Hit h, vec3 rd) {
 vec3 thinFilmTint(float cosI, uint seed, bool crystal) {
     float hue = fract(float(seed & 1023u) / 1023.0 + 1.6 * (1.0 - cosI));
     vec3 rainbow = 0.5 + 0.5 * cos(6.2831853 * (hue + vec3(0.0, 0.33, 0.67)));
-    return crystal ? mix(vec3(0.55, 0.92, 1.0), rainbow, 0.25) : mix(vec3(0.93, 0.98, 1.0), rainbow, 0.35);
+    return crystal ? mix(vec3(0.6, 0.9, 0.98), rainbow, 0.15) : mix(vec3(0.97), rainbow, 0.05);
 }
 
 Hit intersectScene(vec3 ro, vec3 rd, float travelled) {
@@ -550,6 +557,10 @@ float maxc(vec3 v) { return max(v.x, max(v.y, v.z)); }
 // oclusión se calcula después, y sólo si su efecto se va a ver.
 // weight: cuánto pesa este punto en el píxel final (el producto de reflectividades del camino,
 // la niebla...). Las luces que no llegarían a notarse se saltan, con su rayo de sombra.
+// Cuánto brillo especular tiene la superficie: el pasto casi nada (si no, con la normal hacia
+// arriba, las puntas de las briznas brillaban blancas al sol); el resto, el de siempre.
+float specularScale(Hit h) { return (h.obj >= 0 && objs[h.obj].info.z == 5u) ? 0.08 : 1.0; }
+
 // Luz puntual i sobre el punto p, sin sombra: dirección y distancia (hasta la superficie de la
 // bombilla) y lo que aporta en difusa y en brillo. false si no llega (alcance, de espaldas).
 bool pointLight(int i, Hit h, vec3 p, vec3 rd, out vec3 Ld, out float dist, out vec3 dif, out vec3 spec) {
@@ -567,7 +578,7 @@ bool pointLight(int i, Hit h, vec3 p, vec3 rd, out vec3 Ld, out float dist, out 
     float win = 1.0 - d2 / (range * range);
     vec3 lc = l.color.rgb * (win * win / (1.0 + d2));
     dif = h.albedo * nl * lc;
-    spec = lc * (0.6 * pow64(max(0.0, dot(h.n, normalize(Ld - rd)))));
+    spec = lc * (0.6 * specularScale(h) * pow64(max(0.0, dot(h.n, normalize(Ld - rd)))));
     dist = d - l.pos.w;
     return true;
 }
@@ -581,7 +592,7 @@ vec3 lighting(Hit h, vec3 p, vec3 rd, float weight, bool pointLights, out vec3 a
     vec3 L = F.sunTime.xyz;
     float ndl = dot(h.n, L);
     if (ndl > 0.0) {
-        vec3 c = h.albedo * ndl * F.sunColor.rgb + F.sunColor.rgb * (0.375 * pow64(max(0.0, dot(h.n, normalize(L - rd)))));
+        vec3 c = h.albedo * ndl * F.sunColor.rgb + F.sunColor.rgb * (0.375 * specularScale(h) * pow64(max(0.0, dot(h.n, normalize(L - rd)))));
         if (maxc(c) * weight > kInvisible && !inShadow(p, L, INF)) col += c;
     }
     uint first, count;
@@ -970,15 +981,24 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
             vec3 nf = dot(h.n, rd) < 0.0 ? h.n : -h.n; // la cara que mira al rayo
             float c = clamp(-dot(rd, nf), 0.0, 1.0);
             float R = 0.04 + 0.96 * pow(1.0 - c, 5.0); // Schlick, con el 4 % del vidrio de frente
+            // Las burbujas (esferas de material 4) son casi del todo transparentes: su color de
+            // película fina (el arcoíris de una pompa de jabón) está en lo que reflejan, que se
+            // ve sobre todo en los bordes, y no en lo que dejan pasar.
+            vec3 reflTint = vec3(1.0);
+            if (h.kind == 0 && objs[h.obj].info.z == 4u) {
+                float hue = fract(float(objs[h.obj].info.y & 1023u) / 1023.0 + 2.2 * (1.0 - c));
+                reflTint = 0.35 + 1.3 * (0.5 + 0.5 * cos(6.2831853 * (hue + vec3(0.0, 0.33, 0.67))));
+                R = max(R, 0.06);
+            }
             if (bounce < kMaxBounces - 1)
-                result += throughput * R * shadeOnce(h.pos + nf * kEps, reflect(rd, nf), travelled, coneWidth,
-                                                     maxc(throughput) * R, pix, uint(step) + 16u);
-            // Los cristales del valle (cajas de material 4) son algo opacos: un 35 % de su propio
+                result += throughput * R * reflTint * shadeOnce(h.pos + nf * kEps, reflect(rd, nf), travelled, coneWidth,
+                                                                maxc(throughput) * R, pix, uint(step) + 16u);
+            // Los cristales del valle (cajas de material 4) son algo opacos: un 20 % de su propio
             // color aguamarina, iluminado por el cielo y el sol (sin sombras: es un brillo
             // suave). Si fueran del todo transparentes se verían del color del pasto de detrás.
             if (h.kind == 2 && objs[h.obj].info.z == 4u) {
-                const float opacity = 0.35;
-                vec3 glow = vec3(0.05, 0.45, 0.6) * (skyFill(nf) * 2.5 + F.sunColor.rgb * (0.5 * max(dot(nf, F.sunTime.xyz), 0.0)));
+                const float opacity = 0.2;
+                vec3 glow = vec3(0.08, 0.40, 0.5) * (skyFill(nf) * 2.5 + F.sunColor.rgb * (0.5 * max(dot(nf, F.sunTime.xyz), 0.0)));
                 result += throughput * (1.0 - R) * opacity * glow;
                 throughput *= 1.0 - opacity;
             }

@@ -300,9 +300,9 @@ shader).
 
 ## Optimización de la versión GPU (escena actual: noche, 7 luces, coche de 213k triángulos)
 
-`./build/gpu/raytracer_gpu --bench [carpeta]` mide sin vsync 10 vistas fijas (plataforma,
-coche de cerca, mar de día, farolillos, día, techos, techos de noche, caseta, valle y valle de
-noche; `--vista nombre` para una sola) con la animación determinista, en DLSS Performance y en nativo
+`./build/gpu/raytracer_gpu --bench [carpeta]` mide sin vsync 11 vistas fijas (plataforma,
+coche de cerca, mar de día, farolillos, día, techos, techos de noche, caseta, valle, valle de
+noche y valle a ras de suelo; `--vista nombre` para una sola) con la animación determinista, en DLSS Performance y en nativo
 1080p, y guarda una imagen de cada vista para comprobar que una optimización no cambia el
 resultado. Cada cambio se midió 3 veces (el ruido entre ejecuciones es de ±5–10 %).
 
@@ -443,12 +443,29 @@ las luces y la plataforma del coche. `--escenario valle` arranca en el segundo.
   como láminas sueltas. Reciben la sombra del coche. Debajo, una textura del mismo verde
   rellena lo que asoma entre ellas. (La primera versión, con briznas largas, bases casi negras
   y alguna seca, parecía maleza más que césped.)
+
+  Detalles que hacían que no pareciera real, y cómo se resolvieron:
+  - **Calvas que se repetían**: cada parche se giraba un ángulo cualquiera, y un cuadrado
+    girado no cubre las esquinas de su celda. Ahora sólo se gira 0, 90, 180 o 270° (y a veces
+    en espejo: 8 variantes), y las briznas van en una rejilla con un desplazamiento al azar
+    dentro de cada celda, en vez de del todo al azar (que deja grumos y huecos).
+  - **Arcos sin pasto** en el borde entre anillos: un parche grande con el centro justo antes
+    del comienzo de su anillo se descartaba y los pequeños del anillo interior no llegaban. Cada
+    anillo empieza ahora un poco antes. Comprobado con una simulación de la cobertura: antes
+    quedaba sin pasto el 0.4–0.8 % del prado, ahora nada.
+  - **Verde lima plano**: el color varía a gran escala con ruido según la posición (zonas más
+    claras, más oscuras y algo amarillentas), que además disimula la repetición; el suelo que
+    asoma entre briznas es más oscuro que ellas (es su base, en sombra) y las briznas casi no
+    tienen brillo especular (con la normal hacia arriba, las puntas brillaban blancas al sol).
+  - **Burbujas de arcoíris**: una pompa de jabón es casi del todo transparente; su color de
+    película fina está en lo que refleja, sobre todo en los bordes. Ahora son así, y hay menos
+    y más pequeñas.
   Llevarlo hasta el horizonte (en vez de sólo hasta 24 m) cuesta en torno a un 30 % más de rayos
   en ese escenario.
-- **Cristales líquidos**: burbujas flotantes con iridiscencia de película fina (el color
-  cambia con el ángulo, como una pompa de jabón) y racimos de cristales aguamarina inclinados
+- **Cristales líquidos**: burbujas flotantes con iridiscencia de película fina en su reflejo
+  (el color cambia con el ángulo, como una pompa de jabón) y racimos de cristales aguamarina inclinados
   en las laderas. Usan el cristal transparente del coche (Fresnel, sin sombra); los cristales
-  son además un 35 % opacos con su color, porque del todo transparentes se veían del color
+  son además un 20 % opacos con su color, porque del todo transparentes se veían del color
   del pasto de detrás.
 - **Plataforma** blanca brillante con cuatro pilares de cristal; de noche, orbes de luz
   flotando alrededor.

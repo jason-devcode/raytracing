@@ -392,9 +392,13 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
         std::vector<Vec3> P;
         std::vector<uint32_t> I;
         std::vector<float> UV;
-        for (uint32_t b = 0; b < 1500; ++b) {
+        // Repartidas en una rejilla de 39x39 con un desplazamiento al azar dentro de cada celda
+        // (no del todo al azar: eso deja grumos y calvas).
+        constexpr uint32_t kGrid = 39;
+        for (uint32_t b = 0; b < kGrid * kGrid; ++b) {
             const uint32_t k = 0x6000u + b * 8u;
-            const Vec3 base(hash01(k) - 0.5f, 0.0f, hash01(k + 1) - 0.5f);
+            const float gx = (float(b % kGrid) + hash01(k)) / float(kGrid), gz = (float(b / kGrid) + hash01(k + 1)) / float(kGrid);
+            const Vec3 base(gx - 0.5f, 0.0f, gz - 0.5f);
             const float yaw = hash01(k + 2) * 6.2831853f, w = 0.008f + 0.008f * hash01(k + 3);
             const float hgt = 0.06f + 0.06f * hash01(k + 4) + 0.02f * hash01(k + 5);  // césped: 6-14 cm
             const float leanA = hash01(k + 6) * 6.2831853f, lean = (0.10f + 0.25f * hash01(k + 7)) * hgt;
@@ -900,9 +904,9 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
             }
         }
         // Burbujas iridiscentes flotando, que suben y bajan despacio.
-        for (int b = 0; b < 40; ++b) {
+        for (int b = 0; b < 18; ++b) {
             const uint32_t k = 0x9000u + uint32_t(b) * 8u;
-            const float r = 8.5f + hash01(k) * 32.0f, a = hash01(k + 1) * 6.2831853f, rad = 0.35f + 1.1f * hash01(k + 2);
+            const float r = 8.5f + hash01(k) * 32.0f, a = hash01(k + 1) * 6.2831853f, rad = 0.25f + 0.65f * hash01(k + 2);
             const float x = std::cos(a) * r, z = std::sin(a) * r, ph = hash01(k + 3) * 6.2831853f;
             const float y0 = valleyHeight(x, z) + rad + 1.0f + hash01(k + 4) * 6.0f;
             Sphere sb{Vec3(x, y0 + 0.35f * std::sin(0.6f * t + ph), z), rad, Vec3(1, 1, 1), 0};
@@ -949,20 +953,26 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
                         if (std::fabs(px) < kValleyHalf - 0.5f * S && std::fabs(pz) < kValleyHalf - 0.5f * S)
                             continue; // entero bajo la plataforma (lo que asome por el borde queda dentro de la caja)
                         const float dx = px - cp.x, dz = pz - cp.z, d = std::sqrt(dx * dx + dz * dz);
-                        if (d < rg.r0 || d >= rg.r1) continue;
+                        // Cada anillo empieza un poco antes de donde acaba el anterior: si no, quedaban
+                        // arcos sin pasto en el borde (un parche grande con el centro justo antes de r0
+                        // se descartaba, y los pequeños del anillo interior no llegaban hasta él).
+                        if (d + 0.75f * S < rg.r0 || d >= rg.r1) continue;
                         // Los que quedan detrás de la cámara (lejos) no aportan a la imagen.
                         if (d > 6.0f + 2.0f * S && (dx * cf.x + dz * cf.z) < -0.3f * d) continue;
                         const float h = valleyHeight(px, pz), e = 0.25f * S;
                         const float gx = (valleyHeight(px + e, pz) - valleyHeight(px - e, pz)) / (2.0f * e);
                         const float gz = (valleyHeight(px, pz + e) - valleyHeight(px, pz - e)) / (2.0f * e);
                         const uint32_t seed = hashU(uint32_t(ix) * 73856093u ^ uint32_t(iz) * 19349663u ^ uint32_t(ri) * 83492791u);
-                        const float yaw = float(seed & 1023u) * (6.2831853f / 1024.0f);
+                        // Giro de 0, 90, 180 o 270° y a veces en espejo: el parche cuadrado sigue
+                        // cubriendo su celda entera (con un giro cualquiera quedaban calvas en las
+                        // esquinas) y aun así hay 8 variantes para que no se note la repetición.
+                        const float yaw = float(seed & 3u) * 1.5707963f, mirror = (seed & 4u) ? -1.0f : 1.0f;
                         const float c = std::cos(yaw) * S, sn = std::sin(yaw) * S;
                         float k = rg.height;
                         if (ri == 2) k *= std::clamp((rg.r1 - d) / 60.0f, 0.0f, 1.0f); // se desvanece al final
-                        float gmat[3][4] = {{c, 0, sn, px},
-                                            {gx * c - gz * sn, k, gx * sn + gz * c, h - 0.01f * S},
-                                            {-sn, 0, c, pz}};
+                        float gmat[3][4] = {{c * mirror, 0, sn, px},
+                                            {(gx * c - gz * sn) * mirror, k, gx * sn + gz * c, h - 0.01f * S},
+                                            {-sn * mirror, 0, c, pz}};
                         add(gmat, gmat, 1, Vec3(1, 1, 1), 0.0f, seed, 0.75f * S, 5, &gm);
                     }
             }
