@@ -49,3 +49,6 @@ endif()
 # NGX busca el "snippet" de DLSS junto al ejecutable: lo copiamos allí.
 add_custom_command(TARGET raytracer POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy ${DLSS_SNIPPET} $<TARGET_FILE_DIR:raytracer>)
+
+# Versión 2: todo el render en la GPU (ver gpu/).
+add_subdirectory(gpu)
