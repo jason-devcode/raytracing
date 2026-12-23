@@ -1,0 +1,149 @@
+#version 460
+// Hornea el cielo con nubes volumétricas en una textura (4096x512, todo el cielo por encima del
+// horizonte). El raytracer sólo la lee: una consulta por rayo en vez de calcular nubes en cada
+// píxel de cada fotograma. Se rehace poco a poco (unas filas por fotograma, con el viento
+// avanzado) y entera cuando cambia el sol (día / noche), así que la luz de las nubes nunca queda
+// desfasada con la del sol.
+//
+// Cada texel guarda la luz que las nubes dispersan hacia la cámara en esa dirección (rgb) y la
+// transmitancia (a): cuánto del cielo de detrás se sigue viendo. El cielo final es
+// cielo · a + rgb.
+//
+// Nubes volumétricas como las de los juegos actuales (Horizon Zero Dawn, Frostbite):
+// - Una capa entre 1500 y 4000 m de altura, sobre la curvatura de la Tierra (así las nubes
+//   lejanas convergen en el horizonte en vez de estirarse hasta el infinito).
+// - Densidad: un mapa de cobertura dice dónde hay nubes; la forma es ruido fractal con el
+//   perfil vertical de un cúmulo (base plana, cima redondeada), y un ruido fino erosiona los
+//   bordes.
+// - Luz: se marcha desde cada punto hacia el sol sumando cuánta nube hay por medio (la nube se
+//   sombrea a sí misma: base gris, cima blanca), con la función de fase de Henyey-Greenstein
+//   (la luz atraviesa la nube sobre todo hacia delante: bordes plateados a contraluz) y una
+//   aproximación de la dispersión múltiple (varias "octavas" con menos absorción), sin la cual
+//   las nubes gruesas se verían negras por dentro.
+#extension GL_GOOGLE_include_directive : require
+
+#include "common.glsl"
+#include "textures.glsl"
+
+layout(local_size_x = 64, local_size_y = 1) in; // filas enteras: se hornean pocas por fotograma
+layout(set = 0, binding = 0, rgba16f) uniform writeonly image2D outSky;
+
+layout(push_constant) uniform Params {
+    vec4 sunDir;   // xyz = hacia el sol (o la luna), w = noche (0/1)
+    vec4 sunColor; // rgb = su luz, w = tiempo (para el viento)
+    ivec4 rows;    // x = primera fila a calcular, y = cuántas, z = ancho, w = alto
+} P;
+
+const float kRe = 6360e3;                    // radio de la Tierra
+const float kBottom = 1500.0, kTop = 4000.0; // la capa de nubes
+const float kMaxDist = 45000.0;              // más allá, nada (y antes se funde con la bruma)
+const float kSigma = 0.045;                  // extinción por metro con densidad 1
+
+// Dirección de un texel: u = acimut, v = raíz del seno de la altura (más resolución cerca del
+// horizonte, donde las nubes se ven pequeñas). Igual que skyTexCoord() en raytrace.comp.
+vec3 texelDir(vec2 uv) {
+    float s = uv.y * uv.y, c = sqrt(max(1.0 - s * s, 0.0));
+    float az = uv.x * 6.2831853;
+    return vec3(c * cos(az), s, c * sin(az));
+}
+
+// Distancias a las que el rayo (desde la altura h0 sobre el suelo) atraviesa la esfera de
+// radio kRe + h. Devuelve la de salida (el rayo empieza dentro).
+float shellExit(float h0, vec3 d, float h) {
+    vec3 o = vec3(0.0, kRe + h0, 0.0);
+    float b = dot(o, d), c = dot(o, o) - (kRe + h) * (kRe + h);
+    return -b + sqrt(max(b * b - c, 0.0));
+}
+
+float remap(float v, float a, float b, float c, float d) { return c + (v - a) / (b - a) * (d - c); }
+
+// Densidad de nube en p (metros, el origen en el suelo bajo la cámara). cheap: sin el detalle
+// fino (para la marcha hacia el sol, que sólo necesita la forma grande).
+float density(vec3 p, bool cheap) {
+    float h = length(p + vec3(0.0, kRe, 0.0)) - kRe;
+    float hf = (h - kBottom) / (kTop - kBottom); // 0 en la base, 1 arriba
+    if (hf <= 0.0 || hf >= 1.0) return 0.0;
+    vec3 q = p + vec3(14.0, 0.0, 6.0) * P.sunColor.w; // el viento, en m/s
+    // Cobertura: dónde hay nubes y dónde cielo despejado.
+    float cov = 0.65 * valueNoise(vec3(q.xz / 9000.0, 0.0)) + 0.35 * valueNoise(vec3(q.xz / 3500.0, 3.0));
+    cov = smoothstep(0.38, 0.72, cov);
+    if (cov <= 0.0) return 0.0;
+    // Perfil vertical de un cúmulo: base plana y cima redondeada (más estrecho arriba).
+    float profile = smoothstep(0.0, 0.07, hf) * smoothstep(1.0, 0.45, hf);
+    // Forma: ruido fractal en 3D.
+    vec3 s = q / 1400.0;
+    float base = 0.55 * valueNoise(s) + 0.3 * valueNoise(s * 2.1 + 7.3) + 0.15 * valueNoise(s * 4.3 + 1.7);
+    float d = remap(base * profile, 1.0 - cov * 0.85, 1.0, 0.0, 1.0);
+    if (d <= 0.0) return 0.0;
+    if (!cheap) {
+        // Erosión de los bordes con ruido fino: bordes deshilachados, no esferas lisas.
+        float detail = 0.6 * valueNoise(q / 260.0) + 0.4 * valueNoise(q / 110.0);
+        d = remap(d, detail * 0.35 * (1.0 - d), 1.0, 0.0, 1.0);
+    }
+    return clamp(d, 0.0, 1.0);
+}
+
+float henyeyGreenstein(float c, float g) {
+    float g2 = g * g;
+    return (1.0 - g2) / pow(1.0 + g2 - 2.0 * g * c, 1.5); // x4π: 1 = isótropa
+}
+
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.x, gl_GlobalInvocationID.y + uint(P.rows.x));
+    if (px.x >= P.rows.z || px.y >= P.rows.x + P.rows.y || px.y >= P.rows.w) return;
+    vec2 uv = (vec2(px) + 0.5) / vec2(P.rows.zw);
+    vec3 rd = texelDir(uv);
+    const float h0 = 2.0; // la altura de la cámara (la escena es pequeña frente a las nubes)
+
+    float t0 = shellExit(h0, rd, kBottom), t1 = min(shellExit(h0, rd, kTop), kMaxDist);
+    vec3 scattered = vec3(0.0);
+    float T = 1.0;
+    if (t0 < t1) {
+        const int kSteps = 56;
+        float ds = (t1 - t0) / float(kSteps);
+        float jitter = fract(sin(dot(vec2(px), vec2(12.9898, 78.233))) * 43758.5453); // contra el bandeado
+        vec3 L = normalize(P.sunDir.xyz);
+        float cosTheta = dot(rd, L);
+        float night = P.sunDir.w;
+        // Luz del cielo que rodea a la nube: más clara arriba que en la base.
+        vec3 ambBottom = mix(vec3(0.30, 0.36, 0.46), vec3(0.008, 0.010, 0.016), night);
+        vec3 ambTop = mix(vec3(0.62, 0.72, 0.88), vec3(0.016, 0.020, 0.030), night);
+        for (int i = 0; i < kSteps && T > 0.01; ++i) {
+            float t = t0 + (float(i) + jitter) * ds;
+            vec3 p = rd * t + vec3(0.0, h0, 0.0);
+            float d = density(p, false);
+            if (d <= 0.0) continue;
+            float hf = (length(p + vec3(0.0, kRe, 0.0)) - kRe - kBottom) / (kTop - kBottom);
+            // Marcha hacia el sol: cuánta nube hay por medio (pasos cada vez más largos).
+            float tau = 0.0, step = 90.0;
+            vec3 lp = p;
+            for (int k = 0; k < 5; ++k) {
+                lp += L * step;
+                tau += density(lp, true) * kSigma * step;
+                step *= 1.8;
+            }
+            // Dispersión múltiple aproximada: 3 "octavas" con cada vez menos absorción y una
+            // fase menos direccional (la luz que ya rebotó dentro de la nube).
+            vec3 sun = vec3(0.0);
+            float a = 1.0, b = 1.0, g = 1.0;
+            for (int o = 0; o < 3; ++o) {
+                float phase = mix(henyeyGreenstein(cosTheta, 0.65 * g), henyeyGreenstein(cosTheta, -0.25 * g), 0.3);
+                sun += a * exp(-tau * b) * phase;
+                a *= 0.5;
+                b *= 0.4;
+                g *= 0.5;
+            }
+            vec3 light = P.sunColor.rgb * sun + mix(ambBottom, ambTop, hf) * (0.6 + 0.4 * d);
+            // Integración que conserva la energía en cada paso.
+            float ext = d * kSigma;
+            float stepT = exp(-ext * ds);
+            scattered += T * light * (1.0 - stepT);
+            T *= stepT;
+        }
+        // Lejos, las nubes se desvanecen en la bruma del horizonte (que ya pone el cielo).
+        float haze = smoothstep(15000.0, kMaxDist, t0);
+        scattered *= 1.0 - haze;
+        T = mix(T, 1.0, haze);
+    }
+    imageStore(outSky, px, vec4(scattered, T));
+}

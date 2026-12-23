@@ -24,7 +24,14 @@ add_custom_command(
   COMMAND ${GLSLANG} --target-env vulkan1.2 -V ${OVERLAY_SRC} -o ${OVERLAY_SPV}
   DEPENDS ${OVERLAY_SRC}
   COMMENT "Compilando el shader del panel")
-add_custom_target(gpu_shaders DEPENDS ${SHADER_SPV} ${TAA_SPV} ${OVERLAY_SPV})
+set(CLOUDS_SRC ${CMAKE_CURRENT_SOURCE_DIR}/shaders/clouds.comp)
+set(CLOUDS_SPV ${CMAKE_CURRENT_BINARY_DIR}/clouds.spv)
+add_custom_command(
+  OUTPUT ${CLOUDS_SPV}
+  COMMAND ${GLSLANG} --target-env vulkan1.2 -V ${CLOUDS_SRC} -o ${CLOUDS_SPV}
+  DEPENDS ${CLOUDS_SRC} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common.glsl ${CMAKE_CURRENT_SOURCE_DIR}/shaders/textures.glsl
+  COMMENT "Compilando el shader de las nubes")
+add_custom_target(gpu_shaders DEPENDS ${SHADER_SPV} ${TAA_SPV} ${OVERLAY_SPV} ${CLOUDS_SPV})
 
 # FreeType: el texto del panel de atajos.
 find_package(Freetype REQUIRED)
@@ -47,7 +54,7 @@ add_dependencies(raytracer_gpu gpu_shaders)
 
 target_include_directories(raytracer_gpu PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/third_party/cgltf ${VULKAN_INCLUDE} ${DLSS_SDK_DIR}/include
                            ${SDL2_INCLUDE_DIRS})
-target_compile_definitions(raytracer_gpu PRIVATE RT_SHADER_PATH="${SHADER_SPV}" RT_TAA_SHADER_PATH="${TAA_SPV}" RT_OVERLAY_SHADER_PATH="${OVERLAY_SPV}"
+target_compile_definitions(raytracer_gpu PRIVATE RT_SHADER_PATH="${SHADER_SPV}" RT_TAA_SHADER_PATH="${TAA_SPV}" RT_OVERLAY_SHADER_PATH="${OVERLAY_SPV}" RT_CLOUDS_SHADER_PATH="${CLOUDS_SPV}"
                            RT_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets" DLSS_SNIPPET_DIR=L"${DLSS_SNIPPET_DIR}")
 target_link_libraries(raytracer_gpu PRIVATE
   ${DLSS_SDK_DIR}/lib/Linux_x86_64/libnvsdk_ngx.a
