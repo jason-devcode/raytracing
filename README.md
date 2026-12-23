@@ -244,7 +244,7 @@ cmake -S . -B build && cmake --build build -j8
 ```
 
 Teclas: las mismas que la versión CPU (WASD, Q/E, flechas, ratón, 1–5, −/+, M, T, V, P), y
-**Espacio** cambia entre DLSS y render **nativo** a resolución completa. El título de la
+**Espacio** recorre los modos de suavizado: DLSS / nativo / nativo + TAA / nativo + SSAA ×4. El título de la
 ventana muestra los tiempos de la GPU (TLAS, rayos, DLSS) medidos con timestamp queries.
 
 ```
@@ -290,3 +290,24 @@ rayo es caro (más rebotes, iluminación global, escenas más pesadas), no aquí
 La CPU sigue generando la lista de instancias (~3 ms con 16.000 objetos); con distancias
 de visión enormes eso sería el siguiente cuello de botella (se podría generar en un compute
 shader).
+
+## Suavizado sin DLSS: TAA y supermuestreo
+
+Con un rayo por píxel, los reflejos en el agua (que cambian de un píxel al vecino) y los
+bordes salen con ruido y escalones. Hay tres formas de suavizarlo, que se comparan con la
+tecla Espacio (`capturas/gpu_suavizado.png`):
+
+| Modo (1080p, sin vsync) | Rayos | Suavizado | fps | Resultado |
+|---|---|---|---|---|
+| Nativo (1 rayo/píxel) | 1.6 ms | — | ~470 | ruido en los reflejos, escalones |
+| **Nativo + TAA** | 1.9 ms | 0.4 ms | **~390** | suave, como DLSS |
+| Nativo + SSAA ×4 | 6.4 ms | — | ~140 | mejor, pero aún con algo de ruido |
+| DLSS Performance | 0.5 ms | 3–4 ms | ~215 | suave |
+
+- **TAA** (`gpu/shaders/taa.comp`) es DLSS sin la red neuronal: el rayo de cada píxel
+  cambia de posición dentro del píxel en cada fotograma (jitter), y el resultado se mezcla
+  (10 % nuevo, 90 % historial) con el del fotograma anterior, buscado con los motion
+  vectors. Para no dejar estelas, el historial se recorta al rango de colores que tienen
+  ahora el píxel y sus vecinos (variance clipping en YCoCg).
+- **SSAA ×4** lanza 4 rayos por píxel en rejilla rotada: es lo más fiel, pero cuesta 4
+  veces más y 4 muestras no bastan para unos reflejos tan caóticos.
