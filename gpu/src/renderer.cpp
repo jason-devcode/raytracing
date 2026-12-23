@@ -146,7 +146,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
 
     // Descriptores: TLAS, 3 imágenes de salida, objetos, parámetros del fotograma, y los datos
     // de las mallas: normales y UVs por esquina, info por triángulo, materiales y texturas.
-    constexpr uint32_t kBindings = 13;
+    constexpr uint32_t kBindings = 15;
     VkDescriptorSetLayoutBinding b[kBindings]{};
     const VkDescriptorType types[kBindings] = {
         VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
@@ -155,7 +155,8 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER};
+        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER};
     for (uint32_t i = 0; i < kBindings; ++i) {
         b[i].binding = i;
         b[i].descriptorType = types[i];
@@ -169,7 +170,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
 
     VkDescriptorPoolSize sizes[5] = {{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 4},
                                      {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 12},
-                                     {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 20},
+                                     {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 24},
                                      {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4},
                                      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4}};
     VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
@@ -586,6 +587,9 @@ void GpuRenderer::createImages() {
     colorImg = vk->createImage(renderW, renderH, VK_FORMAT_R16G16B16A16_SFLOAT, u);
     depthImg = vk->createImage(renderW, renderH, VK_FORMAT_R32_SFLOAT, u);
     motionImg = vk->createImage(renderW, renderH, VK_FORMAT_R16G16_SFLOAT, u);
+    for (Buffer& r : reservoirs)
+        r = vk->createBuffer(size_t(renderW) * renderH * 32, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false);
+    historyFrames = 0;
     imagesFresh = true;
     writeImageDescriptors();
 }
@@ -594,6 +598,7 @@ void GpuRenderer::destroyImages() {
     vk->destroyImage(colorImg);
     vk->destroyImage(depthImg);
     vk->destroyImage(motionImg);
+    for (Buffer& r : reservoirs) vk->destroyBuffer(r);
 }
 
 void GpuRenderer::writeImageDescriptors() {
@@ -611,6 +616,22 @@ void GpuRenderer::writeImageDescriptors() {
             wr[i].pImageInfo = &ii[i];
         }
         vkUpdateDescriptorSets(vk->device, 3, wr, 0, nullptr);
+    }
+    // Reservorios: el hueco i escribe en reservoirs[i] y lee los del otro hueco, que es el
+    // fotograma anterior (los huecos se alternan).
+    for (int i = 0; i < VkContext::kFramesInFlight; ++i) {
+        VkDescriptorBufferInfo bi[2] = {{reservoirs[1 - i].buffer, 0, VK_WHOLE_SIZE},
+                                        {reservoirs[i].buffer, 0, VK_WHOLE_SIZE}};
+        VkWriteDescriptorSet wr[2]{};
+        for (int k = 0; k < 2; ++k) {
+            wr[k].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            wr[k].dstSet = slots[i].set;
+            wr[k].dstBinding = uint32_t(13 + k);
+            wr[k].descriptorCount = 1;
+            wr[k].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            wr[k].pBufferInfo = &bi[k];
+        }
+        vkUpdateDescriptorSets(vk->device, 2, wr, 0, nullptr);
     }
 }
 
@@ -787,6 +808,13 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     u.size[3] = in.frameIndex;
     u.p1[3] = in.ambientOcclusion ? 1.0f : 0.0f;
     u.lightInfo[1] = in.normalMaps ? 1 : 0;
+    // ReSTIR sólo con 1 rayo por píxel (el supermuestreo x4 se queda exacto, de referencia), y
+    // la historia sólo si el fotograma anterior se hizo igual.
+    const bool restir = in.restir && in.samplesPerPixel == 1;
+    if (!restir || in.resetHistory) historyFrames = 0;
+    u.lightInfo[2] = restir ? 1 : 0;
+    u.lightInfo[3] = historyFrames > 0 ? 1 : 0;
+    historyFrames = restir ? historyFrames + 1 : 0;
     std::memcpy(s.ubo.mapped, &u, sizeof u);
 
     // 3) Construir el TLAS y esperar a que termine antes de trazar.
@@ -796,6 +824,13 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     mb.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
                          VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
+    // Los reservorios que escribió el fotograma anterior (otro comando, misma cola) tienen que
+    // estar escritos antes de leerlos; y los que vamos a sobrescribir, ya leídos.
+    VkMemoryBarrier rb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    rb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
+    rb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &rb, 0,
+                         nullptr, 0, nullptr);
     vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, queries,
                         uint32_t(slotIndex * 4 + 1));
 

@@ -19,6 +19,8 @@ struct FrameInput {
     bool platform = true;    // plataforma de mosaico con farolas en el centro (sustituye a la plaza)
     bool ambientOcclusion = true; // oclusión ambiental trazada (RTAO)
     bool normalMaps = true;       // mapas de normales de las mallas (el coche)
+    bool restir = false;          // ReSTIR: un solo rayo de sombra por píxel para las luces puntuales
+    bool resetHistory = false;    // la imagen anterior no vale (cambio de modo, de escena...)
     int frameIndex = 0;      // para que los rayos de AO cambien de dirección en cada fotograma
 };
 
@@ -101,6 +103,10 @@ private:
     VkContext* vk = nullptr;
     uint32_t renderW = 0, renderH = 0;
     Image colorImg, depthImg, motionImg;
+    // Reservorios de ReSTIR (32 bytes por píxel), uno por fotograma alternando: el fotograma
+    // escribe en uno y lee del otro (el del fotograma anterior).
+    Buffer reservoirs[2];
+    int historyFrames = 0; // fotogramas seguidos con reservorios válidos
     bool imagesFresh = true; // recién creadas: su layout es UNDEFINED
 
     AccelStruct sphereBlas;
