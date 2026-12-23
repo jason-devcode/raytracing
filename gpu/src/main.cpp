@@ -101,10 +101,12 @@ int main(int argc, char** argv) {
 
     const float aspect = float(winW) / float(winH);
     FlyCamera fly;
-    // Empezar mirando la plataforma desde fuera, con algo de altura.
-    fly.pos = Vec3(13.0f, 3.2f, 5.0f);
-    fly.yaw = 3.51f;
-    fly.pitch = -0.18f;
+    // Empezar mirando la plataforma con algo de altura, desde dentro de la plaza (a 7.5 del
+    // centro): el mundo infinito la deja libre, así que no puede haber una esfera encima de la
+    // cámara. Fuera de ella, una esfera flotante podía quedar justo en la posición inicial.
+    fly.pos = Vec3(7.2f, 3.0f, 2.1f);
+    fly.yaw = 3.43f;
+    fly.pitch = -0.2f;
     Camera prevCam = fly.toCamera(aspect);
     bool running = true, paused = false, sea = true, reset = true, night = true;
     bool helpOpen = false; // panel de atajos: plegado (sólo una etiqueta) o desplegado
