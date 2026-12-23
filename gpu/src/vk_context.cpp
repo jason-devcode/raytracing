@@ -169,15 +169,31 @@ bool VkContext::init(const char* title, int width, int height, bool vsync, std::
         VK_CHECK(vkCreateSemaphore(device, &sci, nullptr, &f.renderFinished));
     }
 
-    if (!vsync) { // sin vsync: IMMEDIATE si existe, si no MAILBOX
+    // Modo de presentación. Con vsync, FIFO puro (el de antes) iba a saltos: si un fotograma
+    // tarda un poco más que el refresco (10 ms con una pantalla de 120 Hz = 8.3 ms), espera al
+    // siguiente refresco y se alternan fotogramas de 8 y 16 ms, con 2-3 de retraso en la
+    // respuesta al ratón. MAILBOX sigue sin cortes (tearing) pero muestra siempre el último
+    // fotograma terminado, sin esperar; si no existe, FIFO_RELAXED (sólo corta cuando llega
+    // tarde, en vez de esperar un refresco entero). Sin vsync: IMMEDIATE, o MAILBOX.
+    {
         uint32_t pm = 0;
         vkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, &pm, nullptr);
         std::vector<VkPresentModeKHR> modes(pm);
         vkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, &pm, modes.data());
-        for (auto m : modes)
-            if (m == VK_PRESENT_MODE_MAILBOX_KHR) presentMode = m;
-        for (auto m : modes)
-            if (m == VK_PRESENT_MODE_IMMEDIATE_KHR) presentMode = m;
+        auto has = [&](VkPresentModeKHR m) { return std::find(modes.begin(), modes.end(), m) != modes.end(); };
+        const VkPresentModeKHR order[2][3] = {
+            {VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_FIFO_RELAXED_KHR, VK_PRESENT_MODE_FIFO_KHR},   // vsync
+            {VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_FIFO_KHR}}; // sin
+        for (VkPresentModeKHR m : order[vsync ? 0 : 1])
+            if (has(m)) {
+                presentMode = m;
+                break;
+            }
+        const char* name = presentMode == VK_PRESENT_MODE_MAILBOX_KHR        ? "MAILBOX"
+                           : presentMode == VK_PRESENT_MODE_IMMEDIATE_KHR    ? "IMMEDIATE"
+                           : presentMode == VK_PRESENT_MODE_FIFO_RELAXED_KHR ? "FIFO_RELAXED"
+                                                                             : "FIFO";
+        std::printf("Presentación: %s\n", name);
     }
     if (!createSwapchain()) {
         error = "No se pudo crear la swapchain";
@@ -217,7 +233,7 @@ bool VkContext::createSwapchain() {
     sci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     sci.preTransform = caps.currentTransform;
     sci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-    sci.presentMode = presentMode; // FIFO = con vsync, como la versión CPU
+    sci.presentMode = presentMode;
     sci.clipped = VK_TRUE;
     if (vkCreateSwapchainKHR(device, &sci, nullptr, &swapchain) != VK_SUCCESS) return false;
     vkGetSwapchainImagesKHR(device, swapchain, &n, nullptr);
