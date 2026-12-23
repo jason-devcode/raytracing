@@ -105,9 +105,9 @@ int main(int argc, char** argv) {
     const int winW = 1920, winH = 1080;
     bool vsync = true;
     bool bench = false;
-    // R: ReSTIR para las sombras de las luces puntuales (un rayo en vez de 7). Desactivado por
-    // defecto: con sólo 7 luces apenas ahorra y mete ruido en las sombras (ver el README).
-    bool restir = false;
+    // R: ReSTIR para las sombras de las luces puntuales (un rayo de sombra en vez de uno por
+    // luz). Activo por defecto; --sin-restir arranca con las sombras exactas.
+    bool restir = true;
     std::string benchView;
     int lanternCount = 300;  // --farolillos N: cuántos farolillos pone la tecla F
     bool lanternsOn = false; // F: farolillos flotando en el mar (muchas luces)
@@ -118,6 +118,7 @@ int main(int argc, char** argv) {
         if (arg == "--no-vsync") vsync = false;
         else if (arg == "--centro" && i + 1 < argc) centerModel = argv[++i];
         else if (arg == "--restir") restir = true;
+        else if (arg == "--sin-restir") restir = false;
         else if (arg == "--vista" && i + 1 < argc) benchView = argv[++i]; // benchmark: sólo esa vista
         else if (arg == "--farolillos" && i + 1 < argc) {
             lanternCount = std::clamp(std::atoi(argv[++i]), 0, 1000);

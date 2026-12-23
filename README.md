@@ -338,7 +338,7 @@ obstáculo, así que recorren el TLAS entero). Bajar de ahí ya pasa por técnic
 (muestrear pocas luces por píxel y reutilizar entre píxeles y fotogramas, tipo ReSTIR) que
 cambian la imagen por ruido que luego hay que limpiar.
 
-## ReSTIR para las sombras (tecla R, desactivado por defecto)
+## ReSTIR para las sombras (tecla R, activo por defecto)
 
 Con la iluminación exacta, el primer impacto de cada píxel lanza un rayo de sombra por luz
 (7). ReSTIR DI (*Reservoir-based Spatio-Temporal Importance Resampling*, Bitterli et al. 2020)
@@ -364,7 +364,9 @@ una sombra los píxeles aprenden qué luz la proyecta.
 
 **Con las 7 luces de la plataforma no compensa**: los rayos de sombra del primer impacto son
 una parte pequeña del total y ReSTIR añade su propio trabajo (en nativo: −5 a −12 % en la
-plataforma, −2 % en el coche, +12 % mirando al mar de día). Por eso viene desactivado.
+plataforma, −2 % en el coche, +12 % mirando al mar de día). Aun así viene **activo por
+defecto**; `--sin-restir` (o la tecla R) vuelve a las sombras exactas, con un rayo por luz.
+El supermuestreo x4 usa siempre las exactas.
 
 ### Con muchas luces: 300 farolillos (tecla F)
 

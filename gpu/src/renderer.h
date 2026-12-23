@@ -19,7 +19,7 @@ struct FrameInput {
     bool platform = true;    // plataforma de mosaico con farolas en el centro (sustituye a la plaza)
     bool ambientOcclusion = true; // oclusión ambiental trazada (RTAO)
     bool normalMaps = true;       // mapas de normales de las mallas (el coche)
-    bool restir = false;          // ReSTIR: un solo rayo de sombra por píxel para las luces puntuales
+    bool restir = true;           // ReSTIR: un solo rayo de sombra por píxel para las luces puntuales
     bool resetHistory = false;    // la imagen anterior no vale (cambio de modo, de escena...)
     int lanterns = 0;             // farolillos flotando en el mar alrededor de la plataforma (muchas luces)
     int frameIndex = 0;      // para que los rayos de AO cambien de dirección en cada fotograma
