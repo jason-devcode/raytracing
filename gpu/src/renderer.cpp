@@ -935,17 +935,54 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
                 if (crystal) add(m, m, 1, Vec3(1, 1, 1), 0, kj, hy * 1.2f, 4, crystal, false, true);
             }
         }
-        // Burbujas de jabón flotando cerca del suelo, que suben y bajan despacio.
-        for (int b = 0; b < 18; ++b) {
+        // Burbujas de jabón de todos los tamaños flotando a todas las alturas (más abajo que
+        // arriba, y más pequeñas que grandes), que suben y bajan despacio.
+        for (int b = 0; b < 55; ++b) {
             const uint32_t k = 0x9000u + uint32_t(b) * 8u;
-            const float r = 7.5f + hash01(k) * 22.0f, a = hash01(k + 1) * 6.2831853f, rad = 0.5f + 0.9f * hash01(k + 2);
+            const float sz = hash01(k + 2), hgt = hash01(k + 4);
+            const float r = 6.5f + hash01(k) * 30.0f, a = hash01(k + 1) * 6.2831853f, rad = 0.15f + 1.05f * sz * sz;
             const float x = std::cos(a) * r, z = std::sin(a) * r, ph = hash01(k + 3) * 6.2831853f;
-            const float y0 = valleyHeight(x, z) + rad + 0.25f + hash01(k + 4) * 2.2f;
+            const float y0 = valleyHeight(x, z) + rad + 0.25f + 11.0f * hgt * hgt;
             Sphere sb{Vec3(x, y0 + 0.35f * std::sin(0.6f * t + ph), z), rad, Vec3(1, 1, 1), 0};
             Sphere sp{Vec3(x, y0 + 0.35f * std::sin(0.6f * pt + ph), z), rad, Vec3(1, 1, 1), 0};
             sphereTransform(sb, m);
             sphereTransform(sp, pm);
             add(m, pm, 0, Vec3(1, 1, 1), 0, k, rad, 4, nullptr, true);
+        }
+        // "Cristal líquido": gotas macizas de vidrio de colores (material 6), en racimos junto a la
+        // plataforma y flotando alrededor. Su color es el de la absorción (Beer-Lambert, como el
+        // cuarzo): lo que guarda albedo aquí es σ, cuánto absorbe por canal. La magenta absorbe el
+        // verde, la cian el rojo, la naranja el azul... así que son intensas en el centro (donde
+        // la luz atraviesa más vidrio) y casi transparentes en el borde.
+        {
+            const Vec3 absorb[5] = {Vec3(0.15f, 1.9f, 0.35f),   // magenta
+                                    Vec3(1.9f, 0.25f, 0.12f),   // cian
+                                    Vec3(0.08f, 0.6f, 2.2f),    // naranja
+                                    Vec3(2.2f, 1.0f, 0.10f),    // azul
+                                    Vec3(0.9f, 1.9f, 0.15f)};   // violeta
+            for (int g = 0; g < 46; ++g) {
+                const uint32_t k = 0xC000u + uint32_t(g) * 8u;
+                // Tres racimos junto a la plataforma (en el suelo) y el resto flotando.
+                const int cluster = g % 4;
+                float x, z, y, rad = 0.18f + 0.55f * hash01(k + 2) * hash01(k + 2);
+                if (cluster < 3) {
+                    const float ca = 0.6f + float(cluster) * 2.1f, cr = 8.5f;
+                    x = std::cos(ca) * cr + (hash01(k) - 0.5f) * 3.0f;
+                    z = std::sin(ca) * cr + (hash01(k + 1) - 0.5f) * 3.0f;
+                    y = valleyHeight(x, z) + rad * (0.8f + 2.5f * hash01(k + 3));
+                } else {
+                    const float r = 7.0f + hash01(k) * 18.0f, a = hash01(k + 1) * 6.2831853f;
+                    x = std::cos(a) * r;
+                    z = std::sin(a) * r;
+                    y = valleyHeight(x, z) + rad + 0.5f + 4.0f * hash01(k + 3);
+                }
+                const float ph = hash01(k + 4) * 6.2831853f, bob = cluster < 3 ? 0.04f : 0.25f;
+                Sphere sg{Vec3(x, y + bob * std::sin(0.8f * t + ph), z), rad, Vec3(1, 1, 1), 0};
+                Sphere sp{Vec3(x, y + bob * std::sin(0.8f * pt + ph), z), rad, Vec3(1, 1, 1), 0};
+                sphereTransform(sg, m);
+                sphereTransform(sp, pm);
+                add(m, pm, 0, absorb[hashU(k + 5) % 5u], 0, k, rad, 6, nullptr, true);
+            }
         }
         // Orbes de luz: de noche brillan (y alumbran); de día, esferas de cristal esmerilado.
         lights = valleyLights(t);
