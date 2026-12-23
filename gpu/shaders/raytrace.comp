@@ -80,6 +80,7 @@ layout(std140, set = 0, binding = 5) uniform Frame {
     vec4 sunColor;  // rgb = luz del sol (de día) o de la luna (de noche); w = noche (0..1)
     ivec4 lightInfo;      // x = número de luces puntuales, y = mapas de normales (0/1),
                           // z = ReSTIR (0/1), w = hay reservorios del fotograma anterior (0/1)
+    vec4 skyInfo;         // x = cuánto de la textura de cielo actual frente a la anterior
 } F;
 
 // Luces puntuales (farolas, farolillos): hasta 1024.
@@ -92,6 +93,11 @@ layout(std430, set = 0, binding = 15) readonly buffer Lights { Light lights[]; }
 // 4x4; para cada celda (inicio, cantidad) de su lista de luces, y después las listas. Un punto
 // sólo mira las luces de su celda.
 layout(std430, set = 0, binding = 16) readonly buffer LightGrid { uint lightGrid[]; };
+// El cielo con nubes volumétricas, horneado por clouds.comp (rgb = luz de las nubes, a = cuánto
+// cielo de detrás se ve): la textura actual y la anterior, que se funden mientras se hornea la
+// siguiente.
+layout(set = 0, binding = 17) uniform sampler2D skyNow;
+layout(set = 0, binding = 18) uniform sampler2D skyBefore;
 const int kGridN = 20;
 const float kGridCell = 4.0, kGridOrigin = -40.0;
 void lightCell(vec3 p, out uint first, out uint count) {
@@ -506,50 +512,20 @@ vec3 daySky(vec3 rd, vec3 sunDir) {
     return col;
 }
 
-// Nubes: cúmulos (las de algodón de un día de verano). Sobre un plano alto que el viento
-// desplaza despacio:
-// - Forma: ruido "billow" (1 - |2·ruido - 1|, que da bultos redondeados, de coliflor) con el
-//   dominio deformado por otro ruido, y un umbral alto: nubes sueltas con bordes definidos y
-//   cielo azul limpio entre ellas.
-// - Volumen: la densidad aquí comparada con la de un poco más hacia el sol (como un relieve):
-//   la cara que mira al sol, blanca y brillante; la contraria y la base, grises.
-// - Filtradas con el tamaño del píxel en el plano, para que no parpadeen cerca del horizonte.
-float billow(vec2 p, float footprint) {
-    float sum = 0.0, amp = 0.5, norm = 0.0;
-    for (int o = 0; o < 4; ++o) {
-        if (footprint > 0.5) break;
-        sum += amp * (1.0 - abs(2.0 * valueNoise(vec3(p, 1.7 * float(o))) - 1.0));
-        norm += amp;
-        p = p * 2.07 + vec2(1.3, -0.7);
-        footprint *= 2.07;
-        amp *= 0.5;
-    }
-    return norm > 0.0 ? sum / norm : 0.6;
-}
-float cloudDensity(vec2 p, float footprint) {
-    vec2 warp = vec2(valueNoise(vec3(p * 0.35, 3.1)), valueNoise(vec3(p * 0.35 + 5.2, 1.3))) - 0.5;
-    float shape = valueNoise(vec3(p * 0.22, 9.0)); // dónde hay nubes y dónde cielo despejado
-    float d = billow(p * 0.9 + warp * 1.6, footprint * 0.9);
-    return d * smoothstep(0.2, 0.6, shape);
-}
-vec4 cloudLayer(vec3 rd, vec3 sunDir, float night) {
-    if (rd.y < 0.03) return vec4(0);
-    vec2 p = rd.xz / rd.y * 1.3;                         // el plano de las nubes
-    float t = F.sunTime.w;
-    p += vec2(0.010, 0.004) * t;                         // el viento
-    float footprint = F.p0.z * 1.3 / (rd.y * rd.y);      // tamaño del píxel en el plano
-    float d = cloudDensity(p, footprint);
-    float cover = smoothstep(0.30, 0.50, d) * smoothstep(0.03, 0.12, rd.y);
-    if (cover <= 0.0) return vec4(0);
-    vec2 toSun = normalize(sunDir.xz + vec2(1e-4)) * 0.12;
-    // La muestra hacia el sol, con menos detalle (el relieve es de las formas grandes).
-    float lit = clamp(0.55 + 4.0 * (d - cloudDensity(p + toSun, max(footprint, 0.07))), 0.0, 1.0);
-    float thick = clamp((d - 0.30) * 2.5, 0.0, 1.0);
-    vec3 shadow = vec3(0.50, 0.56, 0.66), white = vec3(1.05, 1.04, 1.02);
-    vec3 dayCol = mix(shadow, white, lit) * mix(1.0, 0.82, thick * (1.0 - lit));
-    dayCol += vec3(1.0, 0.95, 0.85) * pow(max(dot(rd, sunDir), 0.0), 8.0) * 0.25 * (1.0 - thick); // borde plateado
-    vec3 nightCol = mix(vec3(0.006, 0.007, 0.010), vec3(0.018, 0.021, 0.028), lit);
-    return vec4(mix(dayCol, nightCol, night), cover);
+// Nubes: leídas de la textura horneada. u = acimut, v = raíz del seno de la altura (más
+// resolución cerca del horizonte), igual que texelDir() en clouds.comp.
+vec4 cloudLayer(vec3 rd) {
+    if (rd.y <= 0.0) return vec4(0.0, 0.0, 0.0, 1.0);
+    vec2 uv = vec2(atan(rd.z, rd.x) * (1.0 / 6.2831853), sqrt(rd.y));
+    // 4 muestras a medio texel alrededor (un desenfoque mínimo): el horneado desplaza cada texel
+    // un poco al azar para que no se vean bandas, y en los bordes muy brillantes eso se notaba
+    // como grano.
+    vec2 h = 0.5 / vec2(textureSize(skyNow, 0));
+    vec4 now = 0.25 * (textureLod(skyNow, uv + vec2(h.x, h.y), 0.0) + textureLod(skyNow, uv + vec2(-h.x, h.y), 0.0) +
+                       textureLod(skyNow, uv + vec2(h.x, -h.y), 0.0) + textureLod(skyNow, uv - h, 0.0));
+    vec4 before = 0.25 * (textureLod(skyBefore, uv + vec2(h.x, h.y), 0.0) + textureLod(skyBefore, uv + vec2(-h.x, h.y), 0.0) +
+                          textureLod(skyBefore, uv + vec2(h.x, -h.y), 0.0) + textureLod(skyBefore, uv - h, 0.0));
+    return mix(before, now, F.skyInfo.x);
 }
 
 // El cielo sin nubes (para reflejos débiles en vidrios, donde no se distinguirían).
@@ -563,8 +539,8 @@ vec3 skyColorClear(vec3 rd) {
 // dirección de la luna.
 vec3 skyColor(vec3 rd) {
     float night = F.sunColor.w;
-    vec4 cl = cloudLayer(rd, F.sunTime.xyz, night);
-    if (night <= 0.0) return mix(daySky(rd, F.sunTime.xyz), cl.rgb, cl.a);
+    vec4 cl = cloudLayer(rd); // rgb = luz de las nubes, a = cuánto cielo de detrás se ve
+    if (night <= 0.0) return daySky(rd, F.sunTime.xyz) * cl.a + cl.rgb;
     // Noche: azul marino casi negro arriba y un poco más claro en el horizonte.
     vec3 n = mix(vec3(0.018, 0.026, 0.045), vec3(0.002, 0.004, 0.012), clamp(sqrt(max(rd.y, 0.0)), 0.0, 1.0));
     if (rd.y > 0.0) { // estrellas: puntos aleatorios en una rejilla de direcciones
@@ -578,7 +554,7 @@ vec3 skyColor(vec3 rd) {
     float m = dot(rd, F.sunTime.xyz); // luna: disco y halo
     n += vec3(0.85, 0.88, 0.95) * smoothstep(0.99955, 0.9997, m) * 2.0 +
          vec3(0.15, 0.18, 0.25) * pow(max(m, 0.0), 60.0) * 0.3;
-    return mix(n, cl.rgb, cl.a); // las nubes tapan las estrellas
+    return n * cl.a + cl.rgb; // las nubes tapan las estrellas
 }
 
 // Luz que recibe un punto: ambiente + sol/luna + cada luz puntual, con su rayo de sombra.
