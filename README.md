@@ -16,6 +16,8 @@ src/math.h          vectores y secuencia de Halton
 src/mesh.*          cargador .obj + BVH (SAH) con recorrido escalar y en paquetes SIMD
 assets/teapot.obj   la tetera de Utah (Martin Newell), de alecjacobson/common-3d-test-models
 assets/redcar/      "Red car" de eubz (OpenGameArt, CC0): .obj + .mtl + texturas .tga
+assets/carconcept/  "Car Concept" de Eric Chadwick (Khronos glTF-Sample-Assets, CC-BY 4.0)
+src/mesh_gltf.cpp   lector de glTF 2.0 (.gltf/.glb) con cgltf (third_party/cgltf, MIT)
 src/textures.h      texturas procedurales de las esferas, filtradas con el ray cone
 src/ocean.h         el mar: suma de senos, normales filtradas, seno rápido (escalar y SIMD)
 src/simd.h          capa SIMD: el mismo código en escalar, AVX2 (8 carriles) o AVX-512 (16);
@@ -242,7 +244,7 @@ El mismo mundo, renderizado por completo en la GPU con los RT cores de la RTX:
 cmake -S . -B build && cmake --build build -j8
 ./build/gpu/raytracer_gpu              # con vsync
 ./build/gpu/raytracer_gpu --no-vsync   # para medir el rendimiento real
-./build/gpu/raytracer_gpu --centro otro.obj   # otro modelo en el centro de la plataforma
+./build/gpu/raytracer_gpu --centro assets/redcar/Red_Car.obj   # otro modelo (.obj o .glb) en el centro
 ```
 
 Teclas: las mismas que la versión CPU (WASD, Q/E, flechas, ratón, 1–5, −/+, M, T, V, P), y además:
@@ -254,7 +256,7 @@ ventana muestra los tiempos de la GPU (TLAS, rayos, DLSS) medidos con timestamp 
 ```
 gpu/src/vk_context.*   Vulkan: dispositivo con ray tracing, ventana y swapchain
 gpu/src/accel.*        estructuras de aceleración: BLAS (esfera, tetera, coche) y TLAS
-gpu/src/tga.*          lector de texturas .tga (sin comprimir y RLE)
+gpu/src/tga.*          texturas: .tga (lector propio) y PNG dentro de los .glb (libpng)
 gpu/src/renderer.*     instancias de cada fotograma + compute shader
 gpu/src/dlss_gpu.*     DLSS sobre las imágenes de la GPU
 gpu/shaders/raytrace.comp  el raytracer: un hilo por píxel, ray query
@@ -336,18 +338,37 @@ parpadeen a lo lejos), con un coche encima girando como en un escaparate.
 Con las 7 luces el trazado de rayos pasa de ~0.5 a ~4 ms a 960×540 (un rayo de sombra por
 luz y por rebote), y ahí DLSS empieza a tener más sentido que en la escena de día.
 
-## El coche: modelo .obj con materiales y texturas
+## El coche: modelos con materiales y texturas
 
-En el centro de la plataforma está "Red car" (de eubz, en OpenGameArt, dominio público
-CC0): 442 triángulos, 6 materiales en un `.mtl` y 5 texturas `.tga` de 256×256.
+En el centro de la plataforma está **"Car Concept"**: 213.347 triángulos, 29 materiales y
+texturas PNG dentro de un `.glb`.
+
+> Car Concept © 2024 Darmstadt Graphics Group GmbH, modelo y texturas de **Eric Chadwick**,
+> de [KhronosGroup/glTF-Sample-Assets](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept),
+> con licencia [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/). Los logos de
+> Khronos que lleva son marcas registradas y quedan fuera de esa licencia
+> (ver `assets/carconcept/LICENSE.md`).
+
+El primer coche, **"Red car"** de eubz (OpenGameArt, CC0; 442 triángulos, `.obj` + `.mtl` +
+texturas `.tga`), sigue en `assets/redcar/` y se puede poner con `--centro`.
 
 - **Cargador .obj**: además de posiciones y normales, lee las coordenadas de textura
   (`vt`), los grupos de material (`usemtl`) y el `.mtl` (`Kd`, `map_Kd`). Las normales y
   UVs se guardan **por esquina** de triángulo y no por vértice, porque un vértice puede
   tener una normal distinta en cada cara (aristas vivas) o una UV distinta a cada lado de
-  una costura de la textura. El `.mtl` del coche no dice nada del brillo, así que la
-  reflectividad se elige por el nombre del material: cristales que reflejan, neumáticos
-  mates, pintura con barniz.
+  una costura de la textura.
+- **Cargador glTF** (`src/mesh_gltf.cpp`, con cgltf): glTF es una escena con nodos en
+  árbol, cada uno con su transformación, que apuntan a mallas partidas en primitivas (un
+  trozo por material). Se aplana todo en una sola malla, con cada triángulo ya en el espacio
+  de la escena (las normales con la matriz de cofactores, y si la escala es negativa se da
+  la vuelta al orden de las esquinas). Las texturas van incrustadas como PNG y se leen con
+  libpng.
+- **De PBR a nuestro modelo**: los materiales glTF tienen color base, metálico, rugosidad,
+  barniz, transmisión... y el raytracer sólo color + reflectividad + emisión. La regla: los
+  metales reflejan más cuanto más pulidos (llantas, retrovisores casi espejo); la pintura
+  con barniz (clearcoat) mantiene su color y refleja ~0.35; el cristal pasa a cristal
+  tintado oscuro que refleja (no hay refracción); los faros y pilotos **emiten luz** propia.
+  Para el `.mtl` del Red car, que no dice nada del brillo, se usa el nombre del material.
 - **Varias mallas**: cada malla tiene su BLAS, y sus normales, UVs y materiales van todos
   seguidos en unos buffers globales; cada instancia guarda dónde empiezan sus triángulos, y
   el triángulo que da el hardware (`PrimitiveIndex`) se suma a ese desplazamiento.
@@ -360,7 +381,12 @@ CC0): 442 triángulos, 6 materiales en un `.mtl` y 5 texturas `.tga` de 256×256
   y del ángulo con que el rayo ve la superficie. Así las texturas no parpadean de lejos ni
   en los reflejos.
 
+Pasar de 442 a 213.000 triángulos **no cambia el tiempo de los rayos** (~1.7–2 ms a
+960×540): el BLAS es un BVH, así que cada rayo hace ~log₂(n) pasos y no n, y lo recorren los
+RT cores. Lo que crece es la memoria (~25 MB entre BLAS y datos por esquina) y la carga (0.15 s).
+
 ![coche](capturas/gpu_coche.png)
+![detalle de la rueda y el retrovisor](capturas/gpu_coche_detalle.png)
 
 ## Oclusión ambiental (RTAO)
 
