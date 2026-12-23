@@ -21,6 +21,7 @@ struct FrameInput {
     bool normalMaps = true;       // mapas de normales de las mallas (el coche)
     bool restir = false;          // ReSTIR: un solo rayo de sombra por píxel para las luces puntuales
     bool resetHistory = false;    // la imagen anterior no vale (cambio de modo, de escena...)
+    int lanterns = 0;             // farolillos flotando en el mar alrededor de la plataforma (muchas luces)
     int frameIndex = 0;      // para que los rayos de AO cambien de dirección en cada fotograma
 };
 
@@ -67,7 +68,8 @@ public:
 private:
     struct Slot {
         Tlas tlas;
-        Buffer objs, ubo;
+        Buffer objs, ubo, lights; // lights: las luces puntuales de este fotograma
+        Buffer lightGrid;         // qué luces llegan a cada celda del suelo (ver renderer.cpp)
         VkDescriptorSet set = VK_NULL_HANDLE;
         bool timed = false; // ya tiene marcas de tiempo de un fotograma anterior
     };

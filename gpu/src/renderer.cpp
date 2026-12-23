@@ -25,7 +25,18 @@ struct ObjGPU {
 static_assert(sizeof(ObjGPU) == 96, "ObjGPU debe coincidir con el shader");
 
 // Mismo formato que el uniform "Frame" del shader (std140: todo vec4).
-static constexpr int kMaxLights = 16;
+// Las luces van en un buffer aparte (no en el uniform): con los farolillos pueden ser cientos.
+static constexpr int kMaxLights = 1024;
+// Rejilla de luces: el plano xz de -32 a 32 en celdas de 4x4. Cada celda guarda la lista de
+// luces cuyo alcance la toca, y cada punto sólo mira las de su celda (con 300 farolillos, unas
+// 20 en vez de 307). Fuera de la rejilla no llega ninguna luz. Mismos valores en el shader.
+static constexpr int kGridN = 16;
+static constexpr float kGridCell = 4.0f, kGridOrigin = -32.0f;
+static constexpr size_t kGridMaxEntries = 65536;
+struct LightGPU {
+    float pos[4];   // xyz, w = radio de la bombilla
+    float color[4]; // rgb = color x intensidad, w = alcance
+};
 struct FrameUBO {
     float camPos[4], camFwd[4], camRight[4], camUp[4];
     float prevPos[4], prevFwd[4], prevRight[4], prevUp[4];
@@ -35,8 +46,6 @@ struct FrameUBO {
     int32_t size[4];
     float sunColor[4];            // rgb = luz del sol o de la luna, w = noche
     int32_t lightInfo[4];         // x = número de luces
-    float lightPos[kMaxLights][4];   // xyz, w = radio de la bombilla
-    float lightColor[kMaxLights][4]; // rgb = color x intensidad, w = alcance
 };
 
 // ---------------------------------------------------------------- la plataforma y sus luces
@@ -50,7 +59,17 @@ static constexpr float kPlatformBottom = -0.6f; // hundida en el agua
 
 // Las luces en el instante t: las 4 farolas son fijas; los farolillos giran despacio
 // alrededor de la plataforma y suben y bajan con las olas.
-static std::vector<PointLight> platformLights(float t, const Ocean& oc) {
+//
+// Con lanterns > 0, además, ese número de farolillos pequeños de papel flotando en el mar
+// alrededor de la plataforma (un anillo de 6 a 26 de radio), cada uno con su color cálido:
+// la escena con muchas luces, donde ReSTIR sí compensa.
+static uint32_t hashU(uint32_t x) {
+    x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16;
+    return x;
+}
+static float hash01(uint32_t x) { return float(hashU(x) >> 8) * (1.0f / 16777216.0f); }
+
+static std::vector<PointLight> platformLights(float t, const Ocean& oc, int lanterns) {
     std::vector<PointLight> L;
     const float post = kPlatformHalf - 0.8f, lampY = kPlatformTop + 2.2f + 0.12f;
     for (int i = 0; i < 4; ++i) {
@@ -63,6 +82,16 @@ static std::vector<PointLight> platformLights(float t, const Ocean& oc) {
         float x = std::cos(a) * 6.6f, z = std::sin(a) * 6.6f;
         float y = ocean::height(x, z, oc) + 0.9f + 0.15f * std::sin(1.7f * t + float(i));
         L.push_back({Vec3(x, y, z), 0.22f, colors[i] * 3.5f, 14.0f});
+    }
+    const Vec3 warm[5] = {Vec3(1.0f, 0.55f, 0.2f), Vec3(1.0f, 0.35f, 0.12f), Vec3(1.0f, 0.8f, 0.35f),
+                          Vec3(1.0f, 0.45f, 0.45f), Vec3(0.95f, 0.65f, 0.3f)};
+    for (int i = 0; i < lanterns && int(L.size()) < kMaxLights; ++i) {
+        const uint32_t k = uint32_t(i) * 4u;
+        // Repartidos uniformemente por el anillo (radio con raíz para que la densidad sea igual).
+        float r = std::sqrt(36.0f + hash01(k) * (26.0f * 26.0f - 36.0f)), a = hash01(k + 1) * 6.2831853f;
+        float x = std::cos(a) * r, z = std::sin(a) * r;
+        float y = ocean::height(x, z, oc) + 0.3f + 0.06f * std::sin(1.3f * t + 6.2831853f * hash01(k + 2));
+        L.push_back({Vec3(x, y, z), 0.11f, warm[hashU(k + 3) % 5u] * 1.6f, 6.0f});
     }
     return L;
 }
@@ -146,7 +175,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
 
     // Descriptores: TLAS, 3 imágenes de salida, objetos, parámetros del fotograma, y los datos
     // de las mallas: normales y UVs por esquina, info por triángulo, materiales y texturas.
-    constexpr uint32_t kBindings = 15;
+    constexpr uint32_t kBindings = 17;
     VkDescriptorSetLayoutBinding b[kBindings]{};
     const VkDescriptorType types[kBindings] = {
         VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
@@ -156,6 +185,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER};
     for (uint32_t i = 0; i < kBindings; ++i) {
         b[i].binding = i;
@@ -170,7 +200,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
 
     VkDescriptorPoolSize sizes[5] = {{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 4},
                                      {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 12},
-                                     {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 24},
+                                     {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 32},
                                      {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4},
                                      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4}};
     VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
@@ -237,6 +267,21 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
         wr[2].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
         wr[2].pBufferInfo = &uboInfo;
         vkUpdateDescriptorSets(vk->device, 3, wr, 0, nullptr);
+        s.lights = vk->createBuffer(sizeof(LightGPU) * kMaxLights, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+        VkDescriptorBufferInfo li{s.lights.buffer, 0, VK_WHOLE_SIZE};
+        VkWriteDescriptorSet lw{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        lw.dstSet = s.set;
+        lw.dstBinding = 15;
+        lw.descriptorCount = 1;
+        lw.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        lw.pBufferInfo = &li;
+        vkUpdateDescriptorSets(vk->device, 1, &lw, 0, nullptr);
+        s.lightGrid = vk->createBuffer((size_t(kGridN) * kGridN * 2 + kGridMaxEntries) * 4,
+                                       VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+        VkDescriptorBufferInfo gi{s.lightGrid.buffer, 0, VK_WHOLE_SIZE};
+        lw.dstBinding = 16;
+        lw.pBufferInfo = &gi;
+        vkUpdateDescriptorSets(vk->device, 1, &lw, 0, nullptr);
     }
     createImages();
     // Cronómetros de la GPU: 4 marcas por fotograma en vuelo.
@@ -704,8 +749,8 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
         boxTransform(center, half, m);
         add(m, m, 2, Vec3(0.5f, 0.5f, 0.5f), 0.2f, 0, 1e6f, 2, nullptr);
         // Farolas (poste metálico + bombilla) y farolillos (sólo bombilla).
-        lights = platformLights(in.scene.ocean.time, in.scene.ocean);
-        std::vector<PointLight> prevLights = platformLights(in.prevScene.ocean.time, in.prevScene.ocean);
+        lights = platformLights(in.scene.ocean.time, in.scene.ocean, in.lanterns);
+        std::vector<PointLight> prevLights = platformLights(in.prevScene.ocean.time, in.prevScene.ocean, in.lanterns);
         for (size_t i = 0; i < lights.size(); ++i) {
             const PointLight &L = lights[i], &P = prevLights[i];
             if (i < 4) {
@@ -791,9 +836,44 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     put(u.sunTime, in.night ? moonDir : in.scene.sunDir, in.scene.ocean.time);
     put(u.sunColor, in.night ? Vec3(0.10f, 0.12f, 0.20f) : Vec3(1.6f, 1.6f, 1.6f), in.night ? 1.0f : 0.0f);
     u.lightInfo[0] = int32_t(std::min<size_t>(lights.size(), kMaxLights));
+    auto* lg = static_cast<LightGPU*>(s.lights.mapped);
     for (int i = 0; i < u.lightInfo[0]; ++i) {
-        put(u.lightPos[i], lights[i].pos, lights[i].bulbRadius);
-        put(u.lightColor[i], lights[i].color, lights[i].range);
+        put(lg[i].pos, lights[i].pos, lights[i].bulbRadius);
+        put(lg[i].color, lights[i].color, lights[i].range);
+    }
+    // Rejilla de luces: primero cuántas por celda, luego dónde empieza cada lista y por
+    // último las listas. Formato: (inicio, cantidad) de cada celda y después los índices.
+    {
+        auto* grid = static_cast<uint32_t*>(s.lightGrid.mapped);
+        const size_t header = size_t(kGridN) * kGridN * 2;
+        std::vector<uint32_t> count(size_t(kGridN) * kGridN, 0);
+        auto forCells = [&](const PointLight& L, auto&& fn) {
+            const int x0 = std::max(0, int(std::floor((L.pos.x - L.range - kGridOrigin) / kGridCell)));
+            const int x1 = std::min(kGridN - 1, int(std::floor((L.pos.x + L.range - kGridOrigin) / kGridCell)));
+            const int z0 = std::max(0, int(std::floor((L.pos.z - L.range - kGridOrigin) / kGridCell)));
+            const int z1 = std::min(kGridN - 1, int(std::floor((L.pos.z + L.range - kGridOrigin) / kGridCell)));
+            for (int cz = z0; cz <= z1; ++cz)
+                for (int cx = x0; cx <= x1; ++cx) {
+                    // ¿El círculo del alcance toca la celda? (punto de la celda más cercano a la luz)
+                    const float minX = kGridOrigin + float(cx) * kGridCell, minZ = kGridOrigin + float(cz) * kGridCell;
+                    const float dx = std::max({minX - L.pos.x, 0.0f, L.pos.x - (minX + kGridCell)});
+                    const float dz = std::max({minZ - L.pos.z, 0.0f, L.pos.z - (minZ + kGridCell)});
+                    if (dx * dx + dz * dz <= L.range * L.range) fn(size_t(cz) * kGridN + size_t(cx));
+                }
+        };
+        for (int i = 0; i < u.lightInfo[0]; ++i) forCells(lights[size_t(i)], [&](size_t c) { ++count[c]; });
+        uint32_t next = uint32_t(header);
+        for (size_t c = 0; c < count.size(); ++c) {
+            const uint32_t n = std::min<uint32_t>(count[c], uint32_t(header + kGridMaxEntries) - next);
+            grid[2 * c] = next;
+            grid[2 * c + 1] = 0;
+            count[c] = n; // capacidad de la celda
+            next += n;
+        }
+        for (int i = 0; i < u.lightInfo[0]; ++i)
+            forCells(lights[size_t(i)], [&](size_t c) {
+                if (grid[2 * c + 1] < count[c]) grid[grid[2 * c] + grid[2 * c + 1]++] = uint32_t(i);
+            });
     }
     u.p0[0] = in.jitterX;
     u.p0[1] = in.jitterY;
@@ -880,6 +960,8 @@ void GpuRenderer::destroy() {
         s.tlas.destroy(*vk);
         vk->destroyBuffer(s.objs);
         vk->destroyBuffer(s.ubo);
+        vk->destroyBuffer(s.lights);
+        vk->destroyBuffer(s.lightGrid);
     }
     destroyImages();
     destroyAccel(*vk, sphereBlas);
