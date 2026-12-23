@@ -38,8 +38,12 @@ static const char* aaName(AaMode m) {
 int main(int argc, char** argv) {
     const int winW = 1920, winH = 1080;
     bool vsync = true;
-    for (int i = 1; i < argc; ++i)
-        if (std::string(argv[i]) == "--no-vsync") vsync = false;
+    std::string centerModel = RT_ASSETS_DIR "/redcar/Red_Car.obj"; // --centro otro.obj para cambiarlo
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--no-vsync") vsync = false;
+        else if (arg == "--centro" && i + 1 < argc) centerModel = argv[++i];
+    }
     VkContext vk;
     std::string err;
     if (!vk.init("Raytracer GPU", winW, winH, vsync, err)) {
@@ -76,6 +80,18 @@ int main(int argc, char** argv) {
         std::printf("Malla: %zu triángulos (un único BLAS para todas las teteras)\n", mesh.triangleCount());
     } else {
         std::fprintf(stderr, "Aviso: %s (sigo sin teteras)\n", err.c_str());
+    }
+    // El coche, en el centro de la plataforma, con sus materiales y texturas.
+    Mesh centerMesh;
+    err.clear();
+    if (centerMesh.load(centerModel, err)) {
+        std::string texErr;
+        renderer.setCenterModel(centerMesh, texErr);
+        if (!texErr.empty()) std::fprintf(stderr, "Aviso: %s", texErr.c_str());
+        std::printf("Centro: %s (%zu triángulos, %zu materiales)\n", centerModel.c_str(), centerMesh.triangleCount(),
+                    centerMesh.materials().size());
+    } else {
+        std::fprintf(stderr, "Aviso: %s (en el centro, la tetera)\n", err.c_str());
     }
     TaaPass taa;
     if (!taa.init(vk, err)) {
