@@ -22,6 +22,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -202,11 +203,18 @@ int main(int argc, char** argv) {
                               {"mar_dia", Vec3(7.2f, 3.0f, 2.1f), 0.3f, -0.08f, false}};
         const AaMode modes[] = {AaMode::Dlss, AaMode::Native};
         const int warm = 60, measured = 300;
+        if (!benchDir.empty()) {
+            std::error_code ec;
+            std::filesystem::create_directories(benchDir, ec);
+            if (ec) std::fprintf(stderr, "Aviso: no se pudo crear %s (sin imágenes)\n", benchDir.c_str());
+        }
+        bool quit = false;
         std::printf("\n%-11s %-7s %9s %9s %9s %9s %9s\n", "vista", "modo", "TLAS", "rayos", "post", "GPU tot",
                     "CPU inst");
         double sumRays[2] = {0, 0};
         for (const View& v : views) {
             for (AaMode m : modes) {
+                if (quit) break;
                 aa = m;
                 reconfigure();
                 FlyCamera cam;
@@ -214,7 +222,11 @@ int main(int argc, char** argv) {
                 cam.yaw = v.yaw;
                 cam.pitch = v.pitch;
                 double acc[4] = {0, 0, 0, 0};
-                for (int f = 0; f < warm + measured; ++f) {
+                for (int f = 0; f < warm + measured && !quit; ++f) {
+                    // Ctrl+C o cerrar la ventana: terminar (SDL convierte las dos cosas en SDL_QUIT).
+                    SDL_Event ev;
+                    while (SDL_PollEvent(&ev))
+                        if (ev.type == SDL_QUIT || (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_ESCAPE)) quit = true;
                     // Animación fija a 60 Hz desde t = 10 s: misma escena en cada ejecución.
                     const float tt = 10.0f + float(f) / 60.0f;
                     FrameInput in;
@@ -252,16 +264,19 @@ int main(int argc, char** argv) {
                         acc[3] += renderer.cpuInstanceMs();
                     }
                 }
+                if (quit) break;
                 const double n = measured - VkContext::kFramesInFlight;
                 std::printf("%-11s %-7s %9.3f %9.3f %9.3f %9.3f %9.3f\n", v.name, m == AaMode::Dlss ? "DLSS-P" : "nativo",
                             acc[0] / n, acc[1] / n, acc[2] / n, (acc[0] + acc[1] + acc[2]) / n, acc[3] / n);
                 sumRays[m == AaMode::Dlss ? 0 : 1] += acc[1] / n;
                 // Imagen de referencia: nativo, último fotograma (t y número de fotograma fijos).
-                if (m == AaMode::Native && !benchDir.empty())
-                    saveImagePpm(vk, renderer.color(), benchDir + "/" + v.name + ".ppm");
+                if (m == AaMode::Native && !benchDir.empty() &&
+                    !saveImagePpm(vk, renderer.color(), benchDir + "/" + v.name + ".ppm"))
+                    std::fprintf(stderr, "Aviso: no se pudo guardar %s/%s.ppm\n", benchDir.c_str(), v.name);
             }
         }
-        std::printf("suma de rayos: DLSS-P %.3f ms, nativo %.3f ms\n", sumRays[0], sumRays[1]);
+        if (quit) std::printf("benchmark interrumpido\n");
+        else std::printf("suma de rayos: DLSS-P %.3f ms, nativo %.3f ms\n", sumRays[0], sumRays[1]);
         overlay.destroy();
         taa.destroy();
         renderer.destroy();
