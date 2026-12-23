@@ -1,0 +1,245 @@
+#version 460
+// Trazado de rayos en la GPU: un hilo por píxel.
+//
+// Cada hilo hace lo mismo que renderPixel() de la versión CPU (rayo primario con jitter,
+// hasta 3 rebotes de reflejo, sombras duras, niebla, motion vectors y profundidad), pero
+// los objetos se buscan con "ray query": el recorrido del BVH lo hacen los RT cores.
+#extension GL_EXT_ray_query : require
+#extension GL_GOOGLE_include_directive : require
+
+#include "common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform accelerationStructureEXT tlas;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D outColor;
+layout(set = 0, binding = 2, r32f) uniform writeonly image2D outDepth;
+layout(set = 0, binding = 3, rg16f) uniform writeonly image2D outMotion;
+
+// Datos de cada instancia (el índice es el "custom index" de la instancia en el TLAS).
+struct Obj {
+    vec4 albedoRefl;  // rgb + reflectividad
+    uvec4 info;       // x = tipo (0 esfera), y = semilla de textura
+    vec4 prev0, prev1, prev2; // transformación objeto->mundo del fotograma ANTERIOR (filas 3x4)
+};
+layout(std430, set = 0, binding = 4) readonly buffer Objs { Obj objs[]; };
+
+layout(std140, set = 0, binding = 5) uniform Frame {
+    vec4 camPos;    // w = tan(fov/2)
+    vec4 camFwd;    // w = aspecto
+    vec4 camRight;
+    vec4 camUp;
+    vec4 prevPos;   // cámara del fotograma anterior (para los motion vectors)
+    vec4 prevFwd;
+    vec4 prevRight;
+    vec4 prevUp;
+    vec4 sunTime;   // xyz = dirección hacia el sol, w = tiempo
+    vec4 p0;        // x, y = jitter; z = ángulo del ray cone por píxel; w = distancia de visión
+    vec4 p1;        // x = amplitud del mar (0 = tablero), y = near, z = far
+    ivec4 size;     // x, y = resolución de render
+} F;
+
+const int kMaxBounces = 3;
+
+// ---------------------------------------------------------------- cámara
+
+vec3 rayDir(vec2 s) {
+    vec2 ndc = vec2(s.x / float(F.size.x) * 2.0 - 1.0, 1.0 - s.y / float(F.size.y) * 2.0);
+    return normalize(F.camFwd.xyz + F.camRight.xyz * (ndc.x * F.camPos.w * F.camFwd.w) +
+                     F.camUp.xyz * (ndc.y * F.camPos.w));
+}
+
+// Proyección a píxeles con una cámara dada (sin jitter). false si queda detrás.
+bool projectDir(vec3 d, vec3 fwd, vec3 right, vec3 up, float tanHalf, float aspect, out vec2 px) {
+    float z = dot(d, fwd);
+    if (z <= 1e-6) return false;
+    vec2 ndc = vec2(dot(d, right) / (z * tanHalf * aspect), dot(d, up) / (z * tanHalf));
+    px = vec2((ndc.x * 0.5 + 0.5) * float(F.size.x), (0.5 - ndc.y * 0.5) * float(F.size.y));
+    return true;
+}
+
+float depth01(float viewZ) {
+    float n = F.p1.y, f = F.p1.z;
+    return clamp((f / (f - n)) * (1.0 - n / viewZ), 0.0, 1.0);
+}
+
+// ---------------------------------------------------------------- intersecciones
+
+// Esfera unidad en el origen, con la dirección sin normalizar (espacio del objeto).
+// Devuelve la t del rayo original: al transformar el rayo, t no cambia.
+bool unitSphere(vec3 o, vec3 d, out float t) {
+    float len = length(d);
+    vec3 dn = d / len;
+    float b = dot(o, dn);
+    vec3 perp = o - dn * b; // forma estable (Ray Tracing Gems, cap. 7)
+    float disc = 1.0 - dot(perp, perp);
+    t = INF;
+    if (disc < 0.0) return false;
+    float sq = sqrt(disc);
+    t = (-b - sq) / len;
+    if (t < kEps) t = (-b + sq) / len;
+    return t >= kEps;
+}
+
+struct Hit {
+    float t;
+    vec3 pos, n, albedo;
+    float refl, radius;
+    int kind;   // -3 nada, -1 mar/suelo, 0 esfera
+    int obj;    // índice en objs[]
+    vec3 objPos; // punto del impacto en espacio del objeto (para la textura y los motion vectors)
+};
+
+Hit intersectScene(vec3 ro, vec3 rd, float travelled) {
+    Hit h;
+    h.t = INF;
+    h.kind = -3;
+    h.obj = -1;
+    float tw;
+    bool water = intersectWater(ro, rd, INF, travelled, F.sunTime.w, F.p1.x, tw);
+    float tMax = water ? tw : INF;
+
+    // Ray query: el hardware recorre el TLAS y los BLAS. Las cajas de las esferas son
+    // "candidatas": el shader decide si de verdad hay impacto y en qué t.
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q, tlas, gl_RayFlagsNoneEXT, 0xFF, ro, kEps, rd, tMax);
+    float best = tMax;
+    while (rayQueryProceedEXT(q)) {
+        if (rayQueryGetIntersectionTypeEXT(q, false) == gl_RayQueryCandidateIntersectionAABBEXT) {
+            float t;
+            if (unitSphere(rayQueryGetIntersectionObjectRayOriginEXT(q, false),
+                           rayQueryGetIntersectionObjectRayDirectionEXT(q, false), t) &&
+                t < best) {
+                best = t;
+                rayQueryGenerateIntersectionEXT(q, t);
+            }
+        }
+    }
+    if (rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
+        h.t = rayQueryGetIntersectionTEXT(q, true);
+        h.obj = rayQueryGetIntersectionInstanceCustomIndexEXT(q, true);
+        h.pos = ro + rd * h.t;
+        h.objPos = rayQueryGetIntersectionObjectRayOriginEXT(q, true) +
+                   rayQueryGetIntersectionObjectRayDirectionEXT(q, true) * h.t;
+        mat4x3 M = rayQueryGetIntersectionObjectToWorldEXT(q, true);
+        Obj o = objs[h.obj];
+        h.kind = int(o.info.x);
+        h.n = normalize(mat3(M) * h.objPos); // esfera unidad: la normal es el propio punto
+        h.radius = length(M[0]);
+        h.albedo = o.albedoRefl.rgb;
+        h.refl = o.albedoRefl.a;
+    } else if (water) {
+        h.t = tw;
+        h.pos = ro + rd * tw;
+        h.n = vec3(0, 1, 0);
+        h.kind = -1;
+        h.refl = 0.1;
+        h.albedo = vec3(0);
+    }
+    return h;
+}
+
+// Rayo de sombra: basta con el primer impacto, sea cual sea.
+bool inShadow(vec3 p, vec3 L) {
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q, tlas, gl_RayFlagsTerminateOnFirstHitEXT, 0xFF, p, kEps, L, INF);
+    while (rayQueryProceedEXT(q)) {
+        if (rayQueryGetIntersectionTypeEXT(q, false) == gl_RayQueryCandidateIntersectionAABBEXT) {
+            float t;
+            if (unitSphere(rayQueryGetIntersectionObjectRayOriginEXT(q, false),
+                           rayQueryGetIntersectionObjectRayDirectionEXT(q, false), t))
+                rayQueryGenerateIntersectionEXT(q, t);
+        }
+    }
+    return rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+}
+
+// ---------------------------------------------------------------- sombreado
+
+// Agua: normal de las olas (filtrada), Fresnel, color de agua y espuma (como shadeWater()).
+void shadeWater(inout Hit h, vec3 rd, float coneWidth) {
+    float time = F.sunTime.w, amp = F.p1.x;
+    h.n = oceanNormal(h.pos.xz, time, amp, coneWidth);
+    float cosI = clamp(-dot(rd, h.n), 0.0, 1.0);
+    float m = 1.0 - cosI, m2 = m * m;
+    h.refl = 0.02 + 0.98 * m2 * m2 * m;
+    float crest = clamp(oceanHeight(h.pos.xz, time, amp) / (kWaveAmp * amp), -1.0, 1.0);
+    h.albedo = mix(vec3(0.01, 0.05, 0.08), vec3(0.03, 0.16, 0.17), 0.5 + 0.5 * crest);
+    float foam = clamp((crest - 0.72) / 0.25, 0.0, 1.0);
+    foam *= foam;
+    h.albedo = mix(h.albedo, vec3(0.85, 0.9, 0.92), foam * 0.45);
+    h.refl *= 1.0 - foam;
+}
+
+void main() {
+    ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
+    if (pix.x >= F.size.x || pix.y >= F.size.y) return;
+    const vec3 sunDir = F.sunTime.xyz;
+    const float viewDist = F.p0.w;
+
+    vec3 rd = rayDir(vec2(pix) + 0.5 + F.p0.xy);
+    vec3 ro = F.camPos.xyz;
+    vec3 result = vec3(0), throughput = vec3(1);
+    float coneWidth = 0.0, coneSpread = F.p0.z, travelled = 0.0;
+    Hit primary;
+
+    for (int bounce = 0; bounce < kMaxBounces; ++bounce) {
+        Hit h = intersectScene(ro, rd, travelled);
+        if (bounce == 0) primary = h;
+        if (h.kind == -3) {
+            result += throughput * sky(rd, sunDir);
+            break;
+        }
+        coneWidth += coneSpread * h.t;
+        travelled += h.t;
+        if (h.kind == -1) {
+            if (F.p1.x > 0.0) shadeWater(h, rd, coneWidth);
+            else h.albedo = floorAlbedo(h.pos, rd, coneWidth);
+        }
+        // Rayo de sombra (sólo si la cara mira al sol).
+        vec3 p = h.pos + h.n * (h.kind == -1 ? 0.01 : kEps);
+        float ndl = max(0.0, dot(h.n, sunDir));
+        float shadow = (ndl > 0.0 && inShadow(p, sunDir)) ? 0.0 : 1.0;
+        vec3 halfV = normalize(sunDir - rd);
+        float spec = shadow > 0.0 ? pow64(max(0.0, dot(h.n, halfV))) : 0.0;
+        vec3 ambient = h.albedo * vec3(0.18, 0.2, 0.25);
+        vec3 direct = h.albedo * (ndl * shadow * 1.6) + vec3(spec * 0.6);
+        // Niebla hacia el color del cielo.
+        float fog = clamp((h.t - 0.45 * viewDist) / (0.55 * viewDist), 0.0, 1.0);
+        fog *= fog;
+        result += throughput * ((ambient + direct) * ((1.0 - h.refl) * (1.0 - fog)) + sky(rd, sunDir) * fog);
+        throughput *= h.refl * (1.0 - fog);
+        if (h.refl < 0.01) break;
+        if (h.kind >= 0) coneSpread += 2.0 * coneWidth / h.radius; // espejo convexo: el cono se abre
+        ro = p;
+        rd = reflect(rd, h.n);
+    }
+
+    // Color: Reinhard + sRGB, igual que la CPU (DLSS en modo LDR espera [0, 1]).
+    vec3 c = result / (1.0 + result) * 1.6;
+    imageStore(outColor, pix, vec4(toSRGB(c.r), toSRGB(c.g), toSRGB(c.b), 1.0));
+
+    // Profundidad y motion vectors del impacto primario (proyección sin jitter).
+    vec3 d0 = rayDir(vec2(pix) + 0.5 + F.p0.xy);
+    vec2 cur, prev;
+    bool ok;
+    float depth = 1.0;
+    if (primary.kind != -3) {
+        depth = depth01(dot(primary.pos - F.camPos.xyz, F.camFwd.xyz));
+        vec3 prevWorld = primary.pos;
+        if (primary.kind >= 0) { // objeto que se mueve: el mismo punto con la transformación anterior
+            Obj o = objs[primary.obj];
+            vec4 op = vec4(primary.objPos, 1.0);
+            prevWorld = vec3(dot(o.prev0, op), dot(o.prev1, op), dot(o.prev2, op));
+        }
+        ok = projectDir(primary.pos - F.camPos.xyz, F.camFwd.xyz, F.camRight.xyz, F.camUp.xyz, F.camPos.w,
+                        F.camFwd.w, cur) &&
+             projectDir(prevWorld - F.prevPos.xyz, F.prevFwd.xyz, F.prevRight.xyz, F.prevUp.xyz, F.prevPos.w,
+                        F.prevFwd.w, prev);
+    } else {
+        ok = projectDir(d0, F.camFwd.xyz, F.camRight.xyz, F.camUp.xyz, F.camPos.w, F.camFwd.w, cur) &&
+             projectDir(d0, F.prevFwd.xyz, F.prevRight.xyz, F.prevUp.xyz, F.prevPos.w, F.prevFwd.w, prev);
+    }
+    imageStore(outDepth, pix, vec4(depth));
+    imageStore(outMotion, pix, vec4(ok ? prev - cur : vec2(0), 0, 0));
+}

@@ -1,11 +1,31 @@
 # Versión 2: raytracer por GPU (Vulkan ray query + RT cores) con DLSS.
-# Usa las variables que define el CMakeLists.txt de la raíz (DLSS, Vulkan, SDL2).
+# Usa las variables que define el CMakeLists.txt de la raíz (DLSS, Vulkan, SDL2, OpenMP).
+
+# Shaders: GLSL -> SPIR-V con glslangValidator al compilar.
+find_program(GLSLANG glslangValidator REQUIRED)
+set(SHADER_SRC ${CMAKE_CURRENT_SOURCE_DIR}/shaders/raytrace.comp)
+set(SHADER_SPV ${CMAKE_CURRENT_BINARY_DIR}/raytrace.spv)
+add_custom_command(
+  OUTPUT ${SHADER_SPV}
+  COMMAND ${GLSLANG} --target-env vulkan1.2 -V ${SHADER_SRC} -o ${SHADER_SPV}
+  DEPENDS ${SHADER_SRC} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common.glsl
+  COMMENT "Compilando shaders")
+add_custom_target(gpu_shaders DEPENDS ${SHADER_SPV})
 
 add_executable(raytracer_gpu
   src/main.cpp
-  src/vk_context.cpp)
+  src/vk_context.cpp
+  src/accel.cpp
+  src/renderer.cpp
+  # El mundo (escena, cámara, olas, mallas) es el mismo que el de la versión CPU.
+  ${CMAKE_SOURCE_DIR}/src/raytracer.cpp
+  ${CMAKE_SOURCE_DIR}/src/mesh.cpp)
+add_dependencies(raytracer_gpu gpu_shaders)
 
-target_include_directories(raytracer_gpu PRIVATE ${VULKAN_INCLUDE} ${DLSS_SDK_DIR}/include ${SDL2_INCLUDE_DIRS})
+target_include_directories(raytracer_gpu PRIVATE ${CMAKE_SOURCE_DIR}/src ${VULKAN_INCLUDE} ${DLSS_SDK_DIR}/include
+                           ${SDL2_INCLUDE_DIRS})
+target_compile_definitions(raytracer_gpu PRIVATE RT_SHADER_PATH="${SHADER_SPV}"
+                           RT_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets")
 target_link_libraries(raytracer_gpu PRIVATE
   ${DLSS_SDK_DIR}/lib/Linux_x86_64/libnvsdk_ngx.a
-  ${VULKAN_LIB} ${SDL2_LIBRARIES} dl pthread)
+  ${VULKAN_LIB} ${SDL2_LIBRARIES} OpenMP::OpenMP_CXX dl pthread)

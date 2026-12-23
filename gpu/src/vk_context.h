@@ -70,6 +70,7 @@ public:
     bool beginFrame(uint32_t& swapIndex);
     void endFrame(uint32_t swapIndex);
     Frame& frame() { return frames[frameSlot]; }
+    int slot() const { return frameSlot; } // hueco (0..kFramesInFlight-1) del fotograma actual
     VkImage swapchainImage(uint32_t i) const { return swapImages[i]; }
     VkExtent2D swapchainExtent() const { return swapExtent; }
     void recreateSwapchain();
