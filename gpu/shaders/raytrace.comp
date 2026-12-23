@@ -50,6 +50,15 @@ layout(set = 0, binding = 10) uniform sampler2DArray textures;
 // Tangente (xyz) y signo de la bitangente (w) de cada esquina: la base del mapa de normales.
 layout(std430, set = 0, binding = 11) readonly buffer CornerTangents { vec4 cornerTangents[]; };
 layout(set = 0, binding = 12) uniform sampler2DArray normalMaps; // lineales, no sRGB
+// ReSTIR: el reservorio de cada píxel. a = (luz elegida, W, M, -), b = (normal, distancia a la
+// cámara) del punto, para saber si el reservorio de un píxel vecino sirve aquí. Se lee el del
+// fotograma anterior y se escribe el de este.
+struct Reservoir {
+    vec4 a;
+    vec4 b;
+};
+layout(std430, set = 0, binding = 13) readonly buffer PrevReservoirs { Reservoir prevRes[]; };
+layout(std430, set = 0, binding = 14) writeonly buffer CurReservoirs { Reservoir curRes[]; };
 
 layout(std140, set = 0, binding = 5) uniform Frame {
     vec4 camPos;    // w = tan(fov/2)
@@ -65,7 +74,8 @@ layout(std140, set = 0, binding = 5) uniform Frame {
     vec4 p1;        // x = amplitud del mar (0 = tablero), y = near, z = far, w = oclusión ambiental (0/1)
     ivec4 size;     // x, y = resolución de render, z = rayos por píxel, w = número de fotograma
     vec4 sunColor;  // rgb = luz del sol (de día) o de la luna (de noche); w = noche (0..1)
-    ivec4 lightInfo;      // x = número de luces puntuales, y = mapas de normales (0/1)
+    ivec4 lightInfo;      // x = número de luces puntuales, y = mapas de normales (0/1),
+                          // z = ReSTIR (0/1), w = hay reservorios del fotograma anterior (0/1)
     vec4 lightPos[16];    // xyz = posición, w = radio de la bombilla
     vec4 lightColor[16];  // rgb = color x intensidad, w = alcance
 } F;
@@ -384,7 +394,29 @@ float maxc(vec3 v) { return max(v.x, max(v.y, v.z)); }
 // oclusión se calcula después, y sólo si su efecto se va a ver.
 // weight: cuánto pesa este punto en el píxel final (el producto de reflectividades del camino,
 // la niebla...). Las luces que no llegarían a notarse se saltan, con su rayo de sombra.
-vec3 lighting(Hit h, vec3 p, vec3 rd, float weight, out vec3 ambient, out vec3 diffuse) {
+// Luz puntual i sobre el punto p, sin sombra: dirección y distancia (hasta la superficie de la
+// bombilla) y lo que aporta en difusa y en brillo. false si no llega (alcance, de espaldas).
+bool pointLight(int i, Hit h, vec3 p, vec3 rd, out vec3 Ld, out float dist, out vec3 dif, out vec3 spec) {
+    Ld = vec3(0); dist = 0.0; dif = vec3(0); spec = vec3(0);
+    if (i < 0 || i >= F.lightInfo.x) return false;
+    vec3 Lv = F.lightPos[i].xyz - p;
+    float d2 = dot(Lv, Lv), range = F.lightColor[i].w;
+    if (d2 > range * range) return false; // demasiado lejos: no aporta (y ahorra el rayo de sombra)
+    float d = sqrt(d2);
+    Ld = Lv / d;
+    float nl = dot(h.n, Ld);
+    if (nl <= 0.0) return false;
+    // Caída con la distancia (1/d²), suavizada a cero en el alcance.
+    float win = 1.0 - d2 / (range * range);
+    vec3 lc = F.lightColor[i].rgb * (win * win / (1.0 + d2));
+    dif = h.albedo * nl * lc;
+    spec = lc * (0.6 * pow64(max(0.0, dot(h.n, normalize(Ld - rd)))));
+    dist = d - F.lightPos[i].w;
+    return true;
+}
+
+// pointLights = false: sin las luces puntuales (las pone ReSTIR, ver restirLights).
+vec3 lighting(Hit h, vec3 p, vec3 rd, float weight, bool pointLights, out vec3 ambient, out vec3 diffuse) {
     ambient = h.albedo * mix(vec3(0.18, 0.2, 0.25), vec3(0.03, 0.035, 0.06), F.sunColor.w);
     diffuse = vec3(0);
     vec3 col = vec3(0);
@@ -394,23 +426,116 @@ vec3 lighting(Hit h, vec3 p, vec3 rd, float weight, out vec3 ambient, out vec3 d
         vec3 c = h.albedo * ndl * F.sunColor.rgb + F.sunColor.rgb * (0.375 * pow64(max(0.0, dot(h.n, normalize(L - rd)))));
         if (maxc(c) * weight > kInvisible && !inShadow(p, L, INF)) col += c;
     }
-    for (int i = 0; i < F.lightInfo.x; ++i) {
-        vec3 Lv = F.lightPos[i].xyz - p;
-        float d2 = dot(Lv, Lv), range = F.lightColor[i].w;
-        if (d2 > range * range) continue; // demasiado lejos: no aporta (y ahorra el rayo de sombra)
-        float d = sqrt(d2);
-        vec3 Ld = Lv / d;
-        float nl = dot(h.n, Ld);
-        if (nl <= 0.0) continue;
-        // Caída con la distancia (1/d²), suavizada a cero en el alcance.
-        float win = 1.0 - d2 / (range * range);
-        vec3 lc = F.lightColor[i].rgb * (win * win / (1.0 + d2));
-        vec3 dif = h.albedo * nl * lc, spec = lc * (0.6 * pow64(max(0.0, dot(h.n, normalize(Ld - rd)))));
-        if (maxc(dif + spec) * weight <= kInvisible || inShadow(p, Ld, d - F.lightPos[i].w)) continue;
+    for (int i = 0; pointLights && i < F.lightInfo.x; ++i) {
+        vec3 Ld, dif, spec;
+        float dist;
+        if (!pointLight(i, h, p, rd, Ld, dist, dif, spec)) continue;
+        if (maxc(dif + spec) * weight <= kInvisible || inShadow(p, Ld, dist)) continue;
         diffuse += dif;
         col += spec;
     }
     return col;
+}
+
+// ---------------------------------------------------------------- ReSTIR (luces puntuales)
+//
+// Con todas las luces, cada píxel lanza un rayo de sombra por luz (7). ReSTIR ("Reservoir-
+// based Spatio-Temporal Importance Resampling", Bitterli et al. 2020) lanza uno solo:
+//
+// La luz SIN sombra de todas las luces se calcula exacta (son sólo cuentas). Lo que se estima
+// con un rayo es la parte que tapa la sombra, y se resta ("variable de control"): donde todas
+// las luces se ven, el resultado es exactamente el de siempre, sin ruido ni siquiera de color
+// (las luces son de colores distintos); el ruido sólo queda dentro de las sombras.
+//
+// 1. Candidatos: se elige UNA luz al azar con probabilidad proporcional a lo que aporta sin
+//    sombra (p̂). W = suma(p̂) / p̂(elegida) es el peso que hace que, en promedio, f(elegida)·W
+//    sea la suma de todas.
+// 2. Reuso: ese "reservorio" (luz elegida, W y M = cuántas muestras resume) se combina con el
+//    que tenía este mismo punto en el fotograma anterior (reproyectado con el movimiento) y
+//    con los de unos píxeles vecinos, si su superficie se parece (normal y distancia). Cada uno
+//    pesa p̂(su luz, aquí) · W · M. Los reservorios se guardan con W = 0 si su luz se veía:
+//    así sólo se reusan luces TAPADAS, y en una sombra los píxeles "aprenden" qué luz la hace.
+// 3. Visibilidad: sólo la luz elegida lanza su rayo de sombra; si está tapada se resta
+//    f(elegida)·W.
+//
+// El reuso usa los reservorios del fotograma anterior (los vecinos de este aún se están
+// calculando), así todo cabe en un solo pase. Es la versión "con sesgo" (no se comprueba la
+// visibilidad de las muestras ajenas desde aquí): en una sombra que se mueve, durante unos
+// fotogramas se nota algo de retraso. M se limita a 20 para que la historia no pese demasiado.
+const float kRestirMaxM = 20.0;
+
+// Píxel (continuo) donde se veía este punto en el fotograma anterior.
+bool previousPixel(Hit h, out vec2 prevPx) {
+    vec3 prevWorld = h.pos;
+    if (h.kind >= 0) { // objeto que se mueve: el mismo punto con la transformación anterior
+        Obj o = objs[h.obj];
+        vec4 op = vec4(h.objPos, 1.0);
+        prevWorld = vec3(dot(o.prev0, op), dot(o.prev1, op), dot(o.prev2, op));
+    }
+    return projectDir(prevWorld - F.prevPos.xyz, F.prevFwd.xyz, F.prevRight.xyz, F.prevUp.xyz, F.prevPos.w,
+                      F.prevFwd.w, prevPx);
+}
+
+void restirLights(Hit h, vec3 p, vec3 rd, float weight, ivec2 pix, inout vec3 diffuse, inout vec3 col) {
+    uint seed = pcg(uint(pix.x) * 0x9e3779b9u + pcg(uint(pix.y) + pcg(uint(F.size.w) + 0x51ed27u)));
+    vec3 Ld, dif, spec;
+    float dist;
+    // 1. Candidatos: todas las luces (son pocas), una elegida con probabilidad ∝ p̂.
+    int y = -1;
+    float wSum = 0.0, pY = 0.0, M = 1.0; // todas las luces juntas cuentan como una muestra
+    vec3 allDif = vec3(0), allSpec = vec3(0); // la luz de todas, sin sombra
+    for (int i = 0; i < F.lightInfo.x; ++i) {
+        if (!pointLight(i, h, p, rd, Ld, dist, dif, spec)) continue;
+        allDif += dif;
+        allSpec += spec;
+        float pi = maxc(dif + spec);
+        wSum += pi;
+        if (rand01(seed) * wSum < pi) { y = i; pY = pi; }
+    }
+    const float camDist = length(h.pos - F.camPos.xyz);
+    // Ninguna luz llega aquí (lejos de la plataforma): no hay nada que estimar ni que reusar.
+    if (wSum * weight <= kInvisible) {
+        curRes[pix.y * F.size.x + pix.x] = Reservoir(vec4(-1, 0, 0, 0), vec4(h.n, camDist));
+        diffuse += allDif;
+        col += allSpec;
+        return;
+    }
+    // 2. Reuso: el mismo punto en el fotograma anterior y 4 vecinos a menos de 12 píxeles.
+    vec2 pp;
+    if (F.lightInfo.w != 0 && previousPixel(h, pp)) {
+        for (int k = 0; k < 5; ++k) {
+            vec2 q = pp;
+            if (k > 0) {
+                float a = 6.2831853 * rand01(seed), r = 12.0 * sqrt(rand01(seed));
+                q += vec2(cos(a), sin(a)) * r;
+            }
+            ivec2 qi = ivec2(floor(q));
+            if (any(lessThan(qi, ivec2(0))) || any(greaterThanEqual(qi, F.size.xy))) continue;
+            Reservoir r = prevRes[qi.y * F.size.x + qi.x];
+            if (r.a.z <= 0.0 || dot(r.b.xyz, h.n) < 0.9 || abs(r.b.w - camDist) > 0.1 * camDist) continue;
+            int li = int(r.a.x);
+            float pq = pointLight(li, h, p, rd, Ld, dist, dif, spec) ? maxc(dif + spec) : 0.0;
+            float mq = min(r.a.z, kRestirMaxM);
+            float wq = pq * r.a.y * mq;
+            wSum += wq;
+            M += mq;
+            if (wq > 0.0 && rand01(seed) * wSum < wq) { y = li; pY = pq; }
+        }
+    }
+    // 3. Un solo rayo de sombra, a la luz elegida: si está tapada, se resta lo que tapa.
+    float W = 0.0;
+    if (y >= 0 && pY > 0.0) {
+        float w = wSum / (M * pY);
+        pointLight(y, h, p, rd, Ld, dist, dif, spec);
+        if (maxc(dif + spec) * w * weight > kInvisible && inShadow(p, Ld, dist)) { // si no se notaría, ni se mira
+            allDif = max(allDif - dif * w, vec3(0));
+            allSpec = max(allSpec - spec * w, vec3(0));
+            W = w; // tapada: que los vecinos la reusen
+        }
+    }
+    diffuse += allDif;
+    col += allSpec;
+    curRes[pix.y * F.size.x + pix.x] = Reservoir(vec4(float(y), W, min(M, kRestirMaxM), 0.0), vec4(h.n, camDist));
 }
 
 // Material de una malla (.mtl o glTF): color, reflectividad y emisión, la textura de color
@@ -505,7 +630,7 @@ vec3 shadeOnce(vec3 ro, vec3 rd, float travelled, float coneWidth, float weight)
     vec3 p = h.pos + h.n * (h.kind == -1 ? 0.01 : kEps);
     float fog = fogAmount(h.t);
     vec3 amb, dif;
-    vec3 c = lighting(h, p, rd, weight * (1.0 - fog), amb, dif) + amb + dif + h.emission;
+    vec3 c = lighting(h, p, rd, weight * (1.0 - fog), true, amb, dif) + amb + dif + h.emission;
     return mix(c, skyColor(rd), fog);
 }
 
@@ -552,7 +677,10 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
         float fog = fogAmount(h.t);
         float weight = maxc(throughput) * (1.0 - h.refl) * (1.0 - fog);
         vec3 amb, dif;
-        vec3 lit = lighting(h, p, rd, weight, amb, dif);
+        // En el primer impacto, con ReSTIR, las luces puntuales con un solo rayo de sombra.
+        bool restir = bounce == 0 && F.lightInfo.z != 0;
+        vec3 lit = lighting(h, p, rd, weight, !restir, amb, dif);
+        if (restir) restirLights(h, p, rd, weight, pix, dif, lit);
         // Oclusión ambiental sólo en el primer impacto (en los reflejos apenas se notaría), y
         // sólo si puede cambiar el píxel: en algo casi negro o tapado por la niebla, no.
         float ao = 1.0;
@@ -579,6 +707,8 @@ void main() {
 
     // 1 rayo por píxel (con el jitter del fotograma) o 4 (supermuestreo, F.size.z = 4).
     const int spp = F.size.z == 4 ? 4 : 1;
+    // Reservorio vacío por si este píxel no llega a tener uno (cielo, niebla...).
+    if (F.lightInfo.z != 0) curRes[pix.y * F.size.x + pix.x] = Reservoir(vec4(-1, 0, 0, 0), vec4(0));
     vec3 c = vec3(0);
     Hit primary;
     for (int s = 0; s < spp; ++s) {
