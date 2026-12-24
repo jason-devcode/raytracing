@@ -51,6 +51,8 @@ float shellExit(float h0, vec3 d, float h) {
 // Un giro cualquiera, para que dos lecturas de la misma textura no se parezcan.
 const mat3 kTurn = mat3(0.36, 0.48, -0.80, -0.80, 0.60, 0.00, 0.48, 0.64, 0.60);
 
+const mat2 kTurn2 = mat2(0.788, 0.616, -0.616, 0.788);
+
 // Densidad de nube en p (metros, el origen en el suelo bajo la cámara), a t metros del ojo.
 // cheap: sin el detalle fino (para la marcha hacia el sol, que sólo necesita la forma grande).
 //
@@ -71,15 +73,27 @@ float density(vec3 p, float t, bool cheap, out float crease, out float raw) {
     // La base no es un plano perfecto: ondula unas decenas de metros.
     hf -= 0.07 * valueNoise(vec3(q.xz / 640.0, 21.5));
     if (hf <= 0.0) return 0.0;
-    // Dónde hay nube y cuánto crece: corrientes de aire que suben, de varios tamaños.
-    float c = 0.50 * valueNoise(vec3(q.xz / 3100.0, 0.5)) + 0.32 * valueNoise(vec3(q.xz / 1250.0, 7.5)) +
-              0.18 * valueNoise(vec3(q.xz / 520.0, 13.5));
-    float up = smoothstep(0.40, 0.70, c);
+    // Cómo se reparten. Primero, el tiempo de la zona (decenas de km): comarcas casi despejadas y
+    // otras cargadas. Dentro de cada una, grupos de nubes con claros entre ellos, a escalas cada
+    // vez menores y cada una con su giro, para que no caigan en filas. El umbral cambia con la
+    // zona: donde es alto sólo asoman unas pocas y pequeñas.
+    vec2 g = q.xz;
+    float zone = 0.65 * valueNoise(vec3(kTurn2 * g / 23000.0, 61.5)) + 0.35 * valueNoise(vec3(g / 9500.0, 73.5));
+    zone = smoothstep(0.25, 0.65, zone);
+    // De lejos, las nubes pequeñas se apiñan en unos pocos píxeles y parecen ruido: se dejan sólo
+    // los grupos grandes.
+    float distant = smoothstep(9000.0, 38000.0, t);
+    float c = 0.36 * valueNoise(vec3(g / 5300.0, 0.5)) + 0.29 * valueNoise(vec3(kTurn2 * g / 2300.0, 7.5)) +
+              0.21 * mix(valueNoise(vec3(kTurn2 * kTurn2 * g / 1050.0, 13.5)), 0.5, 0.7 * distant) +
+              0.14 * mix(valueNoise(vec3(g / 470.0, 19.5)), 0.5, distant);
+    float edge = mix(0.50, 0.37, zone);
+    float up = smoothstep(edge, edge + 0.26, c);
     if (up <= 0.0) return 0.0;
-    // Base plana (la altura a la que el vapor condensa) y cima que se estrecha: las corrientes
-    // débiles dan nubes bajas y las fuertes, torres.
-    float top = mix(0.22, 1.0, up);
-    float d = up * smoothstep(0.0, 0.06, hf) * (1.0 - smoothstep(0.25 * top, top, hf));
+    // Base plana (la altura a la que el vapor condensa) y cima que se estrecha. La mayoría se
+    // queda baja; sólo crecen torres donde la corriente es fuerte y la zona está cargada.
+    float top = 0.22 + 0.78 * up * sqrt(up) * mix(0.55, 1.0, zone);
+    float d = mix(0.45, 1.0, up) * smoothstep(0.0, 0.10, up) * smoothstep(0.0, 0.05, hf) *
+              (1.0 - smoothstep(0.30 * top, top, hf));
     if (d <= 0.0) return 0.0;
     vec2 big = textureLod(cloudNoise, q / 5200.0, 0.0).rg;
     d -= 0.95 * (1.0 - (0.62 * big.g + 0.38 * big.r) * 1.3);
@@ -95,10 +109,11 @@ float density(vec3 p, float t, bool cheap, out float crease, out float raw) {
                    0.42 * textureLod(cloudNoise, kTurn * a / 1430.0 + 0.11, 0.0).rg;
         mid = clamp((mid - 0.5) * 1.35 + 0.5, 0.0, 1.0); // la mezcla pierde contraste
         float m = mix(mid.g, mid.r, wisps);
+        m = mix(m, 0.55, 0.75 * distant);
         d -= 0.42 * (1.0 - m);
         crease = smoothstep(0.25, 0.80, m);
         // Lo más fino, sólo donde cabe en un píxel (de lejos sería ruido).
-        float near = 1.0 - smoothstep(7000.0, 18000.0, t);
+        float near = 1.0 - smoothstep(4000.0, 13000.0, t);
         if (near > 0.0 && d > 0.0 && d < 0.35) {
             float f = textureLod(cloudNoise, kTurn * a / 187.0 + 0.71, 0.0).g;
             d -= 0.17 * near * (1.0 - f);
@@ -200,17 +215,6 @@ void main() {
                 }
             }
             ++lit;
-            // Dispersión múltiple aproximada: 3 "octavas" con cada vez menos absorción y una
-            // fase menos direccional (la luz que ya rebotó dentro de la nube).
-            vec3 sun = vec3(0.0);
-            float a = 1.0, b = 1.0, g = 1.0;
-            for (int o = 0; o < 3; ++o) {
-                float phase = mix(henyeyGreenstein(cosTheta, 0.65 * g), henyeyGreenstein(cosTheta, -0.25 * g), 0.3);
-                sun += a * exp(-tau * b) * phase;
-                a *= 0.5;
-                b *= 0.4;
-                g *= 0.5;
-            }
             // En la base la luz no depende de los pliegues (con ellos salían manchas) sino de lo
             // que la nube tiene encima: gris donde es gruesa y claro hacia los bordes. Y tiene
             // ondulaciones propias, blandas, de un ruido que no se repite (no es una textura).
@@ -223,8 +227,25 @@ void main() {
                 crease = mix(under, crease, bumps);
                 face = mix(under, facing, bumps);
             }
+            // El claroscuro también se suaviza con la distancia: la luz que se dispersa entre unas
+            // nubes y otras, y en el aire de por medio, rellena las sombras.
+            float distant = smoothstep(7000.0, 40000.0, t);
+            crease = mix(crease, 0.70, 0.75 * distant);
+            face = mix(face, 0.60, 0.75 * distant);
             // La luz del cielo tampoco atraviesa una nube gruesa.
-            float thick = 1.0 - exp(-tau * 0.16);
+            float thick = (1.0 - exp(-tau * 0.16)) * (1.0 - 0.7 * distant);
+            float shade = mix(tau, min(tau, 1.2), 0.7 * distant);
+            // Dispersión múltiple aproximada: 3 "octavas" con cada vez menos absorción y una
+            // fase menos direccional (la luz que ya rebotó dentro de la nube).
+            vec3 sun = vec3(0.0);
+            float a = 1.0, b = 1.0, g = 1.0;
+            for (int o = 0; o < 3; ++o) {
+                float phase = mix(henyeyGreenstein(cosTheta, 0.65 * g), henyeyGreenstein(cosTheta, -0.25 * g), 0.3);
+                sun += a * exp(-shade * b) * phase;
+                a *= 0.5;
+                b *= 0.4;
+                g *= 0.5;
+            }
             // De día se deja margen hasta el blanco: si la parte iluminada lo toca, el relieve
             // desaparece y la nube se ve plana.
             float relief = mix(0.42, 1.0, face) * mix(0.62, 1.0, crease);
@@ -237,9 +258,9 @@ void main() {
             T *= stepT;
         }
         // Lejos, las nubes se desvanecen en la bruma del horizonte (que ya pone el cielo).
-        // Poco a poco, como a través del aire de verdad: a 30 km se ven tres cuartas partes, a 60 km
-        // algo menos de la mitad, y las últimas ya casi no se distinguen del cielo.
-        float haze = 1.0 - exp(-pow(t0 / 66000.0, 1.6)) * smoothstep(135000.0, 100000.0, t0);
+        // Poco a poco, como a través del aire de verdad: a 30 km se ve algo más de la mitad, a 60 km
+        // una cuarta parte, y las últimas ya casi no se distinguen del cielo.
+        float haze = 1.0 - exp(-pow(t0 / 48000.0, 1.4)) * smoothstep(135000.0, 100000.0, t0);
         scattered *= 1.0 - haze;
         T = mix(T, 1.0, haze);
     }

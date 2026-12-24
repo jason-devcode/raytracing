@@ -660,13 +660,19 @@ Sin (izquierda) y con (derecha) iluminación global:
   - Una capa entre 1400 y 3400 m sobre la curvatura de la Tierra (las nubes lejanas convergen
     en el horizonte en vez de estirarse). Llegan hasta donde se verían de verdad: una base a
     1400 m se pierde tras la curvatura a ~133 km, y la bruma las va borrando poco a poco (a 60 km
-    queda algo menos de la mitad).
+    queda una cuarta parte). El detalle, las nubes pequeñas y el claroscuro se apagan con la
+    distancia: apiñados en pocos píxeles parecían ruido.
   - **Forma de coliflor**: la densidad se esculpe con ruido de Worley invertido (la distancia al
     punto más próximo de unos repartidos al azar: esferas apretadas con pliegues entre ellas), de
     1300 m a 10 m. Cada escala le quita un poco a la anterior, y quedan bultos sobre bultos con el
     borde quebrado, como en un cúmulo. Antes era un ruido liso deformado por otro, y las nubes
     parecían de plastilina. El ruido está en una textura 3D de 128³ que se calcula al arrancar
     (`cloud_noise.comp`).
+  - **Reparto**: primero el tiempo de cada zona (decenas de km: unas casi despejadas, otras
+    cargadas) y, dentro, grupos a cuatro escalas, de 5 km a 500 m, cada una con su giro. La
+    mayoría de nubes son pequeñas y bajas; sólo crecen torres donde la zona está cargada. Con una
+    cobertura igual en todas partes salían todas parecidas, a la misma distancia, y de lejos
+    formaban una pared.
   - Base plana (la altura a la que el vapor condensa), con jirones de Perlin en vez de bultos; y
     la altura de la cima según la fuerza de la corriente que sube, de nubes bajas a torres.
   - Los pliegues reciben menos luz del cielo: se marca el relieve también en la parte iluminada.
