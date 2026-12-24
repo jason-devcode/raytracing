@@ -34,6 +34,11 @@ public:
     // Suelta las mallas (con sus materiales y texturas) añadidas después de las primeras n. Así sólo hay
     // en la tarjeta un escenario grande a la vez. También cambian los descriptores.
     void keepFirst(int n);
+    // Los materiales, para retocarlos en vivo: 36 números cada uno, como "struct Material" del shader.
+    int materialCount() const { return int(names.size()); }
+    const std::string& materialName(int i) const { return names[size_t(i)]; }
+    float* materialData(int i) { return allMaterials.data() + size_t(i) * 36; }
+    void materialsChanged(); // tras cambiarlos, a la tarjeta
     int count() const { return int(meshes.size()); }
     const MeshGPU* get(int i) const { return i >= 0 && size_t(i) < meshes.size() ? &meshes[size_t(i)] : nullptr; }
     // Bindings 6..11 del set: normales, UVs, info de triángulos, materiales, todas las texturas
@@ -67,6 +72,7 @@ private:
     // Por material: ver "struct Material" del shader.
     std::vector<float> allNormals, allTangents, allUVs, allTriLod, allMaterials;
     std::vector<int32_t> allTriMat;
+    std::vector<std::string> names; // de cada material
     std::vector<Texture> textures; // la 0 es blanca de 1x1 (rellena los huecos del array)
     std::map<std::pair<size_t, bool>, int> pngIndex; // hash del PNG y srgb -> número de textura
     Buffer cornerNormalBuf, cornerUVBuf, triInfoBuf, materialBuf, cornerTangentBuf;

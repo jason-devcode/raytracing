@@ -210,10 +210,20 @@ bool GpuRenderer::setInterior(int which, const Mesh& mesh, std::string& error) {
     return interiorMesh[which] >= 0;
 }
 
+void GpuRenderer::writeEmitters(float k) {
+    roomLamps = k;
+    auto* out = static_cast<EmitterGPU*>(emitterBuf.mapped);
+    for (int i = 0; i < emitterCount; ++i) {
+        out[i] = roomEmitters[size_t(i)];
+        for (float& c : out[i].color) c *= k;
+    }
+}
+
 void GpuRenderer::useInteriorLights(const SceneLights& l) {
     vkDeviceWaitIdle(vk->device); // el buffer lo puede estar leyendo el fotograma anterior
     emitterCount = int(std::min<size_t>(l.emitters.size(), size_t(kMaxEmitters)));
-    std::memcpy(emitterBuf.mapped, l.emitters.data(), size_t(emitterCount) * sizeof(EmitterGPU));
+    roomEmitters = l.emitters;
+    writeEmitters(1.0f);
     roomSunDir = l.sunDir;
     roomSun = l.sun;
     roomSunRadius = l.sunRadius;
@@ -408,7 +418,7 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     auto* lg = static_cast<LightGPU*>(s.lights.mapped);
     for (int i = 0; i < lightCount; ++i) {
         put(lg[i].pos, lights[size_t(i)].pos, lights[size_t(i)].bulbRadius);
-        put(lg[i].color, lights[size_t(i)].color, lights[size_t(i)].range);
+        put(lg[i].color, lights[size_t(i)].color * in.look.lamps, lights[size_t(i)].range);
     }
     lightgrid::write(lights, lightCount, static_cast<uint32_t*>(s.lightGrid.mapped));
     cpuInstancesMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - c0).count();
@@ -467,11 +477,16 @@ void GpuRenderer::fillFrameUniform(VkCommandBuffer cmd, const FrameInput& in, Sl
     put(u.prevRight, p.right, sunset ? 1.0f : 0.0f); // w = atardecer
     put(u.prevUp, p.up, 0);
     // De noche la luz direccional es la luna: más débil, azulada y desde otro sitio.
-    const Vec3 moonDir = normalize(Vec3(-0.8f, 0.35f, 0.3f));
+    const Vec3 moonDir = in.look.ownSun ? Vec3(std::cos(in.look.sunHeight * 0.01745329f) * std::cos(in.look.sunAzimuth * 0.01745329f), std::sin(in.look.sunHeight * 0.01745329f),
+                                               std::cos(in.look.sunHeight * 0.01745329f) * std::sin(in.look.sunAzimuth * 0.01745329f))
+                                        : normalize(Vec3(-0.8f, 0.35f, 0.3f));
     // El sol a ~59° de altura, desde el sureste: la sombra de cada techo cae casi entera debajo
     // de él (como a mediodía), y el interior de la caseta, abierta al norte, queda a la sombra.
+    const Look& look = in.look;
+    const float az = look.sunAzimuth * 0.01745329f, el = look.sunHeight * 0.01745329f;
+    const Vec3 ownSun(std::cos(el) * std::cos(az), std::sin(el), std::cos(el) * std::sin(az));
     // Al atardecer, a unos 8° del horizonte y por detrás del edificio.
-    const Vec3 sunDir = sunset ? normalize(kSunsetDir) : normalize(Vec3(0.45f, 1.2f, 0.55f));
+    const Vec3 sunDir = look.ownSun ? ownSun : sunset ? normalize(kSunsetDir) : normalize(Vec3(0.45f, 1.2f, 0.55f));
     const Vec3 sunLight = sunset ? Vec3(1.0f, 0.50f, 0.18f) * 4.2f : Vec3(1.0f, 0.93f, 0.82f) * 2.0f;
     put(u.sunTime, in.night ? moonDir : sunDir, in.scene.ocean.time);
     u.skyInfo[1] = float(emitterCount);
@@ -504,10 +519,16 @@ void GpuRenderer::fillFrameUniform(VkCommandBuffer cmd, const FrameInput& in, Sl
     // Sol algo cálido (la luz directa del sol es más amarilla que la del cielo, que es azul) y
     // luna tenue y fría.
     put(u.sunColor, in.night ? Vec3(0.10f, 0.12f, 0.20f) : sunLight, in.night ? 1.0f : 0.0f);
+    for (int i = 0; i < 3; ++i) u.sunColor[i] *= look.sun;
+    put(u.ambient, Vec3(look.bounce, look.bounce, look.bounce), 0);
     if (scenario.interior()) {
-        put(u.sunTime, roomSunDir, in.scene.ocean.time);
-        put(u.sunColor, roomSun, roomSunRadius);
-        put(u.ambient, roomAmbient, 0);
+        put(u.sunTime, look.ownSun ? ownSun : roomSunDir, in.scene.ocean.time);
+        put(u.sunColor, roomSun * look.sun, roomSunRadius);
+        put(u.ambient, roomAmbient * look.bounce, 0);
+        if (look.lamps != roomLamps) {
+            vkDeviceWaitIdle(vk->device);
+            writeEmitters(look.lamps);
+        }
     }
     u.lightInfo[0] = int32_t(std::min<size_t>(lights.size(), kMaxLights));
     u.p0[0] = in.jitterX;
@@ -531,6 +552,7 @@ void GpuRenderer::fillFrameUniform(VkCommandBuffer cmd, const FrameInput& in, Sl
     u.lightInfo[2] = restir ? 1 : 0;
     u.lightInfo[3] = historyFrames > 0 ? 1 : 0;
     ++historyFrames;
+    shownSun = Vec3(u.sunTime[0], u.sunTime[1], u.sunTime[2]);
     std::memcpy(s.ubo.mapped, &u, sizeof u);
 }
 

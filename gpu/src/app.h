@@ -8,6 +8,7 @@
 #include "overlay.h"
 #include "renderer.h"
 #include "taa.h"
+#include "ui.h"
 #include "vk_context.h"
 
 #include <string>
@@ -35,6 +36,8 @@ struct Settings {
     bool ao = true;                  // O: oclusión ambiental (sin GI)
     bool normalMaps = true;          // B: mapas de normales del coche
     bool paused = false;             // P
+    bool panelOpen = true;           // F1: el panel de controles
+    Look look;                       // sus retoques
     bool helpOpen = false;           // H: panel de atajos desplegado
     AaMode aa = AaMode::Dlss;        // Espacio
     DlssMode dlssMode = DlssMode::Performance; // 1..5
@@ -62,6 +65,9 @@ private:
     bool loadInterior(int which); // 0 el garaje, 1 el estudio
     bool loadPavilion();
     void releaseScenes();
+    bool scenarioAvailable(int n) const; // ¿está su modelo en el disco?
+    void buildPanel(bool& reset);         // el panel de controles (panel.cpp)
+    void applyPending(bool& reset);       // lo que pide el panel, entre fotogramas
     void updateHud();                     // el panel de atajos (hud.cpp)
     // Graba y presenta un fotograma: rayos, suavizado y panel.
     bool renderFrame(const FrameInput& in, bool reset);
@@ -75,6 +81,13 @@ private:
     BloomPass bloom;
     Overlay overlay;
     FlyCamera fly;
+    UiLayer ui;
+    int pendingScenario = -1, material = -1;
+    bool pendingResize = false, pendingShot = false;
+    char materialFilter[64] = "";
+    std::string shotMessage;
+    float frameMs[120] = {}, shownFps = 0;
+    int frameMsAt = 0;
     SceneLights interiorLights[2]; // las luces y la cámara del garaje y del estudio
     bool interiorLoaded[2] = {false, false}, pavilionLoaded = false;
     Mesh teapot, centerMesh; // las mallas tienen que vivir mientras se usan (setSceneMesh)

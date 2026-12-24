@@ -33,6 +33,8 @@ public:
     // se activan aparte, al entrar en ella.
     bool setInterior(int which, const Mesh& mesh, std::string& error);
     void useInteriorLights(const SceneLights& lights);
+    Vec3 currentSun() const { return shownSun; } // hacia dónde está el sol (o la luna) en el último fotograma
+    MeshLibrary& meshes() { return meshLib; }
     void destroy();
     void resize(uint32_t renderW, uint32_t renderH);
 
@@ -100,6 +102,10 @@ private:
 
     Buffer emitterBuf; // las luces de área del interior (EmitterGPU); no cambian
     int emitterCount = 0;
+    Vec3 shownSun{0, 1, 0};
+    std::vector<EmitterGPU> roomEmitters; // las del escenario, sin los retoques del panel
+    float roomLamps = 1.0f;
+    void writeEmitters(float k);
     Vec3 roomSunDir{0, 1, 0}, roomSun{0, 0, 0}, roomAmbient{0, 0, 0};
     float roomSunRadius = 0.005f;
 

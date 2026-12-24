@@ -75,7 +75,8 @@ layout(std140, set = 0, binding = 5) uniform Frame {
     vec4 skyInfo;         // x = cuánto de la textura de cielo actual frente a la anterior;
                           // y = número de emisores (interiores);
                           // z, w = segundos de viento desde que se horneó cada una
-    vec4 ambient;         // interiores: lo que aportan los rebotes que no se trazan
+    vec4 ambient;         // interiores: lo que aportan los rebotes que no se trazan; fuera, por cuánto se
+                          // multiplica la luz ambiente (el panel)
 } F;
 
 // Luces puntuales (farolas, farolillos): hasta 1024.
@@ -117,7 +118,7 @@ const uint kMaskSolid = 0x01u;
 // La luz ambiente que llega del cielo: azulada de día, casi nada de noche y malva al atardecer.
 vec3 ambientLight() {
     vec3 day = mix(vec3(0.17, 0.22, 0.32), vec3(0.34, 0.295, 0.34), F.prevRight.w);
-    return mix(day, vec3(0.03, 0.035, 0.06), F.sunColor.w);
+    return mix(day, vec3(0.03, 0.035, 0.06), F.sunColor.w) * F.ambient.rgb;
 }
 
 const int kMaxBounces = 3;

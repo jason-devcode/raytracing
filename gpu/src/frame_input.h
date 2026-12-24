@@ -1,6 +1,7 @@
 // Lo que la aplicación le pasa al renderizador en cada fotograma, y las luces puntuales que
 // pone cada escenario.
 #pragma once
+#include "look.h"
 #include "raytracer.h" // Camera, Scene: el mismo mundo que la versión CPU
 
 struct FrameInput {
@@ -19,6 +20,7 @@ struct FrameInput {
     bool gi = true;               // iluminación global (un rebote difuso) en vez de ambiente + AO
     bool resetHistory = false;    // la imagen anterior no vale (cambio de modo, de escena...)
     int lanterns = 0;             // farolillos flotando en el mar alrededor de la plataforma
+    Look look;                    // retoques del panel
     int frameIndex = 0;           // para que los rayos al azar cambien en cada fotograma
 };
 

@@ -50,6 +50,7 @@ void MeshLibrary::keepFirst(int n) {
     allTriLod.resize(m.triangles);
     allTriMat.resize(m.triangles);
     allMaterials.resize(m.materials * kMaterialFloats);
+    names.resize(m.materials);
     for (auto* v : {&allNormals, &allTangents, &allUVs, &allTriLod}) v->shrink_to_fit(); // también en la RAM
     upload();
 }
@@ -187,6 +188,7 @@ int MeshLibrary::add(const Mesh& mesh, std::string& error) {
                                             m.roughness, m.metallic, float(rough), float(emissive),
                                             emitter ? 1.0f : 0.0f, m.alphaTest ? 1.0f : 0.0f, m.specular, m.decal ? 1.0f : 0.0f};
         allMaterials.insert(allMaterials.end(), mat, mat + kMaterialFloats);
+        names.push_back(m.name.empty() ? "(sin nombre)" : m.name);
     }
     // Por esquina: normal y UV. Por triángulo: material, y cuánto mide su textura respecto a
     // su superficie (para elegir el nivel de mip; ver el shader).
@@ -207,6 +209,11 @@ int MeshLibrary::add(const Mesh& mesh, std::string& error) {
     meshes.push_back(g);
     upload();
     return int(meshes.size()) - 1;
+}
+
+void MeshLibrary::materialsChanged() {
+    vkDeviceWaitIdle(vk->device);
+    vk->upload(materialBuf, allMaterials.data(), allMaterials.size() * 4);
 }
 
 void MeshLibrary::upload() {

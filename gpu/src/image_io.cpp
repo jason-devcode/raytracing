@@ -6,6 +6,8 @@
 #include <cstring>
 #include <vector>
 
+#include <png.h>
+
 // half (float de 16 bits) -> float, para leer la imagen RGBA16F de la GPU.
 static float halfToFloat(uint16_t h) {
     const uint32_t sign = uint32_t(h >> 15) << 31, exp = (h >> 10) & 0x1f, man = h & 0x3ff;
@@ -26,9 +28,8 @@ static float halfToFloat(uint16_t h) {
     return f;
 }
 
-// Copia una imagen RGBA16F (en layout GENERAL) a la CPU y la guarda como PPM de 8 bits.
-// Sólo para el benchmark: espera a que la GPU termine.
-bool saveImagePpm(VkContext& vk, const Image& img, const std::string& path) {
+// Copia una imagen RGBA16F (en layout GENERAL) a la CPU, en RGB de 8 bits. Espera a que la GPU termine.
+static std::vector<uint8_t> readPixels(VkContext& vk, const Image& img) {
     vkDeviceWaitIdle(vk.device);
     const size_t bytes = size_t(img.width) * img.height * 8;
     Buffer buf = vk.createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
@@ -45,22 +46,30 @@ bool saveImagePpm(VkContext& vk, const Image& img, const std::string& path) {
                             VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
     vk.endOneShot(cmd);
     const uint16_t* px = static_cast<const uint16_t*>(buf.mapped);
-    FILE* f = std::fopen(path.c_str(), "wb");
-    if (!f) {
-        vk.destroyBuffer(buf);
-        return false;
-    }
-    std::fprintf(f, "P6\n%u %u\n255\n", img.width, img.height);
-    std::vector<uint8_t> row(size_t(img.width) * 3);
-    for (uint32_t y = 0; y < img.height; ++y) {
-        for (uint32_t x = 0; x < img.width; ++x)
-            for (int c = 0; c < 3; ++c) {
-                float v = halfToFloat(px[(size_t(y) * img.width + x) * 4 + size_t(c)]);
-                row[size_t(x) * 3 + size_t(c)] = uint8_t(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
-            }
-        std::fwrite(row.data(), 1, row.size(), f);
-    }
-    std::fclose(f);
+    std::vector<uint8_t> rgb(size_t(img.width) * img.height * 3);
+    for (size_t i = 0; i < size_t(img.width) * img.height; ++i)
+        for (size_t c = 0; c < 3; ++c)
+            rgb[3 * i + c] = uint8_t(std::lround(std::clamp(halfToFloat(px[4 * i + c]), 0.0f, 1.0f) * 255.0f));
     vk.destroyBuffer(buf);
-    return true;
+    return rgb;
+}
+
+bool saveImagePpm(VkContext& vk, const Image& img, const std::string& path) {
+    const std::vector<uint8_t> rgb = readPixels(vk, img);
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) return false;
+    std::fprintf(f, "P6\n%u %u\n255\n", img.width, img.height);
+    const bool ok = std::fwrite(rgb.data(), 1, rgb.size(), f) == rgb.size();
+    std::fclose(f);
+    return ok;
+}
+
+bool saveImagePng(VkContext& vk, const Image& img, const std::string& path) {
+    const std::vector<uint8_t> rgb = readPixels(vk, img);
+    png_image png{};
+    png.version = PNG_IMAGE_VERSION;
+    png.width = img.width;
+    png.height = img.height;
+    png.format = PNG_FORMAT_RGB;
+    return png_image_write_to_file(&png, path.c_str(), 0, rgb.data(), 0, nullptr) != 0;
 }

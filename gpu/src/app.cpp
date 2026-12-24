@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <iterator>
 
 const char* aaName(AaMode m) {
     switch (m) {
@@ -95,6 +96,7 @@ bool App::init(int argc, char** argv) {
     taa.setInputs(renderer.color(), renderer.motion());
     if (!bloom.init(vk, err)) return fail();
     if (!overlay.init(vk, err)) return fail();
+    if (!ui.init(vk, err)) return fail();
     return true;
 }
 
@@ -117,6 +119,7 @@ void App::handleKey(int k, bool& reset) {
         case SDLK_p: s.paused = !s.paused; return;
         case SDLK_o: s.ao = !s.ao; return;
         case SDLK_b: s.normalMaps = !s.normalMaps; return;
+        case SDLK_F1: s.panelOpen = !s.panelOpen; return;
         case SDLK_h: s.helpOpen = !s.helpOpen; return;
         case SDLK_m: s.sea = !s.sea; break;
         case SDLK_n: s.night = !s.night; break;
@@ -124,14 +127,11 @@ void App::handleKey(int k, bool& reset) {
         case SDLK_g: s.gi = !s.gi; break;
         case SDLK_TAB:
             // Los que usan modelos aparte sólo entran en la rueda si están en el disco.
-            for (int n = s.scenario + 1;; ++n) {
-                n %= kScenarioCount;
-                if (n == 2 && !std::filesystem::exists(s.interiorScene)) continue;
-                if (n == 4 && !std::filesystem::exists(s.studyScene)) continue;
-                if (n == 3 && !std::filesystem::exists(s.pavilionModel)) continue;
-                enterScenario(n);
-                break;
-            }
+            for (int n = s.scenario + 1;; ++n)
+                if (scenarioAvailable(n % kScenarioCount)) {
+                    enterScenario(n % kScenarioCount);
+                    break;
+                }
             break;
         case SDLK_f: s.lanternsOn = !s.lanternsOn; break;
         case SDLK_l:
@@ -263,6 +263,11 @@ void App::enterScenario(int n) {
     }
 }
 
+bool App::scenarioAvailable(int n) const {
+    const std::string* model[kScenarioCount] = {nullptr, nullptr, &cfg.interiorScene, &cfg.pavilionModel, &cfg.studyScene};
+    return !model[n] || std::filesystem::exists(*model[n]);
+}
+
 bool App::renderFrame(const FrameInput& in, bool reset) {
     uint32_t idx;
     if (!vk.beginFrame(idx)) return false;
@@ -276,9 +281,12 @@ bool App::renderFrame(const FrameInput& in, bool reset) {
     } else if (cfg.aa == AaMode::NativeTaa) {
         out = &taa.record(cmd, reset);
     }
-    out = &bloom.record(cmd, vk.slot(), *out, in.scenario == 2 || in.scenario == 4);
+    out = &bloom.record(cmd, vk.slot(), *out, in.scenario == 2 || in.scenario == 4, in.look);
     renderer.markPostProcessDone(cmd);
-    overlay.present(cmd, *out, vk.swapchainImage(idx), vk.swapchainExtent());
+    overlay.present(cmd, *out, vk.swapchainImage(idx), vk.swapchainExtent(),
+                    [this](VkCommandBuffer c, const Image& target) {
+                        if (!cfg.bench) ui.draw(c, target);
+                    });
     vk.endFrame(idx);
     return true;
 }
@@ -299,6 +307,9 @@ int App::run() {
     while (running) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
+            ui.event(e);
+            const bool mouse = e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEWHEEL || e.type == SDL_MOUSEBUTTONDOWN;
+            if ((mouse && ui.wantsMouse()) || (e.type == SDL_KEYDOWN && ui.wantsKeyboard())) continue; // es para el panel
             if (e.type == SDL_QUIT) running = false;
             if (e.type == SDL_MOUSEMOTION && (e.motion.state & SDL_BUTTON_LMASK))
                 fly.look(float(e.motion.xrel), float(e.motion.yrel));
@@ -312,7 +323,11 @@ int App::run() {
         last = now;
         const float simDt = cfg.paused ? 0.0f : std::min(dt, 0.1f);
         t += simDt;
-        fly.update(SDL_GetKeyboardState(nullptr), std::min(dt, 0.1f));
+        frameMs[frameMsAt] = dt * 1000.0f;
+        frameMsAt = (frameMsAt + 1) % int(std::size(frameMs));
+        ui.begin();
+        buildPanel(reset);
+        if (!ui.wantsKeyboard()) fly.update(SDL_GetKeyboardState(nullptr), std::min(dt, 0.1f));
 
         FrameInput in;
         in.camera = fly.toCamera(aspect);
@@ -339,11 +354,16 @@ int App::run() {
         in.lanterns = cfg.lanternsOn ? cfg.lanternCount : 0;
         in.scenario = cfg.scenario;
         in.resetHistory = reset;
+        in.look = cfg.look;
         in.frameIndex = frame++;
 
         updateHud();
-        if (!renderFrame(in, reset)) continue;
+        if (!renderFrame(in, reset)) {
+            ui.discard();
+            continue;
+        }
         reset = false;
+        applyPending(reset);
 
         fpsAccum += dt;
         if (++fpsFrames == 30) {
@@ -354,6 +374,7 @@ int App::run() {
                           cfg.aa == AaMode::Dlss ? dlssModeName(cfg.dlssMode) : aaName(cfg.aa), renderer.width(),
                           renderer.height(), outW, outH, renderer.lastInstanceCount(), fpsFrames / fpsAccum,
                           renderer.gpuTlasMs(), renderer.gpuRaysMs(), renderer.gpuPostMs(), renderer.cpuInstanceMs());
+            shownFps = float(fpsFrames / fpsAccum);
             SDL_SetWindowTitle(vk.window, title);
             std::printf("%s\n", title);
             fpsAccum = 0;
@@ -364,6 +385,7 @@ int App::run() {
 }
 
 void App::destroy() {
+    ui.destroy();
     overlay.destroy();
     bloom.destroy();
     taa.destroy();

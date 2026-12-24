@@ -9,6 +9,7 @@
 #include "compute_pipeline.h"
 #include "vk_context.h"
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -29,7 +30,8 @@ public:
 
     // Lleva src a la imagen de la swapchain (estirándola) y, si el panel está visible, lo pega
     // encima. src debe estar en layout GENERAL y vuelve a quedar en GENERAL.
-    void present(VkCommandBuffer cmd, const Image& src, VkImage swapImage, VkExtent2D extent);
+    void present(VkCommandBuffer cmd, const Image& src, VkImage swapImage, VkExtent2D extent,
+                 const std::function<void(VkCommandBuffer, const Image&)>& extra = {}); // extra: algo más encima
 
 private:
     void rasterize();

@@ -7,7 +7,7 @@
 void App::updateHud() {
     const Settings& s = cfg;
     if (!s.helpOpen) {
-        overlay.setContent("H · ver atajos", {});
+        overlay.setContent("H · atajos    F1 · controles", {});
         return;
     }
     char res[32], tp[16], vd[16];
@@ -33,6 +33,7 @@ void App::updateHud() {
                         {"M", "mar / tablero", s.sea ? "mar" : "tablero"},
                         {"T", "teteras", tp},
                         {"V", "visión", vd},
+                        {"F1", "panel de controles", s.panelOpen ? "sí" : "no"},
                         {"P", "pausa", s.paused ? "sí" : ""},
                         {"Esc", "salir", ""}});
 }

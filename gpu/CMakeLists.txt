@@ -64,6 +64,14 @@ add_executable(raytracer_gpu
   src/dlss_gpu.cpp
   src/taa.cpp
   src/overlay.cpp
+  src/ui.cpp
+  src/panel.cpp
+  ${CMAKE_SOURCE_DIR}/third_party/imgui/imgui.cpp
+  ${CMAKE_SOURCE_DIR}/third_party/imgui/imgui_draw.cpp
+  ${CMAKE_SOURCE_DIR}/third_party/imgui/imgui_tables.cpp
+  ${CMAKE_SOURCE_DIR}/third_party/imgui/imgui_widgets.cpp
+  ${CMAKE_SOURCE_DIR}/third_party/imgui/backends/imgui_impl_sdl2.cpp
+  ${CMAKE_SOURCE_DIR}/third_party/imgui/backends/imgui_impl_vulkan.cpp
   src/tga.cpp
   # El mundo (escena, cámara, olas, mallas) es el mismo que el de la versión CPU.
   ${CMAKE_SOURCE_DIR}/src/raytracer.cpp
@@ -71,7 +79,7 @@ add_executable(raytracer_gpu
   ${CMAKE_SOURCE_DIR}/src/mesh_gltf.cpp)
 add_dependencies(raytracer_gpu gpu_shaders)
 
-target_include_directories(raytracer_gpu PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/third_party/cgltf ${VULKAN_INCLUDE} ${DLSS_SDK_DIR}/include
+target_include_directories(raytracer_gpu PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/third_party/cgltf ${CMAKE_SOURCE_DIR}/third_party/imgui ${VULKAN_INCLUDE} ${DLSS_SDK_DIR}/include
                            ${SDL2_INCLUDE_DIRS})
 target_compile_definitions(raytracer_gpu PRIVATE RT_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}"
                            RT_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets" DLSS_SNIPPET_DIR=L"${DLSS_SNIPPET_DIR}")

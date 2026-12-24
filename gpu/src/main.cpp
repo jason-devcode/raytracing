@@ -12,6 +12,7 @@
 //   N        día / noche          Tab  escenario (mar / valle)
 //   G        iluminación global   R    ReSTIR   F  farolillos   L  red de DLSS   B  mapas de normales
 //   O        oclusión ambiental (RTAO) sí / no
+//   F1       panel de controles (luz, imagen, materiales...)
 //   H        desplegar / plegar el panel de atajos
 //   M  mar / tablero   P  pausa   Esc  salir
 //

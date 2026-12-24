@@ -2,6 +2,7 @@
 // color. Todo lo anterior (raytracer, DLSS, TAA) trabaja con luz lineal sin recortar.
 #pragma once
 #include "compute_pipeline.h"
+#include "look.h"
 #include "vk_context.h"
 
 class BloomPass {
@@ -10,7 +11,7 @@ public:
     void destroy();
     // scene: la imagen ya suavizada, en GENERAL. interior: qué curva de color usar. Devuelve la imagen
     // final en sRGB (en GENERAL).
-    const Image& record(VkCommandBuffer cmd, int slot, const Image& scene, bool interior);
+    const Image& record(VkCommandBuffer cmd, int slot, const Image& scene, bool interior, const Look& look);
     const Image& output() const { return out; }
 
 private:

@@ -272,7 +272,7 @@ cmake -S . -B build && cmake --build build -j8
 
 Teclas: las mismas que la versión CPU (WASD, Q/E, flechas, ratón, 1–5, −/+, M, T, V, P), y además:
 **Espacio** recorre los modos de suavizado (DLSS / nativo / nativo + TAA / nativo + SSAA ×4),
-**Tab** cambia de escenario (mar / valle / interior / pabellón), **N** cambia entre día y noche, **G** la iluminación global, **O** la oclusión ambiental (sin G), **B** los mapas de normales del coche, **L** la red de DLSS (K / M / E), **R** ReSTIR para las sombras, **F** 300 farolillos en el mar (muchas luces) y **H** despliega un panel flotante con todos los atajos y el
+**F1** abre el panel de controles (luz, imagen, calidad, materiales, rendimiento y foto; ver `panel.cpp`), hecho con Dear ImGui. **Tab** cambia de escenario (mar / valle / interior / pabellón), **N** cambia entre día y noche, **G** la iluminación global, **O** la oclusión ambiental (sin G), **B** los mapas de normales del coche, **L** la red de DLSS (K / M / E), **R** ReSTIR para las sombras, **F** 300 farolillos en el mar (muchas luces) y **H** despliega un panel flotante con todos los atajos y el
 estado actual de cada opción. El título de la
 ventana muestra los tiempos de la GPU (TLAS, rayos, DLSS) medidos con timestamp queries.
 
@@ -282,7 +282,9 @@ Arquitectura (ver [Arquitectura del motor GPU](#arquitectura-del-motor-gpu) más
 gpu/src/main.cpp            arranque: App::init / run / destroy
 gpu/src/app.*               opciones (teclas y línea de órdenes) y bucle de fotogramas
 gpu/src/benchmark.cpp       --bench: vistas fijas, tiempos e imágenes de referencia
-gpu/src/hud.cpp             el panel de atajos (tecla H)
+gpu/src/hud.cpp             la lista de atajos (tecla H)
+gpu/src/ui.*, panel.cpp     el panel de controles (F1), con Dear ImGui (third_party/imgui)
+gpu/src/look.h              los retoques de luz e imagen del panel
 gpu/src/renderer.*          un fotograma: escenario -> instancias -> TLAS -> shader de rayos
 gpu/src/scenario*.{h,cpp}   lo que hay en cada escenario (el mar, el valle), tras una interfaz común
 gpu/src/grass_field.*       el pasto de cerca (valle y pabellón)

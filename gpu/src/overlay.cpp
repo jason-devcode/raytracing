@@ -218,14 +218,15 @@ void Overlay::writeDescriptors() {
 
 // ---------------------------------------------------------------- presentación
 
-void Overlay::present(VkCommandBuffer cmd, const Image& src, VkImage swapImage, VkExtent2D extent) {
+void Overlay::present(VkCommandBuffer cmd, const Image& src, VkImage swapImage, VkExtent2D extent,
+                      const std::function<void(VkCommandBuffer, const Image&)>& extra) {
     if (dirty && !pixels.empty()) upload();
     if (target.width != extent.width || target.height != extent.height) {
         vkDeviceWaitIdle(vk->device);
         vk->destroyImage(target);
         target = vk->createImage(extent.width, extent.height, VK_FORMAT_R16G16B16A16_SFLOAT,
                                  VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                                     VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+                                     VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
         writeDescriptors();
     }
     auto blit = [&](VkImage from, int fw, int fh, VkImage to, int tw, int th, VkFilter filter) {
@@ -271,6 +272,8 @@ void Overlay::present(VkCommandBuffer cmd, const Image& src, VkImage swapImage, 
                                 VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                                 VK_ACCESS_TRANSFER_READ_BIT);
     }
+
+    if (extra) extra(cmd, target);
 
     // 3) A la swapchain (mismo tamaño: copia directa) y lista para presentar.
     VkContext::imageBarrier(cmd, swapImage, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,

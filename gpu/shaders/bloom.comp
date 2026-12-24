@@ -17,7 +17,10 @@ layout(set = 0, binding = 1) uniform sampler2D a;
 layout(set = 0, binding = 2) uniform sampler2D b;
 layout(push_constant) uniform Params {
     int mode;
-    int interior; // 1: la curva de color de los interiores
+    int interior; // 1: el resplandor de los interiores, más discreto
+    int blender;  // la curva de color: 1 la de Blender, 0 la ACES
+    // Retoques del panel (look.h):
+    float exposure, contrast, saturation, warmth, glow, vignette;
 } P;
 
 // Lo que se derrama en un halo: sólo lo que brilla de verdad (luces, el sol y sus reflejos), no una pared
@@ -48,8 +51,12 @@ void main() {
         r = imageLoad(dst, px).rgb + kSpread * up(a, uv);
     } else {
         // Con 20 tubos a la vista, un halo como el de una farola velaría todo.
-        vec3 light = max(texelFetch(a, px, 0).rgb, 0.0) + (P.interior != 0 ? 0.25 : 1.0) * kStrength * up(b, uv);
-        r = P.interior != 0 ? blenderFilmic(light) : linearToSRGB(filmic(light));
+        vec3 light = max(texelFetch(a, px, 0).rgb, 0.0) + (P.interior != 0 ? 0.25 : 1.0) * kStrength * P.glow * up(b, uv);
+        vec2 q = (uv - 0.5) * vec2(float(size.x) / float(size.y), 1.0);
+        light *= P.exposure * exp2(vec3(0.35, 0.0, -0.45) * P.warmth) * mix(1.0, 1.0 / pow(1.0 + dot(q, q), 2.0), P.vignette);
+        r = P.blender != 0 ? blenderFilmic(light) : linearToSRGB(filmic(light));
+        r = mix(vec3(dot(r, vec3(0.2126, 0.7152, 0.0722))), r, P.saturation);
+        r = clamp((r - 0.45) * P.contrast + 0.45, 0.0, 1.0);
     }
     imageStore(dst, px, vec4(r, 1.0));
 }

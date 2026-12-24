@@ -13,6 +13,7 @@ struct FlyCamera {
     float yaw = 3.14159265f; // mirando hacia -x, al centro de la plaza
     float pitch = -0.2f;
     float fov = 50.0f; // campo de visión vertical, en grados
+    float speed = 6.0f; // metros por segundo (con Shift, el triple)
     float minY = 1.0f; // no meterse bajo las olas
 
     Vec3 forward() const {
@@ -22,7 +23,7 @@ struct FlyCamera {
 
     // Mueve la cámara según las teclas pulsadas ahora mismo. dt en segundos.
     void update(const Uint8* keys, float dt) {
-        float speed = (keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT]) ? 18.0f : 6.0f;
+        const float speed = (keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT]) ? 3.0f * this->speed : this->speed;
         // Avanzar y desplazarse lateralmente en horizontal, aunque se mire hacia arriba/abajo.
         Vec3 fwd(std::cos(yaw), 0.0f, std::sin(yaw));
         Vec3 right(-std::sin(yaw), 0.0f, std::cos(yaw));
