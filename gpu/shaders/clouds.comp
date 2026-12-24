@@ -230,14 +230,18 @@ void main() {
             float sun = 0.0, a = 1.0, b = 1.0, g = 1.0;
             for (int o = 0; o < 3; ++o) {
                 sun += a * exp(-shade * b) * mix(henyeyGreenstein(cosTheta, 0.70 * g), henyeyGreenstein(cosTheta, -0.25 * g), 0.3);
-                a *= 0.45;
-                b *= 0.35;
+                a *= 0.36;
+                b *= 0.42;
                 g *= 0.5;
             }
             // En lo hondo, difusión: tras decenas de rebotes la luz no cae como exp(-tau) sino como
             // 1 / (1 + 0.75 (1 - g) tau), con g = 0.85 en las gotas de agua. Por eso la base de un
             // cúmulo es gris y no negra, más clara donde la nube es fina.
-            sun += 0.42 / (1.0 + 0.11 * tau);
+            sun += 0.30 / (1.0 + 0.18 * tau);
+            // En los pliegues entre bultos la luz se pierde aunque el sol dé de frente: cuánta nube hay
+            // alrededor, hacia arriba y de lado, dice lo hondo que está el punto.
+            float open = exp(-0.060 * min(above, 14.0) - 0.050 * min(side, 14.0));
+            sun *= mix(1.0, mix(0.50, 1.02, open), 1.0 - night);
             float skyThrough = 1.0 / (1.0 + 0.11 * above * 3.0);
             // Las bases tienen ondulaciones blandas (donde el aire sube más o menos), con un ruido
             // que no se repite, porque ahí una textura se nota. De refilón se aplastan: sólo se
@@ -255,8 +259,13 @@ void main() {
                 }
                 soft = mix(1.0, clamp(0.92 + 1.15 * sum, 0.55, 1.35), base);
             }
-            vec3 light = (P.sunColor.rgb * sun * mix(0.25, 0.60, night) + fromSky * 0.68 * mix(0.10, 1.0, skyThrough) +
+            vec3 light = (P.sunColor.rgb * sun * mix(0.32, 0.60, night) + fromSky * mix(0.44, 0.68, night) * mix(0.10, 1.0, skyThrough) +
                           fromGround + fromHorizon * mix(0.45, 1.0, 1.0 / (1.0 + 0.12 * side))) * soft;
+            // La curva de color aplasta los tonos claros (de 0,6 a 1,2 apenas cambia nada en pantalla), que
+            // es donde está casi toda la nube al sol: se separan un poco antes, como al revelar una foto
+            // de nubes, bajando los medios sin tocar el blanco de las crestas.
+            float lum = dot(light, vec3(0.2126, 0.7152, 0.0722));
+            light *= mix(pow(clamp(lum / 0.95, 0.05, 1.0), 0.32), 1.0, night);
             // Integración que conserva la energía en cada paso.
             float ext = d * kSigma;
             float stepT = exp(-ext * ds);

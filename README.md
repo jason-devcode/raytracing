@@ -696,10 +696,14 @@ Sin (izquierda) y con (derecha) iluminación global:
     la nube para esa cuenta (lo que había antes) las grietas no existían y parecía aerografiada.
   - **Dispersión múltiple** en dos partes: cerca de la superficie, tres octavas con cada vez menos
     absorción y fase de Henyey-Greenstein menos direccional; en lo hondo, difusión: tras decenas
-    de rebotes la luz no cae como exp(-τ) sino como 1 / (1 + 0,11 τ). Por eso la panza de un
+    de rebotes la luz no cae como exp(-τ) sino como 1 / (1 + 0,18 τ). Por eso la panza de un
     cúmulo es gris y no negra, y más clara donde la nube es fina.
   - **Luz del cielo con oclusión**: cuánta nube hay encima (los huecos ven menos cielo) y, por
     debajo, la luz rasante del horizonte, que modela los bultos de la panza.
+  - **Contraste al sol**: con el sol de frente, media nube caía entre 218 y 230 de 255: la luz
+    indirecta rellenaba las sombras y la curva de color aplastaba el resto contra el blanco. Ahora
+    manda el sol, los pliegues hondos reciben menos luz, y los tonos claros se separan antes de la
+    curva, sin tocar el blanco de las crestas.
   - Se rehace poco a poco: una textura nueva cada 60 s, un par de filas por fotograma y a la vez
     que se trazan los rayos (~0,35 ms a 60 fps, la mitad a 120). Al completarse entra fundiéndose
     con la actual durante los 60 s siguientes. El viento no espera: al leer, cada textura se
