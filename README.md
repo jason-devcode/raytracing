@@ -249,7 +249,7 @@ cmake -S . -B build && cmake --build build -j8
 
 Teclas: las mismas que la versión CPU (WASD, Q/E, flechas, ratón, 1–5, −/+, M, T, V, P), y además:
 **Espacio** recorre los modos de suavizado (DLSS / nativo / nativo + TAA / nativo + SSAA ×4),
-**Tab** cambia de escenario (mar / valle), **N** cambia entre día y noche, **G** la iluminación global, **O** la oclusión ambiental (sin G), **B** los mapas de normales del coche, **L** la red de DLSS (K / M / E), **R** ReSTIR para las sombras, **F** 300 farolillos en el mar (muchas luces) y **H** despliega un panel flotante con todos los atajos y el
+**Tab** cambia de escenario (mar / valle / interior), **N** cambia entre día y noche, **G** la iluminación global, **O** la oclusión ambiental (sin G), **B** los mapas de normales del coche, **L** la red de DLSS (K / M / E), **R** ReSTIR para las sombras, **F** 300 farolillos en el mar (muchas luces) y **H** despliega un panel flotante con todos los atajos y el
 estado actual de cada opción. El título de la
 ventana muestra los tiempos de la GPU (TLAS, rayos, DLSS) medidos con timestamp queries.
 
@@ -430,7 +430,7 @@ Izquierda exacto, derecha ReSTIR:
 ## Escenarios (tecla Tab)
 
 Un número de escenario va de la CPU al shader (en el uniform) y cambia el suelo, los objetos,
-las luces y la plataforma del coche. `--escenario valle` arranca en el segundo.
+las luces y la plataforma del coche. `--escenario valle` arranca en el segundo y `--escenario garaje` en el tercero.
 
 - **0, el mar**: lo de siempre, la plataforma de mosaico con pérgolas y caseta entre las
   esferas y teteras del mundo infinito.
@@ -498,6 +498,48 @@ las luces y la plataforma del coche. `--escenario valle` arranca en el segundo.
   (las colinas no tapan el sol: sólo los objetos lo hacen).
 
 ![briznas de pasto de cerca](capturas/gpu_valle_pasto.png)
+
+### El garaje: escenas de interior hechas en Blender
+
+El tercer escenario es una escena de Blender entera: un garaje con un Bugatti, 918.000
+triángulos, 20 tubos fluorescentes y el suelo mojado. No va en el repositorio (el modelo no es
+nuestro); si falta, el programa funciona igual y Tab sólo cambia entre el mar y el valle.
+
+**Exportar una escena** (Blender 4.0, sin ventana), la que sea:
+
+```bash
+blender -b escena.blend --python gpu/tools/export_blend.py -- assets/garaje/garaje.glb --texturas carpeta/ --suelo "wet road.001" 4096
+```
+
+Escribe el `.glb` (geometría con los modificadores aplicados y materiales PBR) y un `.luces` (de
+texto: las luces y la cámara). `--texturas` es donde buscar las que falten, `--max-tex N` limita
+su tamaño (1024) y `--suelo` hornea con Cycles una superficie plana cuyo material sea
+procedural (aquí, los charcos). Con otra ruta: `raytracer_gpu --interior otra.glb`.
+
+Qué se pierde: las mezclas procedurales sin hornear se quedan en una textura o un color medio;
+el relieve ("bump") se ignora salvo en el suelo horneado, que tampoco lo lleva; no hay
+animaciones, partículas, volúmenes ni cielo HDRI. Una escena abierta se vería con el fondo negro.
+Si es grande, conviene ponerle un tope de memoria
+(`systemd-run --user --scope -p MemoryMax=5G blender ...`).
+
+**Cómo se ilumina** (`shaders/rt/interior.glsl`). Todo lo que emite es un cilindro: un tubo lo es
+de verdad; una bombilla, uno muy corto; un panel, uno que sólo emite hacia un lado.
+
+- *Luz difusa*: la integral de una línea que emite tiene fórmula exacta. Se elige una luz al
+  azar (con un peso barato, la potencia entre la distancia al cuadrado), se evalúa la fórmula con
+  esa y un rayo de sombra dice si llega. Se acumula hasta 32 fotogramas con el rebote (GI).
+- *Reflejo en algo rugoso*: qué parte del lóbulo de GGX tapa el tubo. En coordenadas angulares el
+  tubo es una franja recta y la integral también tiene fórmula. El lóbulo es más estrecho a los
+  lados que en vertical cuando se mira de refilón: de ahí las estelas del suelo mojado. Con una
+  gaussiana en vez de GGX salían cortes negros: las colas largas se ven con luces tan brillantes.
+- *Espejos* (rugosidad < 0,08): el rayo reflejado ve la luz directamente.
+- *Recorte por alfa* (grafitis, rejillas): esos triángulos van en un BLAS no opaco y el shader
+  decide en cada impacto, también en las sombras.
+
+Tiempos (`--bench --vista garaje`, 1080p DLSS Performance, RTX 3060 Laptop): 6,9–7,7 ms de GPU por
+fotograma, y ~15–17 ms en nativo. Repartir el reflejo rugoso entre dos fotogramas ahorró ~1 ms, y
+elegir luz con el peso barato, otro tanto. Frente al render de Cycles desde la misma cámara
+(48 muestras, 24 s) el suelo sale algo más oscuro y la lámpara naranja, más amarilla.
 
 ### Óptica: cristales de cuarzo y burbujas de jabón
 
@@ -841,7 +883,9 @@ App::run (app.cpp)                  teclas, cámara -> FrameInput
    semilla, radio, material, malla)` y deja sus luces en `lights`. Si quiere otra distancia
    de bruma, `fogDistance()`.
 2. Su `make…Scenario()` en `scenarios[]` de `GpuRenderer::init`.
-3. Si cambia el suelo o el cielo, el shader lo sabe por `F.camRight.w` (el número de
+3. Si es un interior sin sol ni cielo, `interior()` devuelve `true` y se traza con la otra
+   variante del shader (`raytrace_interior`).
+4. Si cambia el suelo o el cielo, el shader lo sabe por `F.camRight.w` (el número de
    escenario): `isValley()` en `shaders/rt/valley.glsl` es el ejemplo.
 
 Los tipos de objeto y de material (`ObjKind`, `ObjMaterial` en `gpu_types.h`) son los que
@@ -858,6 +902,7 @@ dependencias (cada uno usa sólo lo de los anteriores):
 | `bindings.glsl` | descriptores, structs compartidas con C++ y constantes |
 | `camera.glsl` | rayos primarios, proyección (motion vectors), profundidad |
 | `geometry.glsl` | esfera y caja analíticas, la struct `Hit` |
+| `mesh_textures.glsl` | texturas de las mallas: mip, mapa de normales, recorte por alfa |
 | `valley.glsl` | el terreno del valle (campo de alturas) y el pasto |
 | `optics.glsl` | Fresnel dieléctrico, película fina, cuarzo |
 | `scene.glsl` | `intersectScene()` (TLAS + suelo) y rayos de sombra |
@@ -869,7 +914,14 @@ dependencias (cada uno usa sólo lo de los anteriores):
 | `shade.glsl` | bruma y sombreado de un impacto (reflejos) |
 | `gi.glsl` | un rebote difuso con acumulación temporal |
 | `path.glsl` | el camino de un píxel: rebotes, cristal, refracción, burbujas |
+| `interior.glsl` | interiores: luces de área, materiales físicos y su `tracePath()` |
 | `post.glsl` | exposición, visión nocturna y tonemap |
+
+Se compila dos veces: al aire libre y, con `RT_INTERIOR`, para interiores; ahí `interior.glsl`
+sustituye al cielo, el valle, ReSTIR, los materiales, la GI y el camino. Así ninguno paga lo del otro.
+
+Las texturas de las mallas son un array de descriptores (`textures[256]`), cada una con su
+tamaño; antes eran capas de una sola imagen, reescaladas a la mayor.
 
 CMake recompila los shaders si cambia cualquier `.glsl`.
 
