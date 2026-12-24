@@ -12,8 +12,8 @@
 vec3 srgbToLinear(vec3 c) { return pow(c, vec3(2.2)); }
 vec3 daySky(vec3 rd, vec3 sunDir) {
     // Un cielo despejado de verano: azul profundo en el cenit y muy pálido en el horizonte.
-    const vec3 zenith = vec3(0.004, 0.045, 0.40);   // sRGB ~ (14, 60, 170): azul profundo
-    const vec3 mid = vec3(0.025, 0.17, 0.62);       // sRGB ~ (45, 115, 207), a media altura
+    const vec3 zenith = vec3(0.013, 0.075, 0.33);   // sRGB ~ (31, 77, 156): azul profundo
+    const vec3 mid = vec3(0.050, 0.19, 0.52);        // sRGB ~ (63, 120, 191), a media altura
     const vec3 horizon = vec3(0.38, 0.57, 0.83);    // sRGB ~ (166, 198, 234)
     float up = rd.y;
     vec3 col = up >= 0.0 ? (up < 0.25 ? mix(horizon, mid, pow(up / 0.25, 0.7)) : mix(mid, zenith, pow((up - 0.25) / 0.75, 0.8)))

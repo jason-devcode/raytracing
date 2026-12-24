@@ -44,6 +44,8 @@ private:
     Image img[3];
     static constexpr uint32_t kNoiseSize = 128;
     Image noise; // ruido 3D del que salen las nubes (cloud_noise.comp), calculado al arrancar
+    static constexpr uint32_t kMapSize = 2048;
+    Image map; // dónde hay nubes (cloud_map.comp): uno nuevo para cada cielo
     VkSampler noiseSamp = VK_NULL_HANDLE;
     int prev = 0, cur = 1, next = 2;
     uint32_t row = 0;
@@ -57,6 +59,7 @@ private:
     VkSampler samp = VK_NULL_HANDLE;
     VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
     VkDescriptorPool pool = VK_NULL_HANDLE;
-    VkDescriptorSet sets[4] = {}; // las 3 texturas del cielo y el ruido como salida
-    ComputePipeline pipe;
+    VkDescriptorSet sets[5] = {}; // las salidas: 3 texturas del cielo, el ruido y el mapa
+    void makeMap(VkCommandBuffer cmd, float time);
+    ComputePipeline pipe, mapPipe;
 };

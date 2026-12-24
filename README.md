@@ -276,6 +276,7 @@ gpu/shaders/raytrace.comp   el raytracer: main() e includes de shaders/rt/
 gpu/shaders/rt/*.glsl       sus módulos (cámara, escena, valle, óptica, cielo, luces, ReSTIR, GI...)
 gpu/shaders/clouds.comp     horneado de las nubes
 gpu/shaders/cloud_noise.comp  ruido 3D del que salen sus formas
+gpu/shaders/cloud_map.comp    dónde hay nubes y cuánto crecen
 gpu/shaders/common.glsl, textures.glsl   mar, tablero y texturas (traducidos de la versión CPU)
 ```
 
@@ -669,26 +670,20 @@ Sin (izquierda) y con (derecha) iluminación global:
     parecían de plastilina. El ruido está en una textura 3D de 128³ que se calcula al arrancar
     (`cloud_noise.comp`).
   - **Reparto**: primero el tiempo de cada zona (decenas de km: unas casi despejadas, otras
-    cargadas) y, dentro, grupos a cuatro escalas, de 5 km a 500 m, cada una con su giro. La
-    mayoría de nubes son pequeñas y bajas; sólo crecen torres donde la zona está cargada. Con una
-    cobertura igual en todas partes salían todas parecidas, a la misma distancia, y de lejos
-    formaban una pared.
-  - Base plana (la altura a la que el vapor condensa), con jirones de Perlin en vez de bultos; y
-    la altura de la cima según la fuerza de la corriente que sube, de nubes bajas a torres.
-  - Los pliegues reciben menos luz del cielo: se marca el relieve también en la parte iluminada.
-  - La base se sombrea aparte: gris donde la nube es gruesa, clara hacia los bordes y con
-    ondulaciones blandas de un ruido que no se repite. Con los pliegues salían manchas, y vista de
-    refilón se notaba que la textura 3D se repite cada 890 m; por eso el relieve mediano mezcla
-    dos lecturas giradas, con periodos que no encajan.
+    cargadas) y, dentro, nubes de 2 km a 500 m, compactas y separadas. La base de cada una sube
+    hacia los bordes: la panza es redonda (con la base recta, desde abajo se veían discos planos).
+    Todo eso va en un "mapa del tiempo" visto desde arriba (`cloud_map.comp`), calculado una vez
+    por cielo: hacerlo en cada paso de cada rayo salía mucho más caro.
   - Un velo muy tenue de cirros a 8 km.
-  - Luz: pasos de 10 a 40 m dentro de la nube (y cuatro veces más largos por el aire vacío) y, cada
-    dos, 7 hacia el sol sumando cuánta nube hay por medio (se sombrea a sí misma: base gris, cima
-    blanca). Para esa suma la nube tiene los bordes suaves; con los de verdad las sombras salían a
-    manchas. La primera de las 7 dice además si hacia el sol se sale de la nube o se entra más, que
-    es lo que diría la normal de una superficie: da volumen a la cara iluminada, que se deja por
-    debajo del blanco para que el relieve no se queme. Más la fase de Henyey-Greenstein (la
-    luz la atraviesa sobre todo hacia delante: bordes plateados a contraluz) y una aproximación
-    de la dispersión múltiple (sin ella, las nubes gruesas se verían negras por dentro).
+  - **Sombra propia**: pasos de 7 a 40 m dentro de la nube y, cada dos, 9 hacia el sol con el
+    relieve de verdad, así que cada bulto da sombra al siguiente. Con una versión simplificada de
+    la nube para esa cuenta (lo que había antes) las grietas no existían y parecía aerografiada.
+  - **Dispersión múltiple** en dos partes: cerca de la superficie, tres octavas con cada vez menos
+    absorción y fase de Henyey-Greenstein menos direccional; en lo hondo, difusión: tras decenas
+    de rebotes la luz no cae como exp(-τ) sino como 1 / (1 + 0,11 τ). Por eso la panza de un
+    cúmulo es gris y no negra, y más clara donde la nube es fina.
+  - **Luz del cielo con oclusión**: cuánta nube hay encima (los huecos ven menos cielo) y, por
+    debajo, la luz rasante del horizonte, que modela los bultos de la panza.
   - Se rehace poco a poco: una textura nueva cada 60 s, un par de filas por fotograma y a la vez
     que se trazan los rayos (~0,35 ms a 60 fps, la mitad a 120). Al completarse entra fundiéndose
     con la actual durante los 60 s siguientes. El viento no espera: al leer, cada textura se

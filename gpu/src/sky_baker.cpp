@@ -22,47 +22,56 @@ bool SkyBaker::init(VkContext& ctx, std::string& error) {
     VK_CHECK(vkCreateSampler(vk->device, &sci, nullptr, &noiseSamp));
     noise = vk->createImage(kNoiseSize, kNoiseSize, VK_FORMAT_R16G16B16A16_SFLOAT,
                             VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, kNoiseSize);
-    // Descriptores del horneado: la imagen de salida y el ruido.
-    VkDescriptorSetLayoutBinding b[2] = {
+    map = vk->createImage(kMapSize, kMapSize, VK_FORMAT_R16G16B16A16_SFLOAT,
+                          VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+    // Descriptores del horneado: la imagen de salida, el ruido y el mapa.
+    VkDescriptorSetLayoutBinding b[3] = {
         {0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
-        {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}};
+        {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}};
     VkDescriptorSetLayoutCreateInfo lci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    lci.bindingCount = 2;
+    lci.bindingCount = 3;
     lci.pBindings = b;
     VK_CHECK(vkCreateDescriptorSetLayout(vk->device, &lci, nullptr, &setLayout));
-    VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 4}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4}};
+    VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 5}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 10}};
     VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    pci.maxSets = 4;
+    pci.maxSets = 5;
     pci.poolSizeCount = 2;
     pci.pPoolSizes = ps;
     VK_CHECK(vkCreateDescriptorPool(vk->device, &pci, nullptr, &pool));
-    VkDescriptorSetLayout layouts[4] = {setLayout, setLayout, setLayout, setLayout};
+    VkDescriptorSetLayout layouts[5] = {setLayout, setLayout, setLayout, setLayout, setLayout};
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     ai.descriptorPool = pool;
-    ai.descriptorSetCount = 4;
+    ai.descriptorSetCount = 5;
     ai.pSetLayouts = layouts;
     VK_CHECK(vkAllocateDescriptorSets(vk->device, &ai, sets));
-    for (int i = 0; i < 4; ++i) {
-        const VkDescriptorImageInfo out{VK_NULL_HANDLE, i < 3 ? img[i].view : noise.view, VK_IMAGE_LAYOUT_GENERAL};
+    for (int i = 0; i < 5; ++i) {
+        const VkDescriptorImageInfo out{VK_NULL_HANDLE, i < 3 ? img[i].view : i == 3 ? noise.view : map.view, VK_IMAGE_LAYOUT_GENERAL};
         const VkDescriptorImageInfo in{noiseSamp, noise.view, VK_IMAGE_LAYOUT_GENERAL};
-        VkWriteDescriptorSet w[2]{};
-        for (uint32_t k = 0; k < 2; ++k) {
+        const VkDescriptorImageInfo mapIn{samp, map.view, VK_IMAGE_LAYOUT_GENERAL};
+        VkWriteDescriptorSet w[3]{};
+        for (uint32_t k = 0; k < 3; ++k) {
             w[k].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             w[k].dstSet = sets[i];
             w[k].dstBinding = k;
             w[k].descriptorCount = 1;
             w[k].descriptorType = b[k].descriptorType;
-            w[k].pImageInfo = k == 0 ? &out : &in;
+            w[k].pImageInfo = k == 0 ? &out : k == 1 ? &in : &mapIn;
         }
-        vkUpdateDescriptorSets(vk->device, 2, w, 0, nullptr);
+        vkUpdateDescriptorSets(vk->device, 3, w, 0, nullptr);
     }
     if (!pipe.create(vk->device, "clouds", setLayout, 48, error)) return false;
+
+    if (!mapPipe.create(vk->device, "cloud_map", setLayout, 48, error)) return false;
 
     // El ruido, una sola vez.
     ComputePipeline noisePipe;
     if (!noisePipe.create(vk->device, "cloud_noise", setLayout, 0, error)) return false;
     cmd = vk->beginOneShot();
     VkContext::imageBarrier(cmd, noise.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+                            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                            VK_ACCESS_SHADER_WRITE_BIT);
+    VkContext::imageBarrier(cmd, map.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
                             VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                             VK_ACCESS_SHADER_WRITE_BIT);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, noisePipe.pipeline);
@@ -74,6 +83,20 @@ bool SkyBaker::init(VkContext& ctx, std::string& error) {
     vk->endOneShot(cmd);
     noisePipe.destroy(vk->device);
     return true;
+}
+
+void SkyBaker::makeMap(VkCommandBuffer cmd, float time) {
+    const float pc[12] = {0, 0, 0, 0, 0, 0, 0, time};
+    auto barrier = [&](VkAccessFlags from, VkAccessFlags to) {
+        VkContext::imageBarrier(cmd, map.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, from, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, to);
+    };
+    barrier(VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_SHADER_WRITE_BIT); // que nadie lea ya el anterior
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, mapPipe.pipeline);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, mapPipe.layout, 0, 1, &sets[4], 0, nullptr);
+    vkCmdPushConstants(cmd, mapPipe.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, pc);
+    vkCmdDispatch(cmd, kMapSize / 8, kMapSize / 8, 1);
+    barrier(VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
 }
 
 void SkyBaker::dispatchRows(VkCommandBuffer cmd, int target, uint32_t row0, uint32_t rows, uint32_t block) {
@@ -106,6 +129,7 @@ void SkyBaker::update(VkCommandBuffer cmd, const Vec3& sunDir, const Vec3& sunCo
         blendNow = 1.0f;
         draft = true;
         fade = 0;
+        makeMap(cmd, time);
         dispatchRows(cmd, cur, 0, kH / kDraftBlock, kDraftBlock);
         VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
         mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
@@ -136,11 +160,14 @@ void SkyBaker::bakeRows(VkCommandBuffer cmd) {
     // Se hornea para dentro de dos periodos: uno en calcularse y otro en aparecer del todo. Así
     // se usa entre un periodo antes y uno después de su instante.
     // (El que sustituye a un provisional se ve enseguida: para dentro de medio.)
-    if (row == 0) bakedAt[next] = now + (draft ? 0.5f : 2.0f) * kPeriod;
     if (draft) rowsDue = float(kFastRows);
     const uint32_t rows = std::min(uint32_t(rowsDue), kH - row);
     if (!rows) return;
     rowsDue -= float(rows);
+    if (row == 0) {
+        bakedAt[next] = now + (draft ? 0.5f : 2.0f) * kPeriod;
+        makeMap(cmd, bakedAt[next]);
+    }
     dispatchRows(cmd, next, row, rows);
     row += rows;
 }
@@ -149,6 +176,8 @@ void SkyBaker::destroy() {
     if (!vk) return;
     for (Image& im : img) vk->destroyImage(im);
     vk->destroyImage(noise);
+    vk->destroyImage(map);
+    mapPipe.destroy(vk->device);
     vkDestroySampler(vk->device, samp, nullptr);
     vkDestroySampler(vk->device, noiseSamp, nullptr);
     pipe.destroy(vk->device);

@@ -1,0 +1,49 @@
+#version 460
+// El "mapa del tiempo": dónde hay nubes y cuánto crecen, visto desde arriba, hasta 150 km a la
+// redonda. Se calcula una vez por cielo (clouds.comp lo consulta cientos de veces por texel; con
+// las 10 capas de ruido que lleva dentro, hacerlo allí en cada paso era la mitad del coste).
+//
+//   r = fuerza de la corriente que sube (0 = cielo despejado), g = altura de la cima (0..1),
+//   b = cuánto sube la base sobre el fondo de la capa (fracción de su grosor)
+#extension GL_GOOGLE_include_directive : require
+
+#include "common.glsl"
+#include "textures.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, rgba16f) uniform writeonly image2D outMap;
+
+layout(push_constant) uniform Params {
+    vec4 sunDir;
+    vec4 sunColor; // w = tiempo (para el viento)
+    ivec4 rows;
+} P;
+
+const mat2 kTurn2 = mat2(0.788, 0.616, -0.616, 0.788);
+
+void main() {
+    vec2 x = cloudMapPosition((vec2(gl_GlobalInvocationID.xy) + 0.5) / vec2(imageSize(outMap)));
+    vec2 g = x + kWind.xz * P.sunColor.w;
+    // Primero, el tiempo de la zona (decenas de km): comarcas casi despejadas y otras cargadas.
+    // Dentro de cada una, grupos de nubes con claros entre ellos, a escalas cada vez menores y
+    // cada una con su giro, para que no caigan en filas. El umbral cambia con la zona: donde es
+    // alto sólo asoman unas pocas y pequeñas.
+    float zone = 0.65 * valueNoise(vec3(kTurn2 * g / 23000.0, 61.5)) + 0.35 * valueNoise(vec3(g / 9500.0, 73.5));
+    zone = smoothstep(0.25, 0.65, zone);
+    // De lejos, las nubes pequeñas se apiñan en unos pocos píxeles y parecen ruido: se dejan sólo
+    // los grupos grandes.
+    float distant = smoothstep(9000.0, 38000.0, length(x));
+    float c = 0.17 * valueNoise(vec3(g / 5300.0, 0.5)) + 0.38 * valueNoise(vec3(kTurn2 * g / 2100.0, 7.5)) +
+              0.31 * mix(valueNoise(vec3(kTurn2 * kTurn2 * g / 1050.0, 13.5)), 0.5, 0.4 * distant) +
+              0.14 * mix(valueNoise(vec3(g / 470.0, 19.5)), 0.5, distant);
+    float edge = mix(0.53, 0.44, zone);
+    float up = smoothstep(edge, edge + 0.20, c);
+    // La mayoría se queda baja; sólo crecen torres donde la corriente es fuerte y la zona está
+    // cargada.
+    float top = 0.30 + 0.70 * up * mix(0.7, 1.0, zone);
+    // La panza es redonda: hacia el borde de cada nube, la base sube. (Con la base recta, desde
+    // abajo cada nube era un disco plano.) Y la altura a la que condensa el vapor cambia algo de una nube a otra (el aire de cada sitio
+    // tiene su humedad) y ondula dentro de cada una. Con todas a la misma formaban un techo.
+    float base = 0.26 * (1.0 - up) * (1.0 - up) + 0.10 * valueNoise(vec3(kTurn2 * g / 3400.0, 41.5)) + 0.06 * valueNoise(vec3(g / 640.0, 21.5));
+    imageStore(outMap, ivec2(gl_GlobalInvocationID.xy), vec4(up, top, base, 0.0));
+}

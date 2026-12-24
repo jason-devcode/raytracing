@@ -141,6 +141,18 @@ vec3 skyDecode(vec2 uv) {
 const float kEarthRadius = 6360e3;
 const vec3 kWind = vec3(7.0, 0.0, 3.0); // m/s: el ruido de las nubes se lee en p + kWind·t
 
+// El mapa del tiempo (cloud_map.comp): cubre 150 km a cada lado con los texels apretados cerca de
+// la cámara (la raíz cuadrada de la distancia): ~30 m a 2 km, ~240 m a 100 km.
+const float kCloudMapRadius = 150000.0;
+vec2 cloudMapCoord(vec2 xz) {
+    vec2 e = xz / kCloudMapRadius;
+    return 0.5 + 0.5 * sign(e) * sqrt(abs(e));
+}
+vec2 cloudMapPosition(vec2 uv) {
+    vec2 s = uv * 2.0 - 1.0;
+    return s * abs(s) * kCloudMapRadius;
+}
+
 float toSRGB(float c) {
     if (!(c > 0.0)) return 0.0; // también descarta NaN
     c = min(c, 1.0);
