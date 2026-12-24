@@ -139,7 +139,7 @@ vec3 skyDecode(vec2 uv) {
     return normalize(vec3(p.x, 1.0 - abs(p.x) - abs(p.y), p.y));
 }
 const float kEarthRadius = 6360e3;
-const vec3 kWind = vec3(4.0, 0.0, 1.7); // m/s: el ruido de las nubes se lee en p + kWind·t
+const vec3 kWind = vec3(2.6, 0.0, 1.1); // m/s: el ruido de las nubes se lee en p + kWind·t
 
 // Dónde está ahora en la textura lo que se ve en la dirección rd, si se horneó hace age segundos
 // (o para dentro de -age): el viento ha movido las nubes. Se busca el punto del rayo a la altura
@@ -152,7 +152,7 @@ vec2 cloudCoord(vec3 rd, float age) {
     return skyEncode(rd * t + kWind * age);
 }
 // El mapa del tiempo (cloud_map.comp): cubre 150 km a cada lado con los texels apretados cerca de
-// la cámara (la raíz cuadrada de la distancia): ~30 m a 2 km, ~240 m a 100 km.
+// la cámara (la raíz cuadrada de la distancia): ~70 m a 2 km, ~480 m a 100 km.
 const float kCloudMapRadius = 150000.0;
 vec2 cloudMapCoord(vec2 xz) {
     vec2 e = xz / kCloudMapRadius;

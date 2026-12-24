@@ -72,8 +72,12 @@ float density(vec3 p, float t, int detail) {
     if (hf <= 0.0 || h >= kTop) return 0.0;
     // El viento sopla más fuerte arriba: las torres se inclinan, unas más que otras.
     vec3 q = p + kWind * P.sunColor.w;
-    vec2 lean = textureLod(cloudNoise, vec3(q.xz / 31000.0, 0.77), 0.0).rg - vec2(0.35, 0.5);
-    vec4 map = textureLod(cloudMap, cloudMapCoord(p.xz - lean * 1.6 * (h - kBottom)), 0.0);
+    vec2 lean = textureLod(cloudNoise, vec3(q.xz / 90000.0, 0.77), 0.0).rg - vec2(0.35, 0.5);
+    // Y el contorno cambia con la altura (cientos de metros, según un ruido 3D). El mapa es plano: tal
+    // cual, cada nube subía recta como cortada con un molde, y de canto se veía una pared.
+    vec2 sway = textureLod(cloudNoise, kTurn * q / 6500.0 + 0.13, 0.0).rg - vec2(0.5, 0.55);
+    sway *= 2200.0 * clamp((h - kBottom) / 700.0, 0.15, 1.0);
+    vec4 map = textureLod(cloudMap, cloudMapCoord(p.xz + sway - lean * 1.6 * (h - kBottom)), 0.0);
     float up = map.r, top = map.g, age = max(map.a, 0.0), giant = max(-map.a, 0.0);
     hf -= map.b; // la altura a la que condensa el vapor aquí
     if (hf <= 0.0 || (giant <= 0.0 && (up <= 0.0 || hf >= top))) return 0.0;
@@ -86,7 +90,9 @@ float density(vec3 p, float t, int detail) {
     }
     float d = -1.0;
     if (up > 0.0 && hf < top) {
-        d = mix(0.45, 1.0, up) * smoothstep(0.0, 0.10, up) * smoothstep(0.0, 0.11, hf) * (1.0 - smoothstep(0.35 * top, top, hf));
+        // Cuanto más arriba, más hacia el centro empieza la nube y más poco a poco: laderas que el ruido
+        // puede tallar. Con el mismo borde a cualquier altura salían paredes rectas.
+        d = mix(0.45, 1.0, up) * smoothstep(0.0, mix(0.10, 0.50, clamp(hf / 1.1, 0.0, 1.0)), up) * smoothstep(0.0, 0.11, hf) * (1.0 - smoothstep(0.35 * top, top, hf));
         vec2 big = textureLod(cloudNoise, q / 5200.0, 0.0).rg;
         d -= 0.95 * (1.0 - (0.62 * big.g + 0.38 * big.r) * 1.3);
     }
@@ -174,29 +180,41 @@ void main() {
         // en unas decenas de metros. Al chocar con una nube en un paso largo se vuelve atrás y se
         // recorre despacio. (Con un número fijo de pasos, hacia el horizonte medían 200 m y cada
         // uno se veía como una lámina: las nubes salían a rayas.)
-        float t = t0 + jitter * 7.0;
-        bool inside = false;
+        float t = t0, tOut = t0; // tOut: el último punto fuera de la nube
+        bool inside = false, wasOut = true;
         int empty = 0, lit = 0;
         float tau = 0.0, above = 0.0, side = 0.0;
         for (int i = 0; i < 900 && T > 0.02 && t < t1; ++i) {
-            float ds = clamp(t * 0.0018, 7.0, 40.0 + 0.0007 * max(t - 20000.0, 0.0));
-            vec3 p = rd * t + vec3(0.0, h0, 0.0);
-            float d = density(p, t, 2);
-            if (!inside) {
-                if (d <= 0.0) {
-                    t += 4.0 * ds;
-                } else {
-                    inside = true;
-                    empty = lit = 0;
-                    t = max(t - 3.0 * ds, t0);
-                }
-                continue;
-            }
-            t += ds;
+            // Fuera, pasos largos; dentro, cortos.
+            float ds = clamp(t * 0.0011, 7.0, 26.0 + 0.0005 * max(t - 20000.0, 0.0));
+            float d = density(rd * t + vec3(0.0, h0, 0.0), t, 2);
             if (d <= 0.0) {
-                if (++empty > 6) inside = false;
+                tOut = t;
+                wasOut = true;
+                if (inside && ++empty > 6) inside = false;
+                t += inside ? ds : clamp(t * 0.0072, 28.0, 160.0 + 0.0028 * max(t - 20000.0, 0.0));
                 continue;
             }
+            if (wasOut) {
+                // Acaba de entrar: se busca por bisección dónde empieza la nube. Si no, cada rayo la
+                // descubre a una profundidad distinta (depende de dónde le caiga el paso), la primera
+                // muestra de luz sale más clara o más oscura, y con zoom se ven curvas de nivel, como
+                // huellas dactilares.
+                float a = tOut, b = t;
+                for (int k = 0; k < 6; ++k) {
+                    float m = 0.5 * (a + b);
+                    if (density(rd * m + vec3(0.0, h0, 0.0), m, 2) > 0.0) b = m;
+                    else a = m;
+                }
+                t = b + jitter * ds;
+                wasOut = false;
+                inside = true;
+                lit = 0;
+                d = density(rd * t + vec3(0.0, h0, 0.0), t, 2);
+            }
+            vec3 p = rd * t + vec3(0.0, h0, 0.0);
+            t += ds;
+            if (d <= 0.0) continue;
             empty = 0;
             float hf = (length(p + vec3(0.0, kRe, 0.0)) - kRe - kBottom) / kUnit;
             // Cuánta nube hay entre este punto y el sol, con pasos cada vez más largos y con el

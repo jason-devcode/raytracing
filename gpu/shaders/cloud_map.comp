@@ -22,10 +22,10 @@ layout(push_constant) uniform Params {
 } P;
 
 // Los gigantes: cúmulos de 6 a 9 km de alto, muy de vez en cuando. Uno como mucho en cada casilla de
-// 24 km, en un sitio al azar. Devuelve un campo suave: 0 en el borde y ~1.2 en el centro. La forma la
+// 24 km, en un sitio al azar. Devuelve un campo suave: 0 en el borde, ~1.2 en el centro y negativo fuera. La forma la
 // esculpe en 3D clouds.comp (dando aquí la altura de cada punto salían peñascos de paredes lisas).
 float giants(vec2 g) {
-    float best = 0.0;
+    float best = -1.0;
     const float cell = 24000.0;
     ivec2 c0 = ivec2(floor(g / cell));
     for (int j = -1; j <= 1; ++j)
@@ -103,6 +103,8 @@ void main() {
     age = clamp(smoothstep(0.34, 0.66, age) + 0.55 * (1.0 - up) * (1.0 - up), 0.0, 1.0) * (1.0 - 0.6 * distant);
     // Y al fondo, algún gigante: en el mismo canal que la edad, en negativo.
     float giant = giants(g);
-    if (giant > 0.0) age = -giant;
+    // Alrededor la edad baja a 0 poco a poco: si saltara en el borde, una nube que lo cruzara sería
+    // maciza a un lado y jirones al otro, cortada por una pared recta.
+    age = giant > 0.0 ? -giant : age * smoothstep(0.0, 0.40, -giant);
     imageStore(outMap, ivec2(gl_GlobalInvocationID.xy), vec4(up, top, base, age));
 }

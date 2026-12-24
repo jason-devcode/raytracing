@@ -47,7 +47,7 @@ int App::runBenchmark() {
                           {"garaje_coche", Vec3(0.3f, 1.05f, -6.6f), -1.10f, -0.07f, true, 0, 2, 38.0f},
                           {"garaje_general", Vec3(-6.0f, 2.2f, 0.0f), -1.05f, -0.03f, true, 0, 2, 55.0f}};
     const AaMode modes[] = {AaMode::Dlss, AaMode::Native};
-    const int warm = 60, measured = 300;
+    const int warm = 150, measured = 300; // 150: que ya haya entrado el cielo definitivo
     if (!cfg.benchDir.empty()) {
         std::error_code ec;
         std::filesystem::create_directories(cfg.benchDir, ec);

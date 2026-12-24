@@ -682,6 +682,8 @@ Sin (izquierda) y con (derecha) iluminación global:
   - **Azar**: los contornos se deforman a dos escalas, el viento inclina las torres y cada nube
     tiene su edad: las que crecen son coliflor nítida y las que se deshacen, hebras retorcidas
     cada vez más translúcidas.
+  - El contorno de cada nube cambia con la altura, según un ruido 3D: el mapa es plano y, tal cual,
+    subían rectas como cortadas con un molde, y de canto se veía una pared.
   - **Gigantes al fondo**: de vez en cuando, a más de 20 km, un cúmulo de 6 a 9 km de alto: un
     racimo de torres que se estrecha hacia arriba, tallado en 3D por bultos de 2 km a 500 m. (Dando
     sólo la altura de cada punto salían peñascos de paredes lisas.)
@@ -691,9 +693,12 @@ Sin (izquierda) y con (derecha) iluminación global:
     los objetos se vuelven transparentes en ese límite. El mar lejano refleja la media de una zona
     de cielo, precalculada por rumbos en cada fotograma (`sea_sky.comp`): en cada píxel caben miles
     de olas, y con un rayo por píxel salía moteado.
-  - **Sombra propia**: pasos de 7 a 40 m dentro de la nube y, cada dos, 9 hacia el sol con el
+  - **Sombra propia**: pasos de 7 a 26 m (algo más, muy lejos) dentro de la nube y, cada dos, 9 hacia el sol con el
     relieve de verdad, así que cada bulto da sombra al siguiente. Con una versión simplificada de
     la nube para esa cuenta (lo que había antes) las grietas no existían y parecía aerografiada.
+  - **Dónde empieza la nube** se busca por bisección. Si no, cada rayo la descubre a una profundidad
+    distinta, la primera muestra de luz sale más clara o más oscura, y con zoom se ven curvas de
+    nivel, como huellas dactilares.
   - **Dispersión múltiple** en dos partes: cerca de la superficie, tres octavas con cada vez menos
     absorción y fase de Henyey-Greenstein menos direccional; en lo hondo, difusión: tras decenas
     de rebotes la luz no cae como exp(-τ) sino como 1 / (1 + 0,18 τ). Por eso la panza de un
@@ -704,15 +709,15 @@ Sin (izquierda) y con (derecha) iluminación global:
     indirecta rellenaba las sombras y la curva de color aplastaba el resto contra el blanco. Ahora
     manda el sol, los pliegues hondos reciben menos luz, y los tonos claros se separan antes de la
     curva, sin tocar el blanco de las crestas.
-  - Se rehace poco a poco: una textura nueva cada 60 s, un par de filas por fotograma y a la vez
+  - Se rehace poco a poco: una textura nueva cada 100 s, un par de filas por fotograma y a la vez
     que se trazan los rayos (~0,35 ms a 60 fps, la mitad a 120). Al completarse entra fundiéndose
-    con la actual durante los 60 s siguientes. El viento no espera: al leer, cada textura se
+    con la actual durante los 100 s siguientes. El viento no espera: al leer, cada textura se
     desplaza lo que han avanzado las nubes desde que se horneó, así que se mueven en cada
     fotograma y las dos que se funden coinciden. Junto al
     cielo se guarda a qué distancia está cada nube, muy a grandes rasgos: una torre a 25 km y una
     nubecita a 5 km no se desplazan lo mismo.
   - Cuando cambia el sol (día / noche) se hornea en ese fotograma un cielo provisional con 1 de
-    cada 16 texels (~50 ms) y el definitivo en el medio segundo siguiente. Entero de una vez
+    cada 64 texels (~35 ms) y el definitivo en el par de segundos siguiente. Entero de una vez
     la imagen se congelaría un momento. (No hacen falta normales para reiluminarla: en una
     nube la luz depende de cuánta nube hay entre cada punto y el sol, no de una superficie.)
   - Antes era de 4096×512 en (acimut, altura): mirando hacia arriba cada texel medía 2 píxeles de
