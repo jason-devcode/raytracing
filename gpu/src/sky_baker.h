@@ -4,7 +4,7 @@
 // calculando, unas filas por fotograma. El viento no espera a que haya una nueva: el raytracer
 // desplaza cada textura según su antigüedad (cloudCoord en rt/sky.glsl). Cuando cambia el sol
 // (día / noche) hace falta un cielo nuevo ya, así que se hornea uno provisional en el mismo
-// fotograma (1 de cada 16 texels, ~15 ms) y enseguida el definitivo, en menos de un segundo:
+// fotograma (1 de cada 16 texels, ~50 ms) y enseguida el definitivo, en menos de un segundo:
 // entero de golpe, la imagen se congelaría un momento.
 #pragma once
 #include "compute_pipeline.h"

@@ -708,7 +708,7 @@ Sin (izquierda) y con (derecha) iluminación global:
     cielo se guarda a qué distancia está cada nube, muy a grandes rasgos: una torre a 25 km y una
     nubecita a 5 km no se desplazan lo mismo.
   - Cuando cambia el sol (día / noche) se hornea en ese fotograma un cielo provisional con 1 de
-    cada 16 texels (~15 ms) y el definitivo en el medio segundo siguiente. Entero de una vez
+    cada 16 texels (~50 ms) y el definitivo en el medio segundo siguiente. Entero de una vez
     la imagen se congelaría un momento. (No hacen falta normales para reiluminarla: en una
     nube la luz depende de cuánta nube hay entre cada punto y el sol, no de una superficie.)
   - Antes era de 4096×512 en (acimut, altura): mirando hacia arriba cada texel medía 2 píxeles de
