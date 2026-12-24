@@ -9,9 +9,12 @@ void shadeWater(inout Hit h, vec3 rd, float coneWidth) {
     float time = F.sunTime.w, amp = F.p1.x;
     h.n = oceanNormal(h.pos.xz, time, amp, coneWidth);
     float cosI = clamp(-dot(rd, h.n), 0.0, 1.0);
+    // De lejos las olas son más finas que un píxel: su media (si no, salen estrías en abanico).
+    float blur = smoothstep(60.0, 350.0, h.t);
+    cosI = mix(cosI, clamp(-rd.y, 0.0, 1.0), blur);
     float m = 1.0 - cosI, m2 = m * m;
     h.refl = 0.02 + 0.98 * m2 * m2 * m;
-    float crest = clamp(oceanHeight(h.pos.xz, time, amp) / (kWaveAmp * amp), -1.0, 1.0);
+    float crest = clamp(oceanHeight(h.pos.xz, time, amp) / (kWaveAmp * amp), -1.0, 1.0) * (1.0 - blur);
     h.albedo = mix(vec3(0.008, 0.035, 0.055), vec3(0.02, 0.10, 0.11), 0.5 + 0.5 * crest); // azul verdoso de mar abierto
     float foam = clamp((crest - 0.72) / 0.25, 0.0, 1.0);
     foam *= foam;

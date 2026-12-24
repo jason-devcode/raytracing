@@ -31,11 +31,20 @@ vec4 readClouds(sampler2D tex, vec2 uv) {
                    textureLod(tex, uv + vec2(h.x, -h.y), 0.0) + textureLod(tex, uv - h, 0.0));
 }
 
+// Como cloudCoord, pero con la distancia de verdad de la nube que se ve en esa dirección: una torre a
+// 25 km y una nubecita a 5 km no se desplazan lo mismo con el viento (si se supone la misma altura
+// para todas, las torres se ven dobles durante el fundido).
+vec2 cloudCoordAt(vec3 rd, float age, sampler2D dist) {
+    vec2 uv = skyEncode(rd);
+    for (int i = 0; i < 2; ++i) uv = skyEncode(rd * textureLod(dist, uv, 0.0).r + kWind * age);
+    return uv;
+}
+
 // Nubes: leídas de las texturas horneadas (la actual y la anterior, fundidas).
 vec4 cloudLayer(vec3 rd) {
     if (rd.y <= 0.0) return vec4(0.0, 0.0, 0.0, 1.0);
-    return mix(readClouds(skyBefore, cloudCoord(rd, F.skyInfo.w)), readClouds(skyNow, cloudCoord(rd, F.skyInfo.z)),
-               F.skyInfo.x);
+    return mix(readClouds(skyBefore, cloudCoordAt(rd, F.skyInfo.w, distBefore)),
+               readClouds(skyNow, cloudCoordAt(rd, F.skyInfo.z, distNow)), F.skyInfo.x);
 }
 
 // El cielo sin nubes (para reflejos débiles en vidrios, donde no se distinguirían).

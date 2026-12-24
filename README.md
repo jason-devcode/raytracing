@@ -682,6 +682,9 @@ Sin (izquierda) y con (derecha) iluminación global:
   - **Azar**: los contornos se deforman a dos escalas, el viento inclina las torres y cada nube
     tiene su edad: las que crecen son coliflor nítida y las que se deshacen, hebras retorcidas
     cada vez más translúcidas.
+  - **Gigantes al fondo**: de vez en cuando, a más de 20 km, un cúmulo de 6 a 9 km de alto: un
+    racimo de torres que se estrecha hacia arriba, tallado en 3D por bultos de 2 km a 500 m. (Dando
+    sólo la altura de cada punto salían peñascos de paredes lisas.)
   - Un velo muy tenue de cirros a 8 km.
   - **El horizonte del mar**: antes todo se fundía con una bruma a 80 m, para disimular que los
     objetos aparecen de golpe, y eso borraba también el horizonte y el pie de las nubes. Ahora sólo
@@ -701,8 +704,9 @@ Sin (izquierda) y con (derecha) iluminación global:
     que se trazan los rayos (~0,35 ms a 60 fps, la mitad a 120). Al completarse entra fundiéndose
     con la actual durante los 60 s siguientes. El viento no espera: al leer, cada textura se
     desplaza lo que han avanzado las nubes desde que se horneó, así que se mueven en cada
-    fotograma y las dos que se funden coinciden. Coinciden exactas a 1700 m de altura; en las
-    cimas, a mitad de fundido, el borde de una nube cercana se ve algo más suave.
+    fotograma y las dos que se funden coinciden. Junto al
+    cielo se guarda a qué distancia está cada nube, muy a grandes rasgos: una torre a 25 km y una
+    nubecita a 5 km no se desplazan lo mismo.
   - Cuando cambia el sol (día / noche) se hornea en ese fotograma un cielo provisional con 1 de
     cada 16 texels (~15 ms) y el definitivo en el medio segundo siguiente. Entero de una vez
     la imagen se congelaría un momento. (No hacen falta normales para reiluminarla: en una

@@ -5,7 +5,8 @@
 //
 //   r = fuerza de la corriente que sube (0 = cielo despejado), g = altura de la cima (en unidades de 2 km),
 //   b = cuánto sube la base sobre el fondo de la capa (fracción de su grosor)
-//   a = edad: 0 = creciendo (coliflor nítida), 1 = deshaciéndose (jirones, humo)
+//   a = edad: 0 = creciendo (coliflor nítida), 1 = deshaciéndose (jirones, humo);
+//       en negativo, el campo de un cúmulo gigante
 #extension GL_GOOGLE_include_directive : require
 
 #include "common.glsl"
@@ -19,6 +20,35 @@ layout(push_constant) uniform Params {
     vec4 sunColor; // w = tiempo (para el viento)
     ivec4 rows;
 } P;
+
+// Los gigantes: cúmulos de 6 a 9 km de alto, muy de vez en cuando. Uno como mucho en cada casilla de
+// 24 km, en un sitio al azar. Devuelve un campo suave: 0 en el borde y ~1.2 en el centro. La forma la
+// esculpe en 3D clouds.comp (dando aquí la altura de cada punto salían peñascos de paredes lisas).
+float giants(vec2 g) {
+    float best = 0.0;
+    const float cell = 24000.0;
+    ivec2 c0 = ivec2(floor(g / cell));
+    for (int j = -1; j <= 1; ++j)
+        for (int i = -1; i <= 1; ++i) {
+            ivec3 c = ivec3(c0 + ivec2(i, j), 211);
+            if (hash3(c) > 0.42) continue; // en las demás, ninguno
+            vec2 at = (vec2(c.xy) + 0.2 + 0.6 * vec2(hash3(c + ivec3(0, 0, 1)), hash3(c + ivec3(0, 0, 2)))) * cell;
+            // Sólo al fondo: de cerca taparía medio cielo. Se mira dónde está su centro, no cada punto
+            // (si no, la distancia lo cortaría como un muro).
+            float shown = smoothstep(19000.0, 26000.0, length(at - kWind.xz * P.sunColor.w));
+            if (shown <= 0.0) continue;
+            // Un racimo: la torre mayor y otras alrededor, más bajas cuanto más lejos.
+            float strength = mix(1.05, 1.35, hash3(c + ivec3(0, 0, 4))) * shown;
+            for (int k = 0; k < 6; ++k) {
+                ivec3 ck = c + ivec3(0, 0, 10 + 4 * k);
+                float a = 6.2831853 * (hash3(ck) + float(k) * 0.381966), away = k == 0 ? 0.0 : mix(2000.0, 5500.0, hash3(ck + ivec3(0, 0, 1)));
+                float tall = k == 0 ? 1.0 : mix(0.95, 0.55, away / 5500.0);
+                float r = length(g - at - away * vec2(cos(a), sin(a))) / (k == 0 ? 6200.0 : 4600.0);
+                best = max(best, strength * tall * (1.0 - r));
+            }
+        }
+    return best;
+}
 
 const mat2 kTurn2 = mat2(0.788, 0.616, -0.616, 0.788);
 
@@ -59,11 +89,11 @@ void main() {
     // depende de lo cerca que se está del centro, salen conos.)
     float tall = 0.6 * valueNoise(vec3(kTurn2 * g / 3100.0, 171.5)) + 0.4 * valueNoise(vec3(g / 900.0, 179.5));
     tall = mix(0.55, 1.20, smoothstep(0.30, 0.70, tall)) * mix(0.75, 1.0, zone);
-    float top = max(0.24 + (tall - 0.24) * sqrt(smoothstep(0.0, 0.45, upBig)), 0.22 + 0.22 * upSmall);
+    float top = max(0.24 + (tall - 0.24) * smoothstep(0.0, 0.65, upBig), 0.22 + 0.22 * upSmall);
     // Las torres más altas (hasta 5 km) se dejan lejos, donde se ven de perfil, de pie unas detrás
     // de otras, cerrando la cúpula. Encima de la cámara taparían medio cielo.
     float towers = smoothstep(0.35, 0.75, valueNoise(vec3(kTurn2 * g / 7000.0, 87.5)));
-    top *= 1.0 + smoothstep(7000.0, 26000.0, length(x)) * smoothstep(0.05, 0.5, upBig) * (0.25 + 0.95 * towers);
+    top *= 1.0 + smoothstep(7000.0, 26000.0, length(x)) * smoothstep(0.25, 0.75, upBig) * (0.25 + 0.95 * towers);
     // La base es casi plana: la altura a la que condensa el vapor, que cambia poco a poco de un
     // sitio a otro (el aire de cada uno tiene su humedad). Sólo sube en el mismo borde de la nube;
     // si sube desde el centro, por debajo se ven festones, como bolsas colgando.
@@ -71,5 +101,8 @@ void main() {
     // Cada nube está en un momento de su vida, y las partes finas van siempre más adelantadas.
     float age = 0.60 * valueNoise(vec3(kTurn2 * g / 3900.0, 151.5)) + 0.40 * valueNoise(vec3(g / 1300.0, 163.5));
     age = clamp(smoothstep(0.34, 0.66, age) + 0.55 * (1.0 - up) * (1.0 - up), 0.0, 1.0) * (1.0 - 0.6 * distant);
+    // Y al fondo, algún gigante: en el mismo canal que la edad, en negativo.
+    float giant = giants(g);
+    if (giant > 0.0) age = -giant;
     imageStore(outMap, ivec2(gl_GlobalInvocationID.xy), vec4(up, top, base, age));
 }

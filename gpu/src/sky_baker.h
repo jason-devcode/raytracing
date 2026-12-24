@@ -26,6 +26,9 @@ public:
     // Lo que lee el raytracer: la textura actual, la anterior y cuánto de la actual mostrar.
     VkImageView currentView() const { return img[cur].view; }
     VkImageView previousView() const { return img[prev].view; }
+    // A qué distancia están las nubes de cada una (para moverlas con el viento).
+    VkImageView currentDistance() const { return dist[cur].view; }
+    VkImageView previousDistance() const { return dist[prev].view; }
     VkSampler sampler() const { return samp; }
     // Lo que refleja el mar lejano, por rumbos (sea_sky.comp).
     VkImageView seaView() const { return sea.view; }
@@ -44,7 +47,7 @@ private:
     static constexpr int kFadeFrames = 30;     // y en cuántos fotogramas aparece
     static constexpr float kPeriod = 60.0f; // segundos en rehacerse
     VkContext* vk = nullptr;
-    Image img[3];
+    Image img[3], dist[3];
     static constexpr uint32_t kNoiseSize = 128;
     Image noise; // ruido 3D del que salen las nubes (cloud_noise.comp), calculado al arrancar
     static constexpr uint32_t kMapSize = 2048;

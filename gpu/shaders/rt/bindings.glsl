@@ -92,6 +92,8 @@ layout(std430, set = 0, binding = 16) readonly buffer LightGrid { uint lightGrid
 // siguiente.
 layout(set = 0, binding = 17) uniform sampler2D skyNow;
 layout(set = 0, binding = 18) uniform sampler2D skyBefore;
+layout(set = 0, binding = 20) uniform sampler2D distNow; // a cuántos metros están las nubes de skyNow
+layout(set = 0, binding = 21) uniform sampler2D distBefore;
 layout(set = 0, binding = 19) uniform sampler2D seaSky; // lo que refleja el mar lejano, por rumbos (sea_sky.comp)
 const int kGridN = 20;
 const float kGridCell = 4.0, kGridOrigin = -40.0;

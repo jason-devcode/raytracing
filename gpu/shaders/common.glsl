@@ -139,7 +139,7 @@ vec3 skyDecode(vec2 uv) {
     return normalize(vec3(p.x, 1.0 - abs(p.x) - abs(p.y), p.y));
 }
 const float kEarthRadius = 6360e3;
-const vec3 kWind = vec3(7.0, 0.0, 3.0); // m/s: el ruido de las nubes se lee en p + kWind·t
+const vec3 kWind = vec3(4.0, 0.0, 1.7); // m/s: el ruido de las nubes se lee en p + kWind·t
 
 // Dónde está ahora en la textura lo que se ve en la dirección rd, si se horneó hace age segundos
 // (o para dentro de -age): el viento ha movido las nubes. Se busca el punto del rayo a la altura

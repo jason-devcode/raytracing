@@ -139,7 +139,7 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
         float far = sea ? smoothstep(25.0, 130.0, h.t) : 0.0;
         if (far > 0.0) {
             h.refl = mix(h.refl, min(h.refl, 0.50), far);
-            h.n = normalize(mix(h.n, vec3(0.0, 1.0, 0.0), 0.95 * far));
+            h.n = normalize(mix(h.n, vec3(0.0, 1.0, 0.0), far));
         }
         float weight = maxc(throughput) * (1.0 - h.refl) * (1.0 - fog);
         vec3 amb, dif;

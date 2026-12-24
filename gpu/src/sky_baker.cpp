@@ -12,6 +12,12 @@ bool SkyBaker::init(VkContext& ctx, std::string& error) {
                                 VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                                 VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
     }
+    for (Image& im : dist) {
+        im = vk->createImage(kW / 64, kH / 64, VK_FORMAT_R32_SFLOAT, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+        VkContext::imageBarrier(cmd, im.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+                                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+    }
     vk->endOneShot(cmd);
     // Muestreo bilineal; el borde de la textura es el horizonte.
     VkSamplerCreateInfo sci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -26,15 +32,16 @@ bool SkyBaker::init(VkContext& ctx, std::string& error) {
                           VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     sea = vk->createImage(256, 1, VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     // Descriptores del horneado: la imagen de salida, el ruido y el mapa.
-    VkDescriptorSetLayoutBinding b[3] = {
+    VkDescriptorSetLayoutBinding b[4] = {
         {0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
-        {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}};
+        {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}}; // distancia de la nube
     VkDescriptorSetLayoutCreateInfo lci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    lci.bindingCount = 3;
+    lci.bindingCount = 4;
     lci.pBindings = b;
     VK_CHECK(vkCreateDescriptorSetLayout(vk->device, &lci, nullptr, &setLayout));
-    VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 14}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 28}};
+    VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 28}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 28}};
     VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pci.maxSets = 14;
     pci.poolSizeCount = 2;
@@ -50,16 +57,17 @@ bool SkyBaker::init(VkContext& ctx, std::string& error) {
         const VkDescriptorImageInfo out{VK_NULL_HANDLE, i < 3 ? img[i].view : i == 3 ? noise.view : map.view, VK_IMAGE_LAYOUT_GENERAL};
         const VkDescriptorImageInfo in{noiseSamp, noise.view, VK_IMAGE_LAYOUT_GENERAL};
         const VkDescriptorImageInfo mapIn{samp, map.view, VK_IMAGE_LAYOUT_GENERAL};
-        VkWriteDescriptorSet w[3]{};
-        for (uint32_t k = 0; k < 3; ++k) {
+        const VkDescriptorImageInfo distOut{VK_NULL_HANDLE, dist[i < 3 ? i : 0].view, VK_IMAGE_LAYOUT_GENERAL};
+        VkWriteDescriptorSet w[4]{};
+        for (uint32_t k = 0; k < 4; ++k) {
             w[k].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             w[k].dstSet = sets[i];
             w[k].dstBinding = k;
             w[k].descriptorCount = 1;
             w[k].descriptorType = b[k].descriptorType;
-            w[k].pImageInfo = k == 0 ? &out : k == 1 ? &in : &mapIn;
+            w[k].pImageInfo = k == 0 ? &out : k == 1 ? &in : k == 2 ? &mapIn : &distOut;
         }
-        vkUpdateDescriptorSets(vk->device, 3, w, 0, nullptr);
+        vkUpdateDescriptorSets(vk->device, 4, w, 0, nullptr);
     }
     // El reflejo del mar: la tira de salida y las dos texturas del cielo, en cada combinación.
     for (int c = 0; c < 3; ++c)
@@ -215,6 +223,7 @@ void SkyBaker::bakeRows(VkCommandBuffer cmd) {
 void SkyBaker::destroy() {
     if (!vk) return;
     for (Image& im : img) vk->destroyImage(im);
+    for (Image& im : dist) vk->destroyImage(im);
     vk->destroyImage(noise);
     vk->destroyImage(map);
     vk->destroyImage(sea);
