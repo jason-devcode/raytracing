@@ -353,7 +353,7 @@ bool App::loadCity() {
         if (!err.empty()) std::fprintf(stderr, "Aviso: %s\n", err.c_str());
         cityLights.sunDir = normalize(Vec3(0.55f, 0.62f, 0.42f));
         cityLights.sun = Vec3(8.0f, 7.3f, 6.3f);
-        cityLights.sunRadius = 0.0047f;
+        cityLights.sunRadius = 0.0030f; // algo menor que el de verdad: con un rayo por píxel, la penumbra entre hojas era puro grano
     }
     if (cityLoaded) renderer.useInteriorLights(cityLights);
     return cityLoaded;
@@ -380,9 +380,9 @@ void App::enterScenario(int n) {
             fly.fov = L.camFov;
         }
     } else if (n == 5) { // en el paseo marítimo, con los hoteles a un lado y las palmeras al otro
-        fly.pos = Vec3(8.2f, 1.75f, 46.0f);
-        fly.yaw = -1.75f;
-        fly.pitch = 0.05f;
+        fly.pos = Vec3(-1.4f, 1.55f, 44.0f);
+        fly.yaw = -1.85f;
+        fly.pitch = 0.0f;
         fly.minY = 0.4f;
         fly.maxY = 600.0f;
         if (static bool first = true; first) { // de fábrica, por la mañana: el sol sale por el mar y da en las fachadas
@@ -437,8 +437,8 @@ bool App::renderFrame(const FrameInput& in, bool reset) {
     }
     Look finish = in.look;
     if (in.scenario == 5 && finish.curve == 0) {
-        finish.curve = 3;
-        finish.exposure += in.night ? 0.35f : 0.95f; // la AgX sale más oscura que la ACES
+        finish.curve = 4;
+        finish.exposure += in.night ? 0.45f : 0.72f; // la AgX sale más oscura que la ACES
     }
     out = &bloom.record(cmd, vk.slot(), *out, in.scenario == 2 || in.scenario == 4 || in.scenario == 5, finish);
     renderer.markPostProcessDone(cmd);

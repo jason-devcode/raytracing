@@ -23,7 +23,7 @@ enum Mat {
     mAwning, mGlass, mBark, mFrond, mFrondDry, mLeaf, mHedge, mPetal, mPole, mPaintWhite, mPaintYellow,
     mNeonPink, mNeonCyan, mNeonAmber, mNeonGreen, mNeonViolet, mNeonWhite, mLamp, mSignal, mCarPaint, mCarGlass, mTyre, mRim, mPlastic, mCarDark, mPlate,
     mOptic, mRearOptic, mBlades,
-    mTileRoof, mMural, mGraffiti, mPoster, mLeafLitter, mPaper, mSign, mNewsBox, mMailBox, mCone,
+    mTileRoof, mMural, mGraffiti, mPoster, mLeafLitter, mPaper, mSign, mSignLight, mNewsBox, mMailBox, mCone,
     mWood, mCanvas, mCanvasWhite, mTile, mBeacon,
     mGroundKerb, mTactile, mGroundRoad, mGroundWalk, mGroundSand, mGroundGrass, mGroundBrick, mGroundRoof, mGroundSea,
     mCount
@@ -94,7 +94,7 @@ std::vector<Mesh::Material> commonMaterials(const std::string& folder) {
     set(mPlate, "matricula", {0.72f, 0.73f, 0.72f}, 0.5f);
     set(mOptic, "optica", {0.82f, 0.84f, 0.86f}, 0.12f, 1);
     set(mRearOptic, "piloto", {0.24f, 0.010f, 0.010f}, 0.10f);
-    set(mBlades, "briznas", {0.085f, 0.125f, 0.032f}, 0.55f, 0, kBlades).leaf = true;
+    set(mBlades, "briznas", {0.12f, 0.125f, 0.040f}, 0.6f, 0, kBlades).leaf = true;
     set(mMural, "mural", {1, 1, 1}, 0.7f, 0, kMural, 0);
     set(mGraffiti, "grafiti", {1, 1, 1}, 0.7f, 0, kMural, 1);
     set(mPoster, "carteles", {1, 1, 1}, 0.6f, 0, kMural, 2);
@@ -103,6 +103,7 @@ std::vector<Mesh::Material> commonMaterials(const std::string& folder) {
     set(mPaper, "papel", {0.70f, 0.69f, 0.65f}, 0.8f);
     set(mNewsBox, "expendedor", {1, 1, 1}, 0.35f, 0, kPaint);
     set(mMailBox, "buzon", {0.025f, 0.06f, 0.20f}, 0.35f);
+    set(mSignLight, "reflectante", {0.85f, 0.42f, 0.03f}, 0.25f);
     set(mCone, "cono", {0.85f, 0.17f, 0.02f}, 0.45f);
     set(mWood, "madera", {0.36f, 0.22f, 0.12f}, 0.65f);
     set(mCanvas, "lona", {0.85f, 0.85f, 0.85f}, 0.85f, 0, kTinted, 6);
@@ -121,7 +122,8 @@ std::vector<Mesh::Material> commonMaterials(const std::string& folder) {
     set(mGroundSea, "mar", {0.004f, 0.03f, 0.035f}, 0.03f, 0, kSea);
     // Las superficies con relieve, que el shader busca por su número (rt/city.glsl). La altura viaja en el hueco de la emisión.
     const char* const kRelief[kCityReliefs] = {"road_damaged_2", "worn_asphalt", "asphalt_07", "brushed_concrete_03", "square_concrete_pavers", "red_brick_pavers", "white_stucco", "white_rough_plaster",
-        "worn_cracked_plaster", "painted_brick", "red_bricks_02", "concrete_block_wall", "clay_roof_tiles_02", "rectangular_facade_tiles_02", "asphalt_02", "square_brick_paving"};
+        "worn_cracked_plaster", "painted_brick", "red_bricks_02", "concrete_block_wall", "clay_roof_tiles_02", "rectangular_facade_tiles_02", "asphalt_02", "square_brick_paving",
+        "gravel_embedded_concrete", "brick_pavement_02", "leafy_grass", "sparse_grass", "concrete_pavement", "coral_fort_wall_01"};
     for (int i = 0; i < kCityReliefs; ++i) {
         Mesh::Material& x = m[size_t(mCount) + size_t(i)];
         x.name = std::string("relieve ") + kRelief[i];
@@ -1193,8 +1195,8 @@ bool buildCityMoulds(const std::string& folder, const std::string& carFile, City
         b.box(Vec3(-0.012f, 2.45f, -0.5f), Vec3(0.012f, 2.68f, 0.5f), mDark);
     });
     code(CityKind::SignalLight, "luz de semaforo", [](MeshBuilder& b) { b.cylinder(Vec3(0, 0, 0), Vec3(0, 0, 0.01f), 0.105f, 0.105f, 16, mSignal, true); });
-    code(CityKind::HeadLight, "faro", [](MeshBuilder& b) { b.box(Vec3(-0.12f, -0.045f, 0), Vec3(0.12f, 0.045f, 0.012f), mSignal); });
-    code(CityKind::TailLight, "piloto", [](MeshBuilder& b) { b.box(Vec3(-0.12f, -0.055f, -0.012f), Vec3(0.12f, 0.055f, 0), mSignal); });
+    code(CityKind::HeadLight, "faro", [](MeshBuilder& b) { b.cylinder(Vec3(-0.05f, 0, 0), Vec3(-0.05f, 0, 0.004f), 0.042f, 0.042f, 16, mSignal, true); b.cylinder(Vec3(0.06f, 0, 0), Vec3(0.06f, 0, 0.004f), 0.030f, 0.030f, 16, mSignal, true); });
+    code(CityKind::TailLight, "piloto", [](MeshBuilder& b) { b.cylinder(Vec3(-0.075f, 0, -0.004f), Vec3(-0.075f, 0, 0), 0.036f, 0.036f, 14, mSignal, true); b.cylinder(Vec3(0.045f, 0, -0.004f), Vec3(0.045f, 0, 0), 0.030f, 0.030f, 14, mSignal, true); });
 
     // El detalle de la acera.
     code(CityKind::Meter, "parquimetro", [](MeshBuilder& b) {
@@ -1276,10 +1278,10 @@ bool buildCityMoulds(const std::string& folder, const std::string& carFile, City
     });
     for (int i = 0; i < 3; ++i) code(CityKind::Litter, "hojas y papeles " + std::to_string(i), [i](MeshBuilder& b) {
         Dice d{0xE8000u + uint32_t(i) * 131u};
-        for (int k = 0; k < 70; ++k) {
-            const float a = d(0, 2 * kPi), r = 1.9f * std::sqrt(d()), s = k < 5 ? d(0.05f, 0.11f) : d(0.02f, 0.05f), t = d(0, 2 * kPi);
+        for (int k = 0; k < 130; ++k) {
+            const float a = d(0, 2 * kPi), r = 1.9f * std::sqrt(d()), s = k < 3 ? d(0.035f, 0.065f) : d(0.012f, 0.028f), t = d(0, 2 * kPi);
             const Vec3 c(r * std::cos(a), d(0.004f, 0.012f), 0.35f * r * std::sin(a)), u(std::cos(t) * s, d(0, 0.35f) * s, std::sin(t) * s), v(-std::sin(t) * s * 0.55f, d(0, 0.3f) * s, std::cos(t) * s * 0.55f);
-            b.quad(c - u - v, c + u - v, c + u + v, c - u + v, k < 5 ? mPaper : mLeafLitter, 0, 0, 1, 1);
+            b.quad(c - u - v, c + u - v, c + u + v, c - u + v, k < 3 ? mPaper : mLeafLitter, 0, 0, 1, 1);
         }
     });
     code(CityKind::Drain, "sumidero", [](MeshBuilder& b) {
@@ -1296,6 +1298,40 @@ bool buildCityMoulds(const std::string& folder, const std::string& carFile, City
             b.panel(Vec3(0.07f, y, -0.26f), X, -Z, 0.40f, 0.14f, mPaintWhite);
             b.triangle(Vec3(0.47f, y, -0.02f), Vec3(1.15f, y, -0.33f), Vec3(0.47f, y, -0.64f), mPaintWhite, uv);
         }
+    });
+
+    // Del reparto americano: eje amarillo, captafaros, stop y el buzón de poste.
+    code(CityKind::YellowLine, "linea amarilla", [](MeshBuilder& b) { b.panel(Vec3(-0.055f, 0.004f, 1.5f), X, -Z, 0.11f, 3.0f, mPaintYellow); });
+    for (int i = 0; i < 2; ++i) code(CityKind::Stud, i ? "captafaro blanco" : "captafaro amarillo", [i](MeshBuilder& b) {
+        const Vec3 a(-0.055f, 0.002f, 0.055f), c(0.055f, 0.002f, 0.055f), d(0.055f, 0.002f, -0.055f), e(-0.055f, 0.002f, -0.055f), up(0, 0.020f, 0);
+        const auto in = [&](const Vec3& p) { return Vec3(p.x * 0.72f, 0.022f, p.z * 0.45f); };
+        const int side = i ? mPaper : mTactile;
+        b.quad(a, c, in(c), in(a), i ? mPaper : mSignLight, 0, 0, 1, 1);
+        b.quad(d, e, in(e), in(d), i ? mPaper : mSignLight, 0, 0, 1, 1);
+        b.quad(c, d, in(d), in(c), side, 0, 0, 1, 1);
+        b.quad(e, a, in(a), in(e), side, 0, 0, 1, 1);
+        b.quad(in(a), in(c), in(d), in(e), side, 0, 0, 1, 1);
+    });
+    code(CityKind::StopSign, "stop", [](MeshBuilder& b) {
+        b.box(Vec3(-0.025f, 0, -0.022f), Vec3(0.025f, 2.95f, 0.0f), mMetal);
+        const float r = 0.40f, y = 2.52f;
+        for (int k = 0; k < 8; ++k) {
+            const float a0 = kPi * (0.125f + 0.25f * float(k)), a1 = a0 + 0.25f * kPi;
+            const auto uvAt = [&](float a, float* q) { q[0] = 1.5f + 0.5f * std::cos(a); q[1] = 0.5f + 0.5f * std::sin(a); };
+            float uv[6] = {1.5f, 0.5f, 0, 0, 0, 0};
+            uvAt(a0, uv + 2);
+            uvAt(a1, uv + 4);
+            const Vec3 p0(r * std::cos(a0), y + r * std::sin(a0), 0.006f), p1(r * std::cos(a1), y + r * std::sin(a1), 0.006f);
+            b.triangle(Vec3(0, y, 0.006f), p0, p1, mSign, uv);
+            const Vec3 q(0, 0, -0.008f);
+            b.triangle(Vec3(0, y, -0.002f), p1 + q, p0 + q, mMetal, uv);
+        }
+    });
+    code(CityKind::MailPost, "buzon de poste", [](MeshBuilder& b) {
+        b.box(Vec3(-0.05f, 0, -0.05f), Vec3(0.05f, 1.02f, 0.05f), mWood);
+        b.box(Vec3(-0.085f, 1.02f, -0.24f), Vec3(0.085f, 1.12f, 0.24f), mNewsBox);
+        b.cylinder(Vec3(0, 1.12f, -0.24f), Vec3(0, 1.12f, 0.24f), 0.085f, 0.085f, 16, mNewsBox, true);
+        b.box(Vec3(0.088f, 1.10f, -0.05f), Vec3(0.096f, 1.26f, -0.03f), mCone);
     });
 
     // Marcas viales, a un par de milímetros del asfalto.
@@ -1378,9 +1414,9 @@ bool buildCityMoulds(const std::string& folder, const std::string& carFile, City
     }
     code(CityKind::GrassPatch, "mata de cesped", [](MeshBuilder& b) {
         Dice d{0xE5000u};
-        for (int k = 0; k < 2600; ++k) {
+        for (int k = 0; k < 3000; ++k) {
             const Vec3 p(d(-0.5f, 0.5f), 0, d(-0.5f, 0.5f));
-            const float a = d(0, 2 * kPi), h = d(0.028f, 0.062f), w = d(0.0022f, 0.0040f), l = d(0, 0.6f) * h, e = d(0, 2 * kPi);
+            const float a = d(0, 2 * kPi), h = d(0.022f, 0.060f) * (d.chance(0.06f) ? 1.9f : 1.0f), w = d(0.0016f, 0.0032f), l = d(0, 0.6f) * h, e = d(0, 2 * kPi);
             const Vec3 side(std::cos(a) * w, 0, std::sin(a) * w), tip = p + Vec3(std::cos(e) * l, h, std::sin(e) * l);
             const float uv[6] = {0, 0, 1, 0, 0.5f, 1};
             b.triangle(p - side, p + side, tip, mBlades, uv);
@@ -1506,6 +1542,64 @@ bool buildCityMoulds(const std::string& folder, const std::string& carFile, City
             m.lampRadius = 0.10f;
         }
     }
+    // Edificios, árboles y objetos reales (tools/modelos_prepara.py).
+    struct Real { std::string name, kind; int often; Mesh mesh; };
+    std::vector<Real> reals;
+    {
+        std::ifstream list(folder + "/listos/lista.txt");
+        for (Real r; list >> r.name >> r.kind >> r.often;) {
+            // Piezas sueltas que no sirven solas: postes de valla, esquinas, trozos de poste.
+            static const std::vector<std::string> kSkip = {"valla_madera_0", "valla_madera_3", "valla_madera_5", "valla_madera_9", "follaje_0", "barreras_0", "local_grafiti"};
+            const auto starts = [&](const char* p) { return r.name.rfind(p, 0) == 0; };
+            if (std::find(kSkip.begin(), kSkip.end(), r.name) != kSkip.end() || (starts("modular_chainlink") && r.name != "modular_chainlink_fence_3") ||
+                (starts("modular_electricity") && r.name.back() > '2')) continue;
+            reals.push_back(r);
+        }
+    }
+#pragma omp parallel for schedule(dynamic)
+    for (int i = 0; i < int(reals.size()); ++i) {
+        std::string e;
+        reals[size_t(i)].mesh.gpuOnly = reals[size_t(i)].mesh.allPbr = true;
+        reals[size_t(i)].mesh.load(folder + "/listos/" + reals[size_t(i)].name + ".glb", e);
+    }
+    static const std::map<std::string, CityKind> kinds = {{"Casa", CityKind::House}, {"Local", CityKind::Shop}, {"Pisos", CityKind::Apartment}, {"Arbol", CityKind::Tree}, {"ArbolFlor", CityKind::FlowerTree},
+        {"Mata", CityKind::Understory}, {"Hierba", CityKind::Weed}, {"Banco", CityKind::Bench}, {"Contenedor", CityKind::Dumpster}, {"Cubo", CityKind::Wheelie}, {"Mesa", CityKind::Picnic}, {"Carrito", CityKind::FoodCart},
+        {"Obra", CityKind::RoadWorks}, {"Refrescos", CityKind::Vending}, {"Prensa", CityKind::NewsBox}, {"Valla", CityKind::FencePanel}, {"Alambrada", CityKind::ChainPanel}, {"Poste", CityKind::PowerPole},
+        {"Anuncio", CityKind::Billboard}, {"Barca", CityKind::Boat}, {"Armario", CityKind::Cabinet}};
+    bool cleared[size_t(CityKind::Count)] = {};
+    for (Real& r : reals) {
+        const auto it = kinds.find(r.kind);
+        if (!r.mesh.triangleCount() || it == kinds.end()) continue;
+        std::vector<Mesh::Material> mats = r.mesh.materials();
+        for (Mesh::Material& m : mats) {
+            if (r.name == "nave_ladrillo" || r.name == "casa_mural") m.normalScale *= 0.35f; // su relieve viene exagerado
+            m.leaf = m.name.rfind("hoja", 0) == 0 || (r.kind == "Mata" || r.kind == "Hierba");
+            m.emission = Vec3(0, 0, 0);
+            m.emissiveTextureData.clear();
+            if (r.kind == "Casa" && m.name.rfind("vidrio", 0) != 0 && m.name.find("Glass") == std::string::npos) {
+                const bool roofing = m.name.find("Roof") != std::string::npos || m.name.find("roof") != std::string::npos;
+                const float bright = std::max({m.kd.x, m.kd.y, m.kd.z});
+                const bool sheet = r.name == "casa_verde" && (roofing || (m.textureData.empty() && m.kd.y > 1.6f * m.kd.x));
+                if (sheet) { m.kind = 12; m.param = 1; m.textureData.clear(); }
+                else if (!roofing && bright > 0.3f) m.kind = 12;
+            }
+            if (r.kind == "ArbolFlor" && m.leaf) m.kd = Vec3(2.7f, 0.30f, 0.16f); // el árbol morado, hecho flamboyán
+            if (r.name == "casa_porche" && m.textureData.empty() && m.kd.x > 0.5f && m.kd.y < 0.3f) m.kd = Vec3(0.03f, 0.035f, 0.04f);
+        }
+        const float scale = r.kind == "Poste" ? 1.55f : 1.0f;
+        MeshBuilder b;
+        b.append(r.mesh, [](const std::string&) { return true; }, Vec3(0, 0, 0), 0, scale, 0);
+        r.mesh = Mesh();
+        const Vec3 lo = b.lo, hi = b.hi;
+        // Donde hay uno de verdad sobran los hechos por código (los edificios se mezclan).
+        const CityKind kind = it->second;
+        auto& list = cat.byKind[size_t(kind)];
+        if (!cleared[size_t(kind)] && kind != CityKind::House && kind != CityKind::Shop && kind != CityKind::Apartment && kind != CityKind::Tree) list.clear();
+        cleared[size_t(kind)] = true;
+        add(kind, r.name, b.finish(std::move(mats)), lo, hi, true);
+        const int id = list.back(), often = r.often * (kind == CityKind::House ? 4 : kind == CityKind::Shop ? 2 : kind == CityKind::Apartment ? 2 : 1);
+        for (int k = 1; k < often; ++k) list.push_back(id);
+    }
     // Los coches de verdad: cuántos hay de cada uno lo dice la lista (en la calle hay más utilitarios que descapotables).
     struct RealCar { std::string name; int tint; Vec3 front, rear; Mesh mesh; };
     std::vector<RealCar> cars;
@@ -1521,6 +1615,7 @@ bool buildCityMoulds(const std::string& folder, const std::string& carFile, City
         std::vector<Mesh::Material> mats = c.mesh.materials();
         for (Mesh::Material& m : mats) {
             m.alphaTest = false;
+            if (m.name.find("hrome") != std::string::npos || m.name.find("hrom") != std::string::npos) { m.metallic = 1; m.roughness = std::min(m.roughness, 0.06f); m.roughTextureData.clear(); }
             if (m.name == "chapa") {
                 m.kind = kPaint;
                 m.param = m.textureData.empty() ? 0.0f : 1.0f; // 1: el alfa dice qué es chapa
@@ -1532,6 +1627,12 @@ bool buildCityMoulds(const std::string& folder, const std::string& carFile, City
             }
             m.emission = Vec3(0, 0, 0);
             m.emissiveTextureData.clear();
+            if (m.name == "main_frame") { // su mapa de metal volvía la chapa un espejo a manchas
+                m.metallic = 0;
+                m.roughTextureData.clear();
+                m.kind = kPaint;
+                m.param = 2;
+            }
         }
         MeshBuilder b;
         b.append(c.mesh, [](const std::string&) { return true; }, Vec3(0, 0, 0), 0, 1, 0);

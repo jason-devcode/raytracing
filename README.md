@@ -637,19 +637,23 @@ la vegetación, el mobiliario, la altura de los centros, el tráfico y lo mojado
 Los modelos no van en el repositorio (`assets/ciudad/` está en `.gitignore`):
 
 ```bash
-python3 gpu/tools/ciudad_descarga.py assets/ciudad      # Poly Haven, CC0: mobiliario y materiales, unos 550 MB
+python3 gpu/tools/ciudad_descarga.py assets/ciudad      # Poly Haven, CC0: mobiliario y materiales, unos 1000 MB
+python3 gpu/tools/modelos_descarga.py                   # 52 edificios, árboles y objetos, Creative Commons, unos 560 MB
 python3 gpu/tools/coches_descarga.py                    # 23 vehículos y 4 palmeras, Creative Commons, unos 390 MB
 blender -b -P gpu/tools/coches_prepara.py -- assets/ciudad/coches
 blender -b -P gpu/tools/verde_prepara.py -- assets      # usa también las plantas del estudio
+blender -b -P gpu/tools/modelos_prepara.py -- assets/ciudad
 ```
 
-Los coches y las palmeras son de sus autores (la lista, con la licencia de cada uno, está en `coches_descarga.py`; dos son de uso no
-comercial). Sin ellos la ciudad funciona igual, con coches y plantas modelados por código.
+Los modelos son de sus autores (la lista, con la licencia de cada uno, está en `coches_descarga.py` y `modelos_descarga.py`; algunos
+son de uso no comercial). Donde falta uno se usa el que se modela por código.
 
-- *Moldes* (`city_moulds.cpp`): unos 190, tres millones de triángulos. Los edificios se modelan al entrar (hoteles déco, pisos,
+- *Moldes* (`city_moulds.cpp`): unos 280, casi cinco millones de triángulos, entre reales y hechos por código. Los edificios se modelan al entrar (hoteles déco, pisos,
   torres, rascacielos, locales y casas), con sus bajantes, aires acondicionados, escaleras de incendios, rejillas y contadores.
 - *Reglas* (`city_layout.cpp`): "un banco cada 27 m, a metro y pico del bordillo, de espaldas a la calle, si cabe". El orden de la
   tabla es la prioridad: lo primero ocupa su sitio y lo demás se adapta. Cada barrio tiene las suyas.
+- *Barrios*: hoteles déco en la costa, torres, centro, calles mixtas con solares, y casas en parcela con su césped, entrada de coche,
+  vallas, arbolado, cubos, buzón y tendido eléctrico. Los cruces pequeños llevan stop en vez de semáforo.
 - *Streaming* (`city_stream.cpp`): cada manzana se genera en otro hilo al acercarse y se tira al alejarse. A menos de 230 m lleva todo
   el detalle; más allá, sólo suelo, edificios, farolas y árboles. Volando a 45 m/s el peor fotograma medido es de 27 ms.
 - *Tráfico* (`city_traffic.cpp`): cada coche mira al de delante (modelo IDM) y al semáforo, y en los cruces sigue o tuerce.
@@ -657,7 +661,11 @@ comercial). Sin ellos la ciudad funciona igual, con coches y plantas modelados p
   altura se recorre con el rayo (parallax occlusion) y da oclusión y sombra propia. Las habitaciones tras las ventanas son una caja
   que sólo existe en el shader.
 - *Luces* (`city_lights.cpp`): de noche hay cientos de farolas; una rejilla apunta las nueve que más iluminan cada celda de 16 m.
-- *Color*: curva AgX en vez de ACES, que con tanto sol daba un aspecto de dibujo.
+- *Luz*: el rebote se traza, y lo que choca cerca recibe menos cielo: así oscurecen los rincones, los aleros y los bajos de los coches. Lo
+  acumulado en el tiempo pierde el detalle, y se lo devuelve la normal del relieve al pintar.
+- *Chapa*: pigmento metalizado bajo un barniz que refleja, con el destello del sol en los dos.
+- *Color* (`floridaFilm` en `tonemap.glsl`): AgX con un revelado ajustado midiendo fotogramas de referencia: negros levantados y cálidos, colores
+  apagados. La ACES, con tanto sol, daba un aspecto de dibujo.
 
 **Impostores, medidos antes de hacerlos.** La idea era cambiar los árboles lejanos por fotos desde muchos ángulos. Quitando del todo la
 vegetación a más de 60 m se ahorran 0 ms a pie de calle y unos 2,5 ms desde el aire de noche: ése es el tope de lo que podrían dar. Al
@@ -665,14 +673,14 @@ trazar rayos, un modelo repetido cuesta casi lo mismo lejos que cerca, así que 
 
 | Vista (DLSS Performance, 1080p) | rayos | total |
 |---|---|---|
-| Paseo marítimo, de día | 12,3 ms | 16,2 ms |
-| Acera | 10,7 ms | 14,9 ms |
-| Centro | 9,0 ms | 13,8 ms |
-| Desde el aire | 11,0 ms | 14,7 ms |
-| Calle de noche | 18,0 ms | 21,8 ms |
+| Paseo marítimo | 10,6 ms | 14,7 ms |
+| Calle de casas | 10,1 ms | 15,2 ms |
+| Barrio desde el aire | 13,6 ms | 19,4 ms |
+| Calle con coches de cerca | 13,8 ms | 18,3 ms |
+| Calle de noche | 19,0 ms | 23,2 ms |
 
 La primera vez que se entra, el controlador tarda más de medio minuto en compilar el shader; el resultado se guarda en
-`~/.cache/raytracer-dlss` y las siguientes son unos 12 s de carga.
+`~/.cache/raytracer-dlss` y las siguientes son unos 20 s de carga.
 
 ### El reloj: un día entero
 

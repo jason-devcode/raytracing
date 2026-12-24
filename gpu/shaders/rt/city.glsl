@@ -111,6 +111,7 @@ struct Relief {
     float rough, ao, height, sun;
 };
 bool roughLook = false; // un rebote difuso: basta con el color medio
+bool sharpLook = false; // ... salvo que venga de algo casi pulido
 bool closeLook = false; // lo primero que ve la cámara: merece el relieve entero
 float reliefHeight(float layer, vec2 uv, float lod, Hexes h, bool hexed) {
     int i = int(layer);
@@ -158,7 +159,7 @@ Relief reliefAt(int set, vec2 p, float size, bool hexed, float depth, vec3 rd, v
                 float q = float(i) / 7.0 * (1.0 - base + 0.02), up = base + q;
                 cover = max(cover, (reliefHeight(m.pbr.w, uv + rise * q, lod, h, hexed) - up - 0.015) * (1.4 - 0.6 * q));
             }
-            r.sun = clamp(1.0 - cover * 9.0 * near, 0.0, 1.0);
+            r.sun = clamp(1.0 - cover * 14.0 * near, 0.0, 1.0);
         }
         r.height = 1.0 - k;
     } else {
@@ -178,7 +179,7 @@ Relief reliefAt(int set, vec2 p, float size, bool hexed, float depth, vec3 rd, v
     r.tilt = F.lightInfo.y != 0 ? n.xy / max(n.z, 0.35) : vec2(0.0);
     r.light = luma(r.color) / max(luma(meanColor(m.kdLayer.w)), 1e-3);
     r.rough = arm.g;
-    r.ao = mix(1.0, arm.r, 0.9) * mix(1.0, 0.55 + 0.45 * smoothstep(0.0, 0.55, r.height), 0.7);
+    r.ao = arm.r * mix(0.45, 1.0, smoothstep(0.0, 0.55, r.height));
     return r;
 }
 
@@ -200,7 +201,7 @@ void masonry(vec2 p, vec2 size, float joint, float shift, float px, uint seed, o
 void cityGround(inout Surface s, inout vec3 base, Hit h, Material m, vec3 rd, float cone, vec3 ng) {
     const int what = int(m.baseV.w);
     if (roughLook) {
-        const vec3 kMean[7] = vec3[7](vec3(0.095), vec3(0.33, 0.30, 0.27), vec3(0.52, 0.46, 0.38), vec3(0.055, 0.080, 0.024), vec3(0.30, 0.22, 0.17), vec3(0.24), vec3(0.34));
+        const vec3 kMean[7] = vec3[7](vec3(0.23, 0.215, 0.195), vec3(0.33, 0.30, 0.27), vec3(0.52, 0.46, 0.38), vec3(0.115, 0.108, 0.045), vec3(0.34, 0.30, 0.25), vec3(0.24), vec3(0.34));
         base = what == 20 ? vec3(0.45) : kMean[min(what, 6)];
         s.rough = 0.9;
         return;
@@ -216,7 +217,7 @@ void cityGround(inout Surface s, inout vec3 base, Hit h, Material m, vec3 rd, fl
     // La acera: cada manzana, la suya. Losas de hormigón de 1.5 m, de 1.2, baldosa o ladrillo.
     int style = what == 1 ? int(hash3(ivec3(int(floor(p.x / 97.0)), 3, int(floor(p.y / 131.0)))) * 4.0) : what == 6 ? 0 : -1;
     float lift = 0.5;
-    if (abs(ng.y) > 0.5 && what != 3 && what != 20) {
+    if (abs(ng.y) > 0.5 && what != 20) {
         vec3 T = vec3(1, 0, 0), B = vec3(0, 0, -1);
         vec2 q = vec2(p.x, -p.y);
         Relief r;
@@ -235,7 +236,13 @@ void cityGround(inout Surface s, inout vec3 base, Hit h, Material m, vec3 rd, fl
             bool cut = true;
             if (what == 0) { set = texRnd(seed, 6u) < 0.70 ? 14 : 1; size = set == 14 ? 3.0 : 2.0; depth = set == 14 ? 0.030 : 0.018; }
             else if (what == 5) { set = 1; size = 2.3; depth = 0.02; } // azotea: lámina con gravilla
-            else if (what == 4) { set = 15; size = 2.1; depth = 0.018; cut = false; }
+            else if (what == 3) { set = valueNoise(vec3(p / 3.7, 81.0)) + 0.3 * (valueNoise(vec3(p * 1.9, 82.0)) - 0.5) < 0.56 ? 18 : 19; size = set == 18 ? 1.9 : 2.3; depth = 0.035; }
+            else if (what == 4) { // paneles de árido lavado entre bandas de hormigón
+                bool band = fract(p.y / 4.3) < 0.105 || fract(p.x / 5.46) < 0.09;
+                set = band ? 3 : 16;
+                size = band ? 2.0 : 1.9;
+                depth = band ? 0.006 : 0.016;
+            }
             else if (style == 2) { set = 4; size = 1.8; depth = 0.020; cut = false; }
             else if (style == 3) { set = 5; size = 1.8; depth = 0.018; cut = false; }
             // Donde el firme se ha levantado asoma la capa de debajo.
@@ -255,7 +262,7 @@ void cityGround(inout Surface s, inout vec3 base, Hit h, Material m, vec3 rd, fl
             }
             if (what == 0) {
                 // Piel de cocodrilo: el firme fatigado se parte en trozos de un palmo, sobre todo en las rodadas.
-                float tired = 0.75 * smoothstep(0.57, 0.66, fbm(vec3(p * 0.21, 71.0), 0.0) + 0.05 * (r.height - 0.5)) * clamp(1.0 - wide * 40.0, 0.0, 1.0);
+                float tired = 0.62 * smoothstep(0.61, 0.69, fbm(vec3(p * 0.21, 71.0), 0.0) + 0.05 * (r.height - 0.5)) * clamp(1.0 - wide * 40.0, 0.0, 1.0);
                 if (tired > 0.0) {
                     vec2 g = p * 8.5 + 1.5 * (vec2(valueNoise(vec3(p * 5.0, 1.0)), valueNoise(vec3(p * 5.0, 9.0))) - 0.5), c = floor(g), f = fract(g);
                     float d1 = 8.0, d2 = 8.0;
@@ -265,7 +272,7 @@ void cityGround(inout Surface s, inout vec3 base, Hit h, Material m, vec3 rd, fl
                         float d = dot(o, o);
                         if (d < d1) { d2 = d1; v2 = v1; d1 = d; v1 = o; } else if (d < d2) { d2 = d; v2 = o; }
                     }
-                    float gap = dot(0.5 * (v1 + v2), normalize(v2 - v1 + vec2(1e-5))) / 8.5, w = (0.0005 + 0.0045 * valueNoise(vec3(p * 2.3, 33.0))) + wide * 0.5, open = (1.0 - smoothstep(w, w + 0.006 + wide, gap)) * tired;
+                    float gap = dot(0.5 * (v1 + v2), normalize(v2 - v1 + vec2(1e-5))) / 8.5, w = 0.0040 * valueNoise(vec3(p * 2.3, 33.0)) * valueNoise(vec3(p * 9.0, 34.0)) + wide * 0.35, open = (1.0 - smoothstep(w, w + 0.006 + wide, gap)) * tired;
                     r.light *= 1.0 - 0.78 * open;
                     r.ao *= 1.0 - 0.75 * open;
                     r.sun *= 1.0 - 0.8 * open;
@@ -273,9 +280,23 @@ void cityGround(inout Surface s, inout vec3 base, Hit h, Material m, vec3 rd, fl
                     r.tilt += vec2(fall.x, -fall.y) * 0.35 + (hexOffset(ivec2(c + 40.0)) - 0.5) * 0.05 * tired;
                     r.height *= 1.0 - open;
                 }
-                base = vec3(0.105, 0.103, 0.100) * mix(1.0, r.light, 0.95);
+                // El árido: piedrecitas claras y oscuras asomando del betún gastado.
+                float seen = clamp(1.0 - wide * 55.0, 0.0, 1.0);
+                float stone = valueNoise(vec3(p * 95.0, 3.0)), pebble = valueNoise(vec3(p * 47.0, 8.0));
+                base = vec3(0.235, 0.222, 0.202) * mix(1.0, r.light, 0.95);
+                base *= mix(1.0, (0.62 + 0.80 * smoothstep(0.35, 0.75, stone)) * (0.80 + 0.42 * smoothstep(0.3, 0.7, pebble)), seen * 0.9);
+                r.tilt += (vec2(stone, valueNoise(vec3(p * 95.0 + 17.0, 3.0))) - 0.5) * 0.55 * seen;
+                // Marcas de goma: frenadas y giros, en tiras largas.
+                vec2 along_ = h.albedo.z < 0.5 ? p : p.yx;
+                float skid = valueNoise(vec3(along_.x * 5.5, along_.y * 0.13, 51.0)) * smoothstep(0.45, 0.7, valueNoise(vec3(along_ * vec2(0.5, 0.06), 52.0)));
+                base *= 1.0 - 0.34 * smoothstep(0.38, 0.62, skid);
             } else if (what == 5) base = vec3(0.27, 0.265, 0.25) * r.light;
-            else if (what == 4) base = r.color * vec3(1.05, 1.0, 0.95);
+            else if (what == 4) base = set == 3 ? vec3(0.46, 0.44, 0.405) * r.light : mix(vec3(luma(r.color)), r.color, 0.8) * vec3(1.45, 1.36, 1.24);
+            else if (what == 3) { // más paja que verde, como en Florida: pisado, con calvas
+                float dry = smoothstep(0.35, 0.75, 0.6 * valueNoise(vec3(p / 5.1, 12.0)) + 0.4 * fbm(vec3(p * 0.8, 13.0), wide * 0.8));
+                vec3 grass = mix(vec3(0.092, 0.098, 0.034), vec3(0.205, 0.175, 0.082), dry);
+                base = set == 18 ? mix(grass * r.light, mix(vec3(luma(r.color)), r.color, 0.7), 0.30) : mix(grass * 1.15, vec3(0.27, 0.225, 0.15), 0.45) * r.light;
+            }
             else if (style == 2) base = mix(vec3(luma(r.color)), r.color, 0.30) * mix(vec3(1.10, 1.08, 1.04), vec3(1.0, 0.92, 0.85), texRnd(seed, 7u));
             else if (style == 3) base = r.color * mix(vec3(1.35, 1.25, 1.15), vec3(1.7, 1.75, 1.6), texRnd(seed, 7u));
             else base = vec3(0.40, 0.385, 0.355) * mix(1.0, r.light, 0.85); // hormigón barrido con escoba
@@ -283,7 +304,7 @@ void cityGround(inout Surface s, inout vec3 base, Hit h, Material m, vec3 rd, fl
             s.ao = r.ao;
             s.sunlit = r.sun;
             lift = r.height;
-            bump = vec3(r.tilt.x, what == 0 ? 0.48 : 0.58, -r.tilt.y);
+            bump = vec3(r.tilt.x, what == 0 ? 0.36 : 0.42, -r.tilt.y);
         }
     }
     if (what == 6) { // bordillo y canaleta: juntas cada tres metros, y negro de neumático en la tabica
@@ -296,7 +317,7 @@ void cityGround(inout Surface s, inout vec3 base, Hit h, Material m, vec3 rd, fl
     }
     // Manchas y desgaste, de decenas de centímetros a decenas de metros.
     float stains = fbm(vec3(p * 0.45, 5.0), wide * 0.45), fine = fbm(vec3(p * 3.1, 9.0), wide * 3.1), broad = valueNoise(vec3(p / 23.0, 31.0));
-    base *= (what == 2 ? mix(0.90, 1.08, stains) : mix(0.74, 1.18, stains)) * mix(0.90, 1.08, fine) * mix(0.90, 1.08, broad);
+    base *= (what == 2 ? mix(0.90, 1.08, stains) : what == 0 ? mix(0.84, 1.10, stains) : mix(0.74, 1.18, stains)) * mix(0.90, 1.08, fine) * mix(0.90, 1.08, broad);
     if (what == 2) base = mix(vec3(luma(base)), base, 0.62); // arena de coral, casi blanca
     if (what == 1 && style < 2) {
         const vec2 kSlab[4] = vec2[4](vec2(1.52, 1.52), vec2(1.22, 0.92), vec2(0.42, 0.42), vec2(0.21, 0.105));
@@ -327,7 +348,7 @@ void cityGround(inout Surface s, inout vec3 base, Hit h, Material m, vec3 rd, fl
         float side = (avenue ? p.x : p.y) - road.x, run = avenue ? p.y : p.x, half_ = road.y;
         // Cada tramo se asfaltó en su año.
         float age = texRnd(seed, 1u);
-        base *= mix(0.62, 1.22, age);
+        base *= mix(0.72, 1.18, age);
         if (half_ > 3.0) {
             // Rodadas: dos bandas por carril, más oscuras y pulidas; entre ellas, el goteo de aceite.
             float lane = half_ > 7.0 ? 3.3 : 3.35, x = abs(side) - (half_ > 7.0 ? 0.1 : 0.0), in_ = mod(x, lane) - 0.5 * lane;
@@ -352,29 +373,25 @@ void cityGround(inout Surface s, inout vec3 base, Hit h, Material m, vec3 rd, fl
             float d = max(abs(at.x) - ext.x, abs(at.y) - ext.y), inside = 1.0 - smoothstep(-wide, wide + 0.004, d);
             float fresh = texRnd(q, 5u), step_ = (1.0 - smoothstep(0.0, 0.05 + wide, abs(d))) * clamp(1.0 - wide * 12.0, 0.0, 1.0);
             bump.xz += (abs(at.x) - ext.x > abs(at.y) - ext.y ? vec2(sign(at.x), 0.0) : vec2(0.0, sign(at.y))) * (avenue ? vec2(1) : vec2(1)) * 0.35 * step_ * (fresh > 0.5 ? 1.0 : -1.0);
-            base = mix(base, base * mix(0.50, 1.35, fresh) * mix(vec3(1.0), vec3(1.03, 1.0, 0.95), fresh), inside);
+            base = mix(base, base * mix(0.66, 1.14, fresh) * mix(vec3(1.0), vec3(1.03, 1.0, 0.95), fresh), inside);
             s.rough = mix(s.rough, mix(0.70, 0.95, fresh), inside);
             float seal = (1.0 - smoothstep(0.028, 0.040 + wide, abs(d))) * clamp(1.0 - wide * 9.0, 0.25, 1.0);
-            base = mix(base, vec3(0.016), 0.80 * seal);
+            base = mix(base, vec3(0.050, 0.047, 0.043), 0.50 * seal);
             s.rough = mix(s.rough, 0.42, seal);
         }
         // Grietas selladas con alquitrán: serpentean por la calzada.
         float snake = abs(fbm(vec3(p * 0.21, 41.0), 0.0) - 0.5) / 0.21, some = smoothstep(0.50, 0.62, valueNoise(vec3(p / 9.0, 43.0)));
         float tar = (1.0 - smoothstep(0.022, 0.036 + wide, snake)) * some * clamp(1.0 - wide * 7.0, 0.0, 1.0);
-        base = mix(base, vec3(0.014), 0.85 * tar);
+        base = mix(base, vec3(0.045, 0.043, 0.04), 0.60 * tar);
         s.rough = mix(s.rough, 0.38, tar);
         bump = normalize(mix(bump, vec3(0, 1, 0), 0.6 * tar));
     }
     if (what == 20) { // la pintura vial se gasta, más donde pisan las ruedas
-        base = mix(base, vec3(0.055), 0.85 * smoothstep(0.46, 0.70, 0.6 * fbm(vec3(p * 2.6, 1.0), wide * 2.6) + 0.4 * fbm(vec3(p * 0.33, 2.0), wide * 0.33)));
-        s.rough = 0.6;
-    }
-    if (what == 3) {
-        base *= mix(vec3(0.75, 0.85, 0.6), vec3(1.35, 1.15, 0.9), fbm(vec3(p * 6.0, 3.0), wide * 6.0)) * mix(vec3(0.85, 0.9, 0.8), vec3(1.5, 1.25, 1.0), smoothstep(0.45, 0.75, valueNoise(vec3(p / 4.5, 12.0))));
-        vec2 e = vec2(valueNoise(vec3(p * 38.0, 0.0)), valueNoise(vec3(p * 38.0, 7.0))) - 0.5;
-        s.n = normalize(vec3(e.x * clamp(0.02 / max(wide, 1e-4), 0.0, 1.0), 0.8, e.y * clamp(0.02 / max(wide, 1e-4), 0.0, 1.0)));
-        if (dot(s.n, rd) > -0.01) s.n = ng;
-        return;
+        base *= mix(0.80, 1.05, fbm(vec3(p * 1.3, 8.0), wide * 1.3));
+        float wear = 0.45 * fbm(vec3(p * 9.0, 1.0), wide * 9.0) + 0.25 * fbm(vec3(p * 38.0, 4.0), wide * 38.0) + 0.55 * valueNoise(vec3(p * 0.45, 2.0));
+        float gone = smoothstep(0.70, 0.735 + wide * 0.8, wear);
+        base = mix(base, vec3(0.20, 0.19, 0.172) * mix(0.75, 1.15, fine), gone);
+        s.rough = mix(0.62, 0.9, gone);
     }
     if (ng.y > 0.5) {
         vec3 n = normalize(bump);
@@ -393,7 +410,7 @@ void cityGround(inout Surface s, inout vec3 base, Hit h, Material m, vec3 rd, fl
     }
     // Lo mojado: el asfalto húmedo es más oscuro y brilla; en los charcos, un espejo.
     float wet = F.roomHi.x;
-    if (wet <= 0.0 || ng.y < 0.9 || what == 5 || what == 6) return;
+    if (wet <= 0.0 || ng.y < 0.9 || what == 5 || what == 6 || what == 3) return;
     float level = 0.65 * fbm(vec3(p * 0.16, 21.0), wide * 0.16) + 0.35 * fbm(vec3(p * 0.9, 25.0), wide * 0.9), most = what == 1 || what == 4 ? 0.72 : 1.0;
     level += (0.5 - lift) * 0.10; // el agua se queda en lo hondo
     float edge = mix(0.80, 0.36, wet * most), puddle = smoothstep(edge, edge + 0.045, level), damp = smoothstep(edge - 0.30, edge, level) * min(1.0, wet * 2.5);
@@ -473,7 +490,7 @@ void cityWall(inout Surface s, inout vec3 base, Hit h, Material m, vec3 rd, floa
     s.rough = clamp(r.rough, 0.35, 1.0);
     s.ao = r.ao;
     s.sunlit = r.sun;
-    vec2 tilt = r.tilt * 1.25;
+    vec2 tilt = r.tilt * 1.5;
     // Los bajos de muchos edificios van de otro color.
     if (what == 0 && wall && texRnd(seed, 25u) < 0.45 && h.objPos.y < 3.9) base *= mix(vec3(0.42, 0.44, 0.48), vec3(0.75, 0.62, 0.52), texRnd(seed, 26u));
     if (wall && what != 2) {
@@ -626,7 +643,7 @@ void citySurface(inout Surface s, inout vec3 base, inout float metal, inout vec3
     uint seed = objs[h.obj].info.y;
     if (kind == 0) {
         if (s.leaf) {
-            base = mix(vec3(luma(base)), base, 0.80) * mix(vec3(0.78, 0.82, 0.74), vec3(1.15, 1.06, 0.98), texRnd(seed, 3u));
+            base = mix(vec3(luma(base)), base, 0.78) * mix(vec3(0.92, 0.84, 0.60), vec3(1.30, 1.10, 0.82), texRnd(seed, 3u));
         } // cada planta, un verde
     } else if (kind == 1 || kind == 11) {
         if (kind == 1 || m.baseV.w < 1.5) cityWall(s, base, h, m, rd, cone, ng);
@@ -681,13 +698,23 @@ void citySurface(inout Surface s, inout vec3 base, inout float metal, inout vec3
     } else if (kind == 3) {
         cityGround(s, base, h, m, rd, cone, ng);
         metal = 0.0;
+    } else if (kind == 12) { // casas de verdad: la misma, pintada de otro color
+        if (m.baseV.w > 0.5) { // cubierta lisa
+            const vec3 kSheet[6] = vec3[6](vec3(0.30, 0.31, 0.31), vec3(0.42, 0.40, 0.36), vec3(0.22, 0.10, 0.07), vec3(0.09, 0.14, 0.12), vec3(0.14, 0.17, 0.21), vec3(0.50, 0.49, 0.46));
+            base = kSheet[min(int(texRnd(seed, 71u) * 6.0), 5)];
+        } else {
+            vec3 paint = h.albedo / max(maxc(h.albedo), 0.1);
+            base *= mix(vec3(1.0), paint * 1.08, 0.75 * step(0.35, texRnd(seed, 72u)));
+        }
+        base *= mix(0.78, 1.06, fbm(vec3(h.pos.xz * 0.7, h.pos.y * 0.35), cone * 0.7));
+        if (abs(ng.y) < 0.5) base *= mix(1.0, 0.72, smoothstep(0.7, 0.0, h.objPos.y));
     } else if (kind == 9) { // tronco de palmera: anillos, fibras y manchas
         float y = h.objPos.y * 7.5 + 0.5 * valueNoise(h.objPos * 3.0), a = atan(h.objPos.x, h.objPos.z), sharp = clamp(0.05 / max(cone, 1e-4), 0.0, 1.0);
         float ring = abs(fract(y) - 0.5) * 2.0;
         base *= mix(1.0, mix(0.70, 1.05, smoothstep(0.0, 0.35, ring)), sharp) * mix(0.62, 1.30, fbm(vec3(a * 2.0, h.objPos.y * 1.7, float(seed & 63u)), cone * 2.0));
         base *= mix(1.0, 0.72 + 0.5 * valueNoise(vec3(h.objPos.x * 60.0, h.objPos.y * 5.0, h.objPos.z * 60.0)), sharp);
     } else if (kind == 10) { // briznas: de la raíz oscura a la punta
-        base *= mix(0.55, 1.75, h.uv.y) * mix(vec3(0.8, 0.9, 0.75), vec3(1.45, 1.12, 1.0), valueNoise(vec3(h.pos.xz * 1.3, 2.0)));
+        base *= mix(0.55, 1.60, h.uv.y) * mix(vec3(0.80, 0.92, 0.75), vec3(1.75, 1.42, 1.75), smoothstep(0.35, 0.75, 0.6 * valueNoise(vec3(h.pos.xz / 5.1, 12.0)) + 0.4 * valueNoise(vec3(h.pos.xz * 1.6, 13.0))));
     } else if (kind == 5) {
         s.emitter = cityNight();
         s.emission *= s.emitter ? 2.2 : 0.0;
@@ -695,11 +722,25 @@ void citySurface(inout Surface s, inout vec3 base, inout float metal, inout vec3
         s.emission = h.albedo;
         s.emitter = true;
     } else if (kind == 8) { // la chapa: del color de cada coche, con algo de polvo en los bajos
-        if (m.baseV.w > 0.5) base = mix(base, base * h.albedo, textureLod(textures[nonuniformEXT(int(m.kdLayer.w))], vec2(dot(m.baseU.xyz, vec3(h.uv, 1.0)), dot(m.baseV.xy, h.uv) + m.baseV.z), 1.0).a);
-        else base = h.albedo;
-        float dust = texRnd(seed, 31u) * smoothstep(0.75, 0.15, h.objPos.y) * mix(0.4, 1.0, fbm(vec3(h.objPos * 4.0), cone * 4.0));
-        base = mix(base, vec3(0.20, 0.18, 0.15), 0.55 * dust);
-        s.rough = mix(0.05, 0.40, dust);
+        // param: 0 lisa, 1 con textura (su alfa dice qué es chapa), 2 con su propia pintura (taxi, policía).
+        float paint = 1.0;
+        if (m.baseV.w > 1.5) paint = 0.0;
+        else if (m.baseV.w > 0.5) {
+            paint = textureLod(textures[nonuniformEXT(int(m.kdLayer.w))], vec2(dot(m.baseU.xyz, vec3(h.uv, 1.0)), dot(m.baseV.xy, h.uv) + m.baseV.z), 1.0).a;
+            base = mix(base, base * h.albedo, paint);
+        } else base = h.albedo;
+        // Dos de cada tres son metalizados: el pigmento devuelve la luz sobre todo hacia el reflejo, y de lado se ve oscuro.
+        if (texRnd(seed, 33u) < 0.66) {
+            float grain = clamp(1.0 - cone * 900.0, 0.0, 1.0) * (hash3(ivec3(floor(h.objPos * 1600.0))) - 0.5);
+            s.flake = base * paint * (0.85 + 0.5 * grain);
+            base *= 1.0 - 0.55 * paint;
+        }
+        float dust = 0.5 * texRnd(seed, 31u) * smoothstep(0.55, 0.10, h.objPos.y) * mix(0.3, 1.0, fbm(vec3(h.objPos * 4.0), cone * 4.0)); // sólo en los bajos
+        base = mix(base, vec3(0.20, 0.18, 0.15), dust);
+        s.flake *= 1.0 - dust;
+        s.rough = 0.03; // el barniz, siempre un espejo
+        metal = 0.0;
+        f0 = vec3(0.055 * (1.0 - dust));
     }
 }
 

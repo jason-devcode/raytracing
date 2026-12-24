@@ -132,7 +132,7 @@ void SkyBaker::averageForSea(VkCommandBuffer cmd) {
 }
 
 void SkyBaker::makeMap(VkCommandBuffer cmd, float time) {
-    const float pc[12] = {0, 0, 0, 0, 0, 0, 0, time};
+    const float pc[12] = {clear, 0, 0, 0, 0, 0, 0, time};
     auto barrier = [&](VkAccessFlags from, VkAccessFlags to) {
         VkContext::imageBarrier(cmd, map.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, from, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, to);

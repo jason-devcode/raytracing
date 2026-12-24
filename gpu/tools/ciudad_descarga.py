@@ -11,13 +11,16 @@ from concurrent.futures import ThreadPoolExecutor
 MODELS = """modular_urban_apartments_facade modular_fire_escape rollershutter_door rollershutter_window_01
 exterior_aircon_unit modular_airduct_rectangular_01 security_camera_01 street_lamp_01 street_lamp_02
 fire_hydrant concrete_road_barrier modular_street_seating utility_box_01 metal_trash_can water_manhole_cover
-trashbag cardboard_box_01 covered_car lifebuoy plastic_monobloc_chair_01""".split()
+trashbag cardboard_box_01 covered_car lifebuoy plastic_monobloc_chair_01 modular_chainlink_fence modular_electricity_poles jacaranda_tree pachira_aquatica_01
+calathea_orbifolia_01 anthurium_botany_01 weed_plant_02 utility_box_02 wooden_picnic_table garden_hose_wall_mounted_01 security_light
+planter_pot_clay bark_debris_01""".split()
 TEXTURES = {"asphalt_02": "4k", "concrete_pavement_02": "4k", "coast_sand_01": "4k", "square_brick_paving": "2k",
             "painted_concrete": "2k", "brick_wall_003": "2k", "grey_plaster_02": "2k"}
 # Con su mapa de altura: el relieve de calles y paredes (rt/city.glsl). El orden es el de kRelief en city_moulds.cpp.
 RELIEF = """road_damaged_2 worn_asphalt asphalt_07 brushed_concrete_03 square_concrete_pavers red_brick_pavers white_stucco
 white_rough_plaster worn_cracked_plaster painted_brick red_bricks_02 concrete_block_wall clay_roof_tiles_02
-rectangular_facade_tiles_02""".split()
+rectangular_facade_tiles_02 gravel_embedded_concrete brick_pavement_02 leafy_grass sparse_grass concrete_pavement
+coral_fort_wall_01""".split()
 AGENT = {"User-Agent": "scene-builder/1.0"}
 
 

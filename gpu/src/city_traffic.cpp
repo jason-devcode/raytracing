@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <set>
 
 namespace {
 constexpr float kRange = 300.0f, kSide = 230.0f; // hasta dónde hay coches: a lo largo de su calle, y a los lados
@@ -63,6 +64,17 @@ void CityTraffic::update(const CityPlan& plan, const CityCatalog& cat, const Vec
     };
     const auto headingOf = [](const LaneKey& k) { return k.avenue ? Vec3(0, 0, float(k.dir)) : Vec3(float(k.dir), 0, 0); };
 
+    // Cruces sin semáforo: los de la calle esperan mientras venga alguien por la avenida.
+    std::set<std::pair<int, int>> busy;
+    for (const auto& [key, lane] : lanes)
+        if (key.avenue)
+            for (const Car& c : lane.cars) {
+                const float z = float(key.dir) * c.s;
+                for (int j = plan.streetAt(z) - 1; j <= plan.streetAt(z) + 1; ++j) {
+                    const float ahead = float(key.dir) * plan.streetZ(j) - c.s; // lo que le falta para llegar
+                    if (ahead < 34 && ahead > -8) busy.insert({key.index, j});
+                }
+            }
     for (auto& [key, lane] : lanes) {
         const float d = float(key.dir), centre = d * (key.avenue ? cam.z : cam.x);
         const float lo = centre - kRange;
@@ -116,7 +128,8 @@ void CityTraffic::update(const CityPlan& plan, const CityCatalog& cat, const Vec
             };
             if (n > 0) follow(lane.cars[n - 1].s - lane.cars[n - 1].half - c.s - c.half, lane.cars[n - 1].v);
             if (exists && left > -0.6f && left < 90) {
-                const SignalColor color = signal(i, j, key.avenue, time);
+                const SignalColor color = plan.signalized(i, j) ? signal(i, j, key.avenue, time) : key.avenue ? SignalColor::Green
+                                          : c.v > 1.2f && left > 0.8f || busy.count({i, j}) ? SignalColor::Red : SignalColor::Green;
                 bool halt = color == SignalColor::Red || (color == SignalColor::Yellow && left > c.v * c.v / (2 * 3.2f));
                 if (wants && !halt) {
                     // Torcer a la derecha: más despacio, y sólo si hay sitio donde se entra.

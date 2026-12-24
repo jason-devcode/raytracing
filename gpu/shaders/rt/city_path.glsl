@@ -8,10 +8,11 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
     int bounce = 0;
     uint seed = pcg(uint(pix.x) * 0x2545f491u + pcg(uint(pix.y) + pcg(uint(F.size.w) * 4u + uint(sampleIndex))));
     for (int step = 0; step < kInteriorBounces + 6; ++step) {
-        Hit h = intersectMasked(ro, rd, 0.0, bounce == 0 ? 0xFFu : kMaskNoGlass);
+        const bool first0 = bounce == 0;
+        Hit h = intersectMasked(ro, rd, 0.0, first0 ? 0xFFu : kMaskNoGlass);
         if (step == 0) primary = h;
         if (h.kind == -3) {
-            result += T * skyLight(rd, true);
+            result += T * skyLight(rd, first0); // (el sol en un reflejo se pinta aparte: su disco es más fino que un píxel)
             break;
         }
         coneWidth += F.p0.z * h.t;
@@ -84,7 +85,9 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
         }
         for (int k = 0; k < 2; ++k) {
             if (!(k == 0 ? wantA : wantB)) continue;
+            sharpLook = k == 1 && s.rough < 0.42;
             vec3 got = secondaryLight(s.p, k == 0 ? dirA : dirB, coneWidth + (k == 1 ? 0.2 * s.rough : seeA ? 0.0 : 0.3), k == 0 && seeA, seed);
+            sharpLook = false;
             if (k == 0) gotA = got;
             else gotB = got;
         }
@@ -113,13 +116,24 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
             E = mix(oldDiffuse.rgb, E, 1.0 / (nD + 1.0));
             nD += 1.0;
         }
-        result += T * s.diffuse * E * s.ao;
+        // Lo acumulado sale promediado y sin detalle: el relieve se lo devuelve la normal, según mire más o menos que su superficie
+        // hacia de donde viene la luz de alrededor (el cielo abierto y el lado del sol).
+        vec3 from = normalize(vec3(F.sunTime.x * 0.55, 1.0, F.sunTime.z * 0.55) + ng * 0.9);
+        float carve = clamp((0.25 + 0.75 * max(dot(s.n, from), 0.0)) / (0.25 + 0.75 * max(dot(ng, from), 0.0)), 0.25, 1.9);
+        carve = s.leaf ? 1.0 : clamp(carve * carve, 0.38, 1.7);
+        result += T * s.diffuse * E * s.ao * s.ao * carve;
         // El sol y el cielo de fondo, al momento.
         if (matte) {
             vec3 sky = mix(cityAmbient(), vec3(luma(cityAmbient())), kSkyGrey);
             float up = 0.5 + 0.5 * s.n.y, side = dot(s.n, normalize(vec3(F.sunTime.x, 0.15, F.sunTime.z))); // de donde está el sol viene más luz rebotada
             result += T * s.diffuse * s.ao * s.ao * kSkyBounce * (sky * (0.35 + 0.65 * up) + sky * vec3(1.15, 1.0, 0.82) * 0.55 * side);
             result += T * s.diffuse * ((s.sunlit > 0.01 ? sunDiffuse(s.p, s.n, seed) * s.sunlit : vec3(0)) + sunThrough(s, seed));
+        }
+        if (maxc(s.flake) > 0.001) { // el pigmento, bajo el barniz: un brillo ancho y del color del coche
+            Surface under = s;
+            under.rough = 0.40;
+            vec3 r = reflect(rd, s.n);
+            result += T * (1.0 - Fr) * s.flake * (skyFill(vec3(r.x, max(r.y, 0.05), r.z)) * smoothstep(-0.25, 0.35, r.y) * 0.55 + sunHighlight(under, rd, seed) * 0.8 + (cityNight() ? roughHighlights(under, rd, seed) : vec3(0)));
         }
         T *= Fr;
 
@@ -140,6 +154,10 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
             }
             result += T * newRefl.rgb * mix(1.0, s.ao, 0.7);
             stop = true;
+        } else if (!stop) { // el destello del sol (y de noche el de las farolas) en lo pulido
+            Surface polished = s;
+            polished.rough = 0.085;
+            result += T * sunHighlight(polished, rd, seed);
         }
         if (first && F.size.z != 4) curRes[pix.y * F.size.x + pix.x] = Reservoir(newRefl, vec4(ng, camDist), vec4(E, max(nD, 1.0)));
         if (stop || ++bounce >= kInteriorBounces) break;

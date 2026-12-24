@@ -137,6 +137,7 @@ void App::buildPanel(bool& reset) {
         slider("Altura", &l.sunHeight, 2.0f, 89.0f, 30.0f, "%.0f grados");
         ImGui::EndDisabled();
         ImGui::EndDisabled();
+        slider("Nubes", &l.clouds, 0.0f, 1.0f, 1.0f, "x %.2f");
         slider("Sol", &l.sun, 0.0f, 4.0f, 1.0f, "x %.2f");
         slider("Lámparas y ventanas", &l.lamps, 0.0f, 4.0f, 1.0f, "x %.2f");
         slider("Luz de relleno", &l.bounce, 0.0f, 4.0f, 1.0f, "x %.2f");
@@ -153,7 +154,7 @@ void App::buildPanel(bool& reset) {
         slider("Temperatura", &l.warmth, -1.0f, 1.0f, 0.0f, "%+.2f");
         slider("Resplandor", &l.glow, 0.0f, 4.0f, 1.0f, "x %.2f");
         slider("Viñeta", &l.vignette, 0.0f, 1.0f, 0.0f);
-        ImGui::Combo("Curva de color", &l.curve, "La del escenario\0ACES (cine)\0Filmic de Blender\0AgX (natural)\0");
+        ImGui::Combo("Curva de color", &l.curve, "La del escenario\0ACES (cine)\0Filmic de Blender\0AgX (natural)\0Película de Florida\0");
         if (ImGui::Button("Luz e imagen de fábrica")) {
             const bool clock = l.clock;
             const float hour = l.hour;

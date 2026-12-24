@@ -55,7 +55,7 @@ void main() {
         vec3 light = max(texelFetch(a, px, 0).rgb, 0.0) + mix(1.0, 0.25, P.interior) * kStrength * P.glow * up(b, uv);
         vec2 q = (uv - 0.5) * vec2(float(size.x) / float(size.y), 1.0);
         light *= P.exposure * exp2(vec3(0.35, 0.0, -0.45) * P.warmth) * mix(1.0, 1.0 / pow(1.0 + dot(q, q), 2.0), P.vignette);
-        r = P.blender < 0.0 ? agx(light) : P.blender >= 1.0 ? blenderFilmic(light) : linearToSRGB(filmic(light));
+        r = P.blender < -1.5 ? floridaFilm(light) : P.blender < 0.0 ? agx(light) : P.blender >= 1.0 ? blenderFilmic(light) : linearToSRGB(filmic(light));
         if (P.blender > 0.0 && P.blender < 1.0) r = mix(r, blenderFilmic(light), P.blender);
         r = mix(vec3(dot(r, vec3(0.2126, 0.7152, 0.0722))), r, P.saturation);
         r = clamp((r - 0.45) * P.contrast + 0.45, 0.0, 1.0);

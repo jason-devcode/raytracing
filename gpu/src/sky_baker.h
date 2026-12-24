@@ -26,6 +26,8 @@ public:
         bool clock = false;
     };
     void update(VkCommandBuffer cmd, const Light& l, bool jump, float time);
+    void forget() { any = false; } // que el próximo update() empiece de cero
+    float clear = 0; // 0: las nubes de siempre; 1: casi ninguna. Al cambiarlo hay que pasar jump
     Vec3 currentTint() const { return tint(cur); }
     Vec3 previousTint() const { return tint(prev); }
     // Graba las filas que tocan de la siguiente textura, que nadie lee todavía. Llamar justo antes

@@ -11,7 +11,7 @@ struct CityLook {
     float height = 1.0f;                       // lo altos que son los centros
     float reach = 1500.0f;                     // hasta dónde se ven edificios, en metros
     float traffic = 1.0f;
-    float wet = 0.35f;                         // asfalto mojado
+    float wet = 0.10f;                         // asfalto mojado
     bool sameCity(const CityLook& o) const {
         return seed == o.seed && vegetation == o.vegetation && furniture == o.furniture && parked == o.parked && height == o.height;
     }
@@ -19,6 +19,7 @@ struct CityLook {
 
 struct Look {
     CityLook city;
+    float clouds = 1.0f; // cuántas nubes: 1 las de siempre, 0 casi ninguna
     // Imagen (bloom.comp, al final de todo)
     float exposure = 0.0f; // en diafragmas: +1 es el doble de luz
     float contrast = 1.0f, saturation = 1.0f;

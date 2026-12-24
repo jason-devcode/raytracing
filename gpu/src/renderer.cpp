@@ -595,6 +595,9 @@ void GpuRenderer::fillFrameUniform(VkCommandBuffer cmd, const FrameInput& in, Sl
     bool jump = false;
     if (clock) updateAir(cmd, s, look.hour, jump);
     if (scenario.sky()) { // en el garaje no se ve: no se hornea
+        const float clear = 1.0f - std::min(look.clouds, 1.0f) * (in.scenario == 5 ? 0.30f : 1.0f); // en la ciudad, un cielo de verano
+        const bool changed = std::fabs(clear - sky.clear) > 0.02f;
+        if (changed) sky.clear = clear;
         const Vec3 skySun = night ? moonDir : sunDir;
         // (Las nubes, más arriba, ven el sol todavía más rojo.)
         const Vec3 skyLight = night ? Vec3(0.10f, 0.12f, 0.20f) * 0.8f : sunset ? Vec3(1.0f, 0.34f, 0.13f) * 2.6f : sunLight;
@@ -608,10 +611,11 @@ void GpuRenderer::fillFrameUniform(VkCommandBuffer cmd, const FrameInput& in, Sl
             l.horizon = air.horizon * 0.20f + dim * (0.5f * air.night);
             l.ground = (air.ambient * 0.25f + air.sun * (0.05f * std::max(air.sunDir.y, 0.0f))) + dim * (0.2f * air.night);
             l.phase = air.night;
-            sky.update(cmd, l, jump, in.scene.ocean.time);
+            sky.update(cmd, l, jump || changed, in.scene.ocean.time);
             put(u.cloudNow, sky.currentTint(), 0);
             put(u.cloudBefore, sky.previousTint(), 0);
         } else {
+            if (changed) sky.forget();
             sky.update(cmd, skySun, skyLight, night ? 1.0f : sunset ? -1.0f : 0.0f, in.scene.ocean.time);
             put(u.cloudNow, Vec3(1, 1, 1), 0);
             put(u.cloudBefore, Vec3(1, 1, 1), 0);
@@ -694,7 +698,7 @@ void GpuRenderer::fillFrameUniform(VkCommandBuffer cmd, const FrameInput& in, Sl
             const float in01 = std::clamp((air.sun.x + air.sun.y) / 6.0f, 0.0f, 1.0f); // el sol que entra por la puerta
             const float lamps = lampsOn ? 0.055f : 0.0f;
             put(u.ambient, Vec3(roomAmbient.x * (0.65f * t.x + 0.35f * in01) + lamps, roomAmbient.y * (0.65f * t.y + 0.35f * in01) + 0.72f * lamps,
-                                roomAmbient.z * (0.65f * t.z + 0.35f * in01) + 0.45f * lamps) * look.bounce, 0.0047f);
+                                roomAmbient.z * (0.65f * t.z + 0.35f * in01) + 0.45f * lamps) * look.bounce, in.scenario == 5 ? 0.0030f : 0.0047f);
         }
     } else {
         put(u.airSunColor, Vec3(1, 1, 1), scenario.interior() && scenario.sky() ? 5.0f : 1.0f);

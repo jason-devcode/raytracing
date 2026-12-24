@@ -34,3 +34,13 @@ vec3 agx(vec3 x) {
     float l = dot(v, vec3(0.2126, 0.7152, 0.0722));
     return clamp(kOut * (l + (v - l) * 1.14), 0.0, 1.0); // (ya sale en sRGB)
 }
+// El revelado de la ciudad, medido sobre fotogramas de referencia de Florida a pleno sol: los negros nunca llegan a negro y tiran a
+// marrón, los blancos son algo cálidos y los colores, apagados.
+vec3 floridaFilm(vec3 x) {
+    vec3 c = agx(x);
+    float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    c = l + (c - l) * mix(0.64, 0.84, smoothstep(0.1, 0.5, l));
+    c = mix(c, c * c * (3.0 - 2.0 * c), 0.36); // algo más de contraste en los medios
+    c = mix(vec3(0.092, 0.085, 0.073), vec3(0.985, 0.958, 0.912), c);
+    return clamp(c, 0.0, 1.0);
+}

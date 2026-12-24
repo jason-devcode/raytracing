@@ -16,6 +16,8 @@ enum class CityKind {
     Signal, StreetSign, Dash, Crossing, StopLine, BusStop, Table, Chair,
     Aircon, Duct, RoofBox, Tank, Antenna,                             // azoteas
     Meter, NewsBox, MailBox, BikeRack, SignPost, ABoard, Cone, Planter, PowerPole, Wire, Litter, Drain, Arrow, Camera, Bus, Moto, // más calle
+    Dumpster, Wheelie, FencePanel, ChainPanel, Understory, Weed, FlowerTree, Billboard, Vending, FoodCart, RoadWorks, Boat, Picnic, // parcelas y solares
+    YellowLine, Stud, StopSign, MailPost,
     Umbrella, Lounger, Lifeguard, Buoy,                               // playa
     Car, ParkedCar, HeadLight, TailLight, SignalLight,                // tráfico
     Unit, Walk, Kerb, Corner, Tactile,                                                 // suelos: piezas de 1 m que se estiran
@@ -53,7 +55,7 @@ struct CityCatalog {
 
 // Sólo CPU: se llama desde el hilo de carga. materials: la malla que lleva los materiales comunes. Las que traen los
 // suyos (las escaneadas) van en meshes con own = true.
-inline constexpr int kCityReliefs = 16;
+inline constexpr int kCityReliefs = 22;
 inline constexpr float kCityCorner = 3.4f; // radio de las esquinas de las aceras
 struct CityMeshes {
     Mesh materials; // los últimos kCityReliefs son los que tienen altura (kRelief...)

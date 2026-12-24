@@ -19,7 +19,7 @@ layout(push_constant) uniform Params {
     vec4 sunDir;
     vec4 sunColor; // w = tiempo (para el viento)
     ivec4 rows;
-} P;
+} P; // sunDir.x: cuánto se despeja el cielo (0: el de siempre, 1: casi sin nubes)
 
 // Los gigantes: cúmulos de 6 a 9 km de alto, muy de vez en cuando. Uno como mucho en cada casilla de
 // 24 km, en un sitio al azar. Devuelve un campo suave: 0 en el borde, ~1.2 en el centro y negativo fuera. La forma la
@@ -76,11 +76,13 @@ void main() {
                 0.24 * valueNoise(vec3(kTurn2 * kTurn2 * g / 1050.0, 13.5)) +
                 0.13 * mix(valueNoise(vec3(g / 470.0, 19.5)), 0.5, distant);
     float edge = mix(0.70, 0.435, smoothstep(0.22, 0.80, zone)) + sparse;
+    edge += 0.16 * P.sunDir.x;
     float upBig = smoothstep(edge, edge + 0.20, big);
     // Las pequeñas, dispersas. De lejos sobran: apiñadas en unos píxeles parecen ruido.
     float small = 0.52 * valueNoise(vec3(kTurn2 * g / 1350.0, 23.5)) + 0.30 * valueNoise(vec3(g / 610.0, 29.5)) +
                   0.18 * valueNoise(vec3(kTurn2 * g / 290.0, 37.5));
     edge = mix(0.67, 0.55, smoothstep(0.05, 0.45, zone)) + sparse;
+    edge += 0.13 * P.sunDir.x;
     float upSmall = smoothstep(edge, edge + 0.16, small) * (1.0 - 0.8 * distant);
 
     float up = max(upBig, 0.55 * upSmall);
@@ -102,7 +104,7 @@ void main() {
     float age = 0.60 * valueNoise(vec3(kTurn2 * g / 3900.0, 151.5)) + 0.40 * valueNoise(vec3(g / 1300.0, 163.5));
     age = clamp(smoothstep(0.34, 0.66, age) + 0.55 * (1.0 - up) * (1.0 - up), 0.0, 1.0) * (1.0 - 0.6 * distant);
     // Y al fondo, algún gigante: en el mismo canal que la edad, en negativo.
-    float giant = giants(g);
+    float giant = P.sunDir.x > 0.3 ? -1.0 : giants(g);
     // Alrededor la edad baja a 0 poco a poco: si saltara en el borde, una nube que lo cruzara sería
     // maciza a un lado y jirones al otro, cortada por una pared recta.
     age = giant > 0.0 ? -giant : age * smoothstep(0.0, 0.40, -giant);

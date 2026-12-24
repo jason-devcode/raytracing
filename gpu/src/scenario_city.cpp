@@ -146,6 +146,7 @@ private:
         if (bulb < 0) return;
         for (int i = std::max(0, plan.avenueAt(cam.x + 260)); i <= plan.avenueAt(cam.x - 260); ++i)
             for (int j = plan.streetAt(cam.z - 260); j <= plan.streetAt(cam.z + 260); ++j) {
+                if (!plan.signalized(i, j)) continue;
                 const float ax = plan.avenueX(i), sz = plan.streetZ(j), ah = plan.avenueHalf(i), sh = plan.streetHalf(j);
                 // Los mismos sitios y giros que en Maker::roads().
                 const struct { float x, z, yaw; bool avenue, there; } posts[] = {{ax + ah + 1.6f, sz - sh - 1.6f, 0, true, true}, {ax - ah - 1.6f, sz + sh + 1.6f, 3.14159265f, true, true},

@@ -26,8 +26,8 @@ const Vec3 kPastel[] = {{0.68f, 0.49f, 0.45f}, {0.50f, 0.62f, 0.58f}, {0.72f, 0.
 const Vec3 kMuted[] = {{0.72f, 0.66f, 0.56f}, {0.78f, 0.75f, 0.68f}, {0.60f, 0.52f, 0.44f}, {0.66f, 0.67f, 0.66f}, {0.74f, 0.62f, 0.50f}, {0.82f, 0.80f, 0.76f}, {0.56f, 0.60f, 0.60f}};
 const Vec3 kAwning[] = {{0.62f, 0.10f, 0.09f}, {0.08f, 0.28f, 0.32f}, {0.12f, 0.20f, 0.42f}, {0.72f, 0.70f, 0.64f}, {0.70f, 0.38f, 0.08f}};
 // Los coches de una calle cualquiera: sobre todo blancos, negros y grises.
-const Vec3 kCars[] = {{0.62f, 0.62f, 0.61f}, {0.66f, 0.66f, 0.65f}, {0.018f, 0.018f, 0.020f}, {0.018f, 0.018f, 0.020f}, {0.20f, 0.205f, 0.21f}, {0.42f, 0.43f, 0.44f},
-                      {0.36f, 0.018f, 0.016f}, {0.025f, 0.055f, 0.16f}, {0.10f, 0.12f, 0.10f}, {0.50f, 0.44f, 0.34f}, {0.62f, 0.26f, 0.03f}, {0.04f, 0.22f, 0.24f}};
+const Vec3 kCars[] = {{0.62f, 0.62f, 0.61f}, {0.70f, 0.69f, 0.66f}, {0.010f, 0.010f, 0.011f}, {0.012f, 0.012f, 0.014f}, {0.085f, 0.088f, 0.092f}, {0.34f, 0.35f, 0.36f}, {0.20f, 0.21f, 0.22f},
+                      {0.30f, 0.010f, 0.010f}, {0.16f, 0.006f, 0.010f}, {0.012f, 0.035f, 0.13f}, {0.03f, 0.10f, 0.22f}, {0.022f, 0.045f, 0.030f}, {0.25f, 0.20f, 0.13f}, {0.10f, 0.055f, 0.030f}, {0.55f, 0.20f, 0.015f}};
 
 } // namespace
 
@@ -83,8 +83,17 @@ Zone CityPlan::zone(int i, int j) const {
     const int k = ((j % 19) + 19) % 19;
     if (i <= 1 && k >= 9 && k <= 14) return Zone::Condo; // el tramo de costa de las torres
     if (i == 0 || (i == 1 && h < 0.6f)) return Zone::Deco;
-    if (i > 11 && h > 0.35f) return Zone::Quiet;
+    if (i >= 3 && h > (i > 7 ? 0.25f : 0.50f)) return Zone::Quiet;
     return Zone::Mixed;
+}
+
+bool CityPlan::signalized(int i, int j) const {
+    if (i > 0 && avenueLanes(i) == 1 && streetLanes(j) == 1) {
+        int quiet = 0;
+        for (int a = i - 1; a <= i; ++a) for (int b = j - 1; b <= j; ++b) quiet += zone(std::max(a, 0), b) == Zone::Quiet || zone(std::max(a, 0), b) == Zone::Mixed;
+        return quiet < 2;
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------- una manzana
@@ -119,7 +128,7 @@ const Rule kRules[] = {
     {CityKind::Hydrant, Anchor::Kerb, Facing::Road, 88, 12, 0.60f, 0.7f, 0.85f, 1, 1, kAll, 2},
     {CityKind::Palm, Anchor::Kerb, Facing::Any, 10.5f, 1.4f, 1.15f, 0.9f, 0.92f, 0.85f, 1.15f, kCoast | bit(Zone::Park), 1},
     {CityKind::Palm, Anchor::Kerb, Facing::Any, 19, 3.0f, 1.15f, 0.9f, 0.70f, 0.8f, 1.05f, kCity, 1},
-    {CityKind::Tree, Anchor::Kerb, Facing::Any, 13, 2.5f, 1.3f, 1.0f, 0.75f, 0.8f, 1.2f, kCity | bit(Zone::Quiet), 1},
+    {CityKind::Tree, Anchor::Kerb, Facing::Any, 11, 2.5f, 1.3f, 1.0f, 0.85f, 0.75f, 1.1f, kCity, 1},
     {CityKind::Bench, Anchor::Kerb, Facing::Houses, 27, 7, 1.35f, 1.2f, 0.60f, 1, 1, kAll & ~bit(Zone::Quiet), 2},
     {CityKind::OldBin, Anchor::Kerb, Facing::Any, 34, 9, 1.0f, 0.5f, 0.55f, 0.95f, 1.05f, kAll, 2},
     {CityKind::Cabinet, Anchor::Kerb, Facing::Houses, 70, 22, 0.85f, 0.6f, 0.60f, 1, 1.1f, kAll, 2},
@@ -129,6 +138,9 @@ const Rule kRules[] = {
     {CityKind::NewsBox, Anchor::Kerb, Facing::Houses, 46, 14, 0.85f, 0.5f, 0.45f, 1, 1, kCity, 2},
     {CityKind::MailBox, Anchor::Kerb, Facing::Houses, 95, 25, 0.80f, 0.6f, 0.7f, 1, 1, kAll, 2},
     {CityKind::BikeRack, Anchor::Kerb, Facing::Road, 62, 18, 1.3f, 1.3f, 0.55f, 1, 1, kAll & ~bit(Zone::Quiet), 2},
+    {CityKind::Vending, Anchor::Kerb, Facing::Road, 85, 30, 3.7f, 0.8f, 0.5f, 1, 1, bit(Zone::Mixed) | bit(Zone::Deco), 2},
+    {CityKind::FoodCart, Anchor::Kerb, Facing::Road, 130, 45, 2.3f, 1.5f, 0.45f, 1, 1, bit(Zone::Mixed) | kCoast | bit(Zone::Downtown), 2},
+    {CityKind::RoadWorks, Anchor::Kerb, Facing::Any, 190, 70, 1.6f, 1.8f, 0.4f, 1, 1, kCity, 2},
     {CityKind::Moto, Anchor::Kerb, Facing::Road, 70, 25, 1.55f, 1.1f, 0.45f, 1, 1, kAll, 2},
     {CityKind::Planter, Anchor::Kerb, Facing::Road, 21, 6, 1.25f, 0.8f, 0.45f, 0.85f, 1.15f, kCoast | bit(Zone::Downtown), 1},
     {CityKind::ABoard, Anchor::Kerb, Facing::Any, 27, 9, 2.4f, 0.6f, 0.45f, 0.95f, 1.1f, bit(Zone::Deco) | bit(Zone::Mixed), 2},
@@ -138,6 +150,8 @@ const Rule kRules[] = {
     {CityKind::Flowers, Anchor::Kerb, Facing::Any, 12, 4, 1.15f, 0.9f, 0.40f, 0.7f, 1.1f, kCoast, 1},
     {CityKind::Bag, Anchor::Alley, Facing::Any, 7, 3, 0.45f, 0.35f, 0.40f, 0.85f, 1.2f, kAll & ~bit(Zone::Park), 2},
     {CityKind::Carton, Anchor::Alley, Facing::Any, 9, 4, 0.55f, 0.4f, 0.40f, 0.9f, 1.4f, kAll & ~bit(Zone::Park), 2},
+    {CityKind::Dumpster, Anchor::Alley, Facing::Any, 19, 5, 0.95f, 1.1f, 0.8f, 1, 1, kAll & ~bit(Zone::Park), 2},
+    {CityKind::Weed, Anchor::Alley, Facing::Any, 2.2f, 1.0f, 0.15f, 0.05f, 0.7f, 1.0f, 2.6f, kAll & ~bit(Zone::Park), 1},
     {CityKind::OldBin, Anchor::Alley, Facing::Any, 12, 4, 0.50f, 0.5f, 0.70f, 1, 1.1f, kAll & ~bit(Zone::Park), 2},
 };
 
@@ -162,7 +176,7 @@ struct Maker {
         const CityMould& w = cat.moulds[size_t(mould)];
         const float c = std::cos(yaw), s = std::sin(yaw);
         // Lo que también hace falta de lejos va en sus listas.
-        std::vector<CityItem>& list = w.kind == CityKind::Lamp || w.kind == CityKind::RoofBox ? out.big : w.kind == CityKind::Palm || w.kind == CityKind::Tree ? out.green : wanted;
+        std::vector<CityItem>& list = w.kind == CityKind::Lamp || w.kind == CityKind::RoofBox ? out.big : w.kind == CityKind::Palm || w.kind == CityKind::Tree || w.kind == CityKind::FlowerTree ? out.green : wanted;
         CityItem it;
         it.mould = mould;
         it.seed = dice.bits();
@@ -191,7 +205,30 @@ struct Maker {
             surface ? Vec3(1, 1, 1) : along == 2 ? Vec3(0.5f * (x0 + x1), 0.5f * (x1 - x0), 0) : Vec3(0.5f * (z0 + z1), 0.5f * (z1 - z0), 1));
     }
 
+    CityKind leafy() { const float r = dice(); return r < 0.56f ? CityKind::Tree : r < 0.92f || cat.of(CityKind::FlowerTree).empty() ? CityKind::Palm : CityKind::FlowerTree; }
+    CityKind shrub() { const float r = dice(); return r < 0.42f && !cat.of(CityKind::Understory).empty() ? CityKind::Understory : r < 0.80f ? CityKind::Bush : CityKind::Flowers; }
+    void suburb(float x0, float x1, float z0, float z1);
+    void vacant(float front, float side, float z0, float z1, float depth);
+    // Una hilera de paneles de valla de a hacia b.
+    void fence(CityKind kind, const Vec3& a, const Vec3& b) {
+        const float len = length(b - a);
+        if (len < 1 || cat.of(kind).empty()) return;
+        const Vec3 d = (b - a) / len;
+        const float yaw = std::atan2(-d.z, d.x);
+        const int m = cat.pick(kind, dice.bits());
+        const CityMould& w = cat.moulds[size_t(m)];
+        const float step = w.hi.x - w.lo.x;
+        const int n = std::max(1, int(len / step + 0.5f));
+        for (int k = 0; k < n; ++k) {
+            const float s = (float(k) + 0.5f) * len / float(n);
+            const int one = kind == CityKind::FencePanel && dice.chance(0.3f) ? cat.pick(kind, dice.bits()) : m;
+            const CityMould& q = cat.moulds[size_t(one)];
+            put(out.small, one, a + d * s + Vec3(0, dice(-0.03f, 0.01f), 0), yaw + dice(-0.012f, 0.012f), Vec3(len / float(n) / (q.hi.x - q.lo.x) * 1.01f, dice(0.97f, 1.03f), 1), Vec3(1, 1, 1));
+        }
+    }
+
     void roof(const CityMould& w, const Vec3& at, float yaw, Zone zone) {
+        if (!w.floors) return; // los modelos reales ya traen la suya
         // Lo que hay en una azotea: el casetón de la escalera, máquinas en fila junto al peto, algún depósito.
         const bool flat = w.kind == CityKind::Deco || w.kind == CityKind::Apartment || w.kind == CityKind::Shop;
         if (!flat) return;
@@ -234,6 +271,12 @@ struct Maker {
         float z = z0;
         int last = -1;
         while (z < z1 - 6) {
+            if ((zone == Zone::Mixed) && z > z0 + 4 && z < z1 - 22 && dice.chance(0.13f)) { // un solar
+                const float w = dice(13, 20);
+                vacant(front, side, z, z + w, depth);
+                z += w + 0.5f;
+                continue;
+            }
             int best = -1;
             CityKind kind = CityKind::Shop;
             for (int tries = 0; tries < 14 && best < 0; ++tries) {
@@ -245,7 +288,7 @@ struct Maker {
             }
             if (best < 0) { // no cabe nada: el hueco se queda como jardín
                 for (float q = z + 1; q < z1 - 1; q += dice(1.6f, 2.6f))
-                    small(dice.chance(0.3f) ? CityKind::Flowers : CityKind::Bush, Vec3(front - side * dice(1.0f, 5.0f), kKerb, q), dice(0, 6.28f), dice(0.9f, 1.5f), Vec3(1, 1, 1));
+                    small(shrub(), Vec3(front - side * dice(1.0f, 5.0f), kKerb, q), dice(0, 6.28f), dice(0.9f, 1.5f), Vec3(1, 1, 1));
                 break;
             }
             last = best;
@@ -268,7 +311,7 @@ struct Maker {
             const float gap = kind == CityKind::House ? dice(3.0f, 6.0f) : kind == CityKind::Office ? dice(3, 7) : kind == CityKind::Tower ? dice(5, 11) : kind == CityKind::Deco ? dice(1.4f, 3.4f) : dice.chance(0.8f) ? 0.04f : dice(1.5f, 3.0f);
             if (gap > 1.2f)
                 for (float k = 1.0f; k < std::min(9.0f, depth - 2); k += dice(1.2f, 2.2f))
-                    small(dice.chance(0.25f) ? CityKind::Flowers : CityKind::Bush, Vec3(at.x - side * k, kKerb, z + width + 0.5f * gap + dice(-0.3f, 0.3f)), dice(0, 6.28f), dice(0.8f, 1.3f), Vec3(1, 1, 1));
+                    small(shrub(), Vec3(at.x - side * k, kKerb, z + width + 0.5f * gap + dice(-0.3f, 0.3f)), dice(0, 6.28f), dice(0.8f, 1.3f), Vec3(1, 1, 1));
             z += width + gap;
         }
     }
@@ -329,6 +372,8 @@ struct Maker {
                     const float yaw = r.facing == Facing::Road ? toRoad : r.facing == Facing::Houses ? toRoad + kPi : dice(0, 2 * kPi);
                     const int m = r.kind == CityKind::Lamp ? cat.of(CityKind::Lamp)[0] : cat.pick(r.kind, dice.bits());
                     if (m >= 0) put(out.small, m, p, yaw, Vec3(1, 1, 1) * dice(r.lo, r.hi), r.kind == CityKind::NewsBox || r.kind == CityKind::Moto ? cityBright(dice.bits()) : Vec3(1, 1, 1));
+                    if ((r.kind == CityKind::Tree || r.kind == CityKind::Palm) && dice.chance(0.6f)) // al pie, el alcorque plantado
+                        for (int q = 0; q < 4; ++q) small(shrub(), p + dir * dice(-0.9f, 0.9f) + in * dice(-0.35f, 0.45f), dice(0, 6.28f), dice(0.45f, 0.85f));
                     if (r.kind == CityKind::Planter) small(dice.chance(0.5f) ? CityKind::Bush : CityKind::Flowers, p + Vec3(0, 0.60f, 0), dice(0, 6), dice(0.42f, 0.55f));
                     if (r.kind == CityKind::Lamp && !cat.of(CityKind::Litter).empty()) // hojas al pie, en el bordillo
                         small(CityKind::Litter, a + dir * (at + dice(-4, 4)) - in * 0.22f + Vec3(0, 0.002f, 0), std::atan2(-dir.z, dir.x));
@@ -339,11 +384,11 @@ struct Maker {
     }
 
     // Coches aparcados en cordón.
-    void parking(const Vec3& a, const Vec3& b, const Vec3& in, float corner) {
+    void parking(const Vec3& a, const Vec3& b, const Vec3& in, float corner, float full = 1) {
         const Vec3 dir = normalize(b - a);
         const float len = length(b - a);
         for (float s = corner + 6; s < len - corner - 6; s += dice(5.7f, 6.6f)) {
-            if (!dice.chance(plan.look().parked)) continue;
+            if (!dice.chance(plan.look().parked * full)) continue;
             const Vec3 p = a + dir * s - in * dice(1.15f, 1.35f);
             bool hydrant = false; // delante de una boca de incendios no se aparca
             for (const CityItem& it : out.small)
@@ -375,27 +420,41 @@ void Maker::roads(int i, int j) {
     
     const int dash = cat.of(CityKind::Dash)[0], stripe = cat.of(CityKind::Crossing)[0], stop = cat.of(CityKind::StopLine)[0];
     const Vec3 one(1, 1, 1);
-    const auto lines = [&](float half, int lanes, const std::function<void(float, float, float)>& at, float length) {
-        for (float s = 11; s < length - 11; s += 9) {
-            if (lanes == 1) at(0, s, 1);
-            else { at(-3.4f, s, 1); at(3.4f, s, 1); }
+    const bool calm = plan.zone(i, j) == Zone::Quiet, lights = plan.signalized(i, j);
+    // El eje, amarillo: doble y continuo cerca de los cruces o con dos carriles; si no, discontinuo. En los barrios, sólo junto al cruce.
+    const int yellow = cat.of(CityKind::YellowLine)[0];
+    const auto axis = [&](int lanes, const std::function<void(int, float, float)>& at, float length) {
+        for (float s = 8.5f; s < length - 8.5f; s += 3) {
+            const bool near = s < 24 || s > length - 24;
+            if (lanes == 2 || near) { at(yellow, -0.13f, s); at(yellow, 0.13f, s); }
+            else if (!calm && int(s / 3) % 3 == 0) at(yellow, 0, s);
         }
-        if (lanes == 2) for (float s = 9; s < length - 9; s += 3) { at(-0.16f, s, 1); at(0.16f, s, 1); } // doble continua
-        for (float s = 8; s < length - 8; s += 3) { at(-half + 2.35f, s, 0.7f); at(half - 2.35f, s, 0.7f); } // aparcamiento
+        for (float s = 9.7f; s < length - 9; s += 12) at(cat.of(CityKind::Stud)[0], 0.30f, s);
+        if (lanes == 2) for (float s = 17.5f; s < length - 13; s += 18) for (float o : {-3.4f, 3.4f}) at(cat.of(CityKind::Stud)[1], o, s);
+    };
+    axis(plan.avenueLanes(i), [&](int m, float o, float s) { put(out.small, m, Vec3(ax + o, 0, sz + sh + s), 0, Vec3(1, 1, m == yellow ? 1.02f : 1), one); }, nz - nh - sz - sh);
+    axis(plan.streetLanes(j), [&](int m, float o, float s) { put(out.small, m, Vec3(ax - ah - s, 0, sz + o), 0.5f * kPi, Vec3(1, 1, m == yellow ? 1.02f : 1), one); }, ax - ah - bx - bh);
+    const auto lines = [&](float half, int lanes, const std::function<void(float, float, float)>& at, float length) {
+        if (lanes == 2) for (float s = 13; s < length - 13; s += 9) { at(-3.4f, s, 1); at(3.4f, s, 1); }
+        if (!calm) for (float s = 10; s < length - 10; s += 3) { at(-half + 2.35f, s, 0.7f); at(half - 2.35f, s, 0.7f); } // aparcamiento
     };
     lines(ah, plan.avenueLanes(i), [&](float o, float s, float w) { put(out.small, dash, Vec3(ax + o, 0, sz + sh + s), 0, Vec3(w, 1, 1.02f), one); }, nz - nh - sz - sh);
     lines(sh, plan.streetLanes(j), [&](float o, float s, float w) { put(out.small, dash, Vec3(ax - ah - s, 0, sz + o), 0.5f * kPi, Vec3(w, 1, 1.02f), one); }, ax - ah - bx - bh);
     // Pasos de peatones a los cuatro lados y su línea de detención.
     for (int side = -1; side <= 1; side += 2) {
-        for (float x = -ah + 1.0f; x < ah - 0.8f; x += 1.02f) put(out.small, stripe, Vec3(ax + x, 0, sz + float(side) * (sh + 4.2f)), 0, one, one);
-        put(out.small, stop, Vec3(ax + float(side) * 0.5f * ah, 0, sz + float(side) * (sh + 6.4f)), 0, Vec3(ah - 0.4f, 1, 1), one);
+        if (lights || !calm) for (float x = -ah + 1.0f; x < ah - 0.8f; x += 1.02f) put(out.small, stripe, Vec3(ax + x, 0, sz + float(side) * (sh + 4.2f)), 0, one, one);
+        if (lights) put(out.small, stop, Vec3(ax + float(side) * 0.5f * ah, 0, sz + float(side) * (sh + 6.4f)), 0, Vec3(ah - 0.4f, 1, 1), one);
         for (float z = -sh + 1.0f; z < sh - 0.8f; z += 1.02f)
-            if (side < 0 || i > 0) put(out.small, stripe, Vec3(ax + float(side) * (ah + 4.2f), 0, sz + z), 0.5f * kPi, one, one);
+            if ((side < 0 || i > 0) && (lights || !calm)) put(out.small, stripe, Vec3(ax + float(side) * (ah + 4.2f), 0, sz + z), 0.5f * kPi, one, one);
         if (side < 0 || i > 0) put(out.small, stop, Vec3(ax + float(side) * (ah + 6.4f), 0, sz - float(side) * 0.5f * sh), 0.5f * kPi, Vec3(sh - 0.4f, 1, 1), one);
     }
     // Un semáforo por sentido, pasado el cruce, con su brazo sobre los carriles que lo miran.
     const int sig = cat.pick(CityKind::Signal, 0);
-    if (sig >= 0) {
+    if (!lights) {
+        const int sign = cat.of(CityKind::StopSign)[0];
+        put(out.small, sign, Vec3(ax - ah - 3.6f, kKerb, sz + sh + 0.9f), -0.5f * kPi, one, one); // los que llegan hacia +x
+        put(out.small, sign, Vec3(ax + ah + 3.6f, kKerb, sz - sh - 0.9f), 0.5f * kPi, one, one);
+    } else if (sig >= 0) {
         // (su cara de luces es +z y su brazo va hacia -x)
         put(out.small, sig, Vec3(ax + ah + 1.6f, kKerb, sz - sh - 1.6f), 0, one, one);   // para los que van hacia -z
         put(out.small, sig, Vec3(ax - ah - 1.6f, kKerb, sz + sh + 1.6f), kPi, one, one); // hacia +z
@@ -404,7 +463,7 @@ void Maker::roads(int i, int j) {
     }
     // Flechas en los carriles, antes de la línea de detención.
     const auto& arrows = cat.of(CityKind::Arrow);
-    if (arrows.size() > 1) {
+    if (arrows.size() > 1 && lights) {
         const int lanes = plan.avenueLanes(i), across = plan.streetLanes(j);
         for (int l = 0; l < lanes; ++l)
             for (int d = -1; d <= 1; d += 2) // (la punta mira a -z)
@@ -454,27 +513,29 @@ void Maker::block(int i, int j) {
         // Las esquinas quedan despejadas para los pasos de peatones.
         for (float x : {x0, x1}) for (float z : {z0, z1}) taken.push_back({x, z, 5.2f});
         const float corner = 5.5f;
-        kerbSide(Vec3(x1, 0, z0), Vec3(x1, 0, z1), Vec3(-1, 0, 0), zone, corner);
-        kerbSide(Vec3(x0, 0, z1), Vec3(x0, 0, z0), Vec3(1, 0, 0), zone, corner);
-        kerbSide(Vec3(x0, 0, z0), Vec3(x1, 0, z0), Vec3(0, 0, 1), zone, corner);
-        kerbSide(Vec3(x1, 0, z1), Vec3(x0, 0, z1), Vec3(0, 0, -1), zone, corner);
-        parking(Vec3(x1, 0, z0), Vec3(x1, 0, z1), Vec3(-1, 0, 0), corner); // se circula por la derecha
-        parking(Vec3(x0, 0, z1), Vec3(x0, 0, z0), Vec3(1, 0, 0), corner);
-        parking(Vec3(x0, 0, z0), Vec3(x1, 0, z0), Vec3(0, 0, 1), corner);
-        parking(Vec3(x1, 0, z1), Vec3(x0, 0, z1), Vec3(0, 0, -1), corner);
+        if (zone != Zone::Quiet) {
+            kerbSide(Vec3(x1, 0, z0), Vec3(x1, 0, z1), Vec3(-1, 0, 0), zone, corner);
+            kerbSide(Vec3(x0, 0, z1), Vec3(x0, 0, z0), Vec3(1, 0, 0), zone, corner);
+            kerbSide(Vec3(x0, 0, z0), Vec3(x1, 0, z0), Vec3(0, 0, 1), zone, corner);
+            kerbSide(Vec3(x1, 0, z1), Vec3(x0, 0, z1), Vec3(0, 0, -1), zone, corner);
+        }
+        const float full = zone == Zone::Quiet ? 0.30f : 1.0f;
+        parking(Vec3(x1, 0, z0), Vec3(x1, 0, z1), Vec3(-1, 0, 0), corner, full); // se circula por la derecha
+        parking(Vec3(x0, 0, z1), Vec3(x0, 0, z0), Vec3(1, 0, 0), corner, full);
+        parking(Vec3(x0, 0, z0), Vec3(x1, 0, z0), Vec3(0, 0, 1), corner, full);
+        parking(Vec3(x1, 0, z1), Vec3(x0, 0, z1), Vec3(0, 0, -1), corner, full);
     }
     // En los barrios bajos la luz va por postes de madera, a un lado del callejón de atrás.
     if (zone == Zone::Mixed || zone == Zone::Quiet) {
-        const int pole = cat.of(CityKind::PowerPole)[0], wire = cat.of(CityKind::Wire)[0];
-        const float px = 0.5f * (bx0 + bx1) + 1.9f, step = (z1 - z0 + plan.streetHalf(j) + plan.streetHalf(j + 1)) / 3;
+        const int wire = cat.of(CityKind::Wire)[0];
+        const float px = zone == Zone::Quiet ? x1 - 1.0f : 0.5f * (bx0 + bx1) + 1.9f, step = (z1 - z0 + plan.streetHalf(j) + plan.streetHalf(j + 1)) / 3;
         for (int k = 0; k < 3; ++k) { // el vano que cruza la calle engancha con la manzana siguiente si también los tiene
             const float z = z0 + 2.0f + step * float(k);
-            put(out.small, pole, Vec3(px, kKerb, z), 0, Vec3(1, 1, 1), Vec3(1, 1, 1));
+            put(out.small, cat.pick(CityKind::PowerPole, dice.bits()), Vec3(px, kKerb, z), 0, Vec3(1, 1, 1), Vec3(1, 1, 1));
             if (k < 2) put(out.small, wire, Vec3(px, kKerb, z), 0, Vec3(1, 1, step), Vec3(1, 1, 1));
         }
-        const Zone next = plan.zone(i, j + 1);
-        if (next == Zone::Mixed || next == Zone::Quiet) {
-            const float nx = 0.5f * (bx0 + bx1) + 1.9f, za = z0 + 2.0f + step * 2, zb = plan.streetZ(j + 1) + plan.streetHalf(j + 1) + 2.0f;
+        if (plan.zone(i, j + 1) == zone) {
+            const float nx = px, za = z0 + 2.0f + step * 2, zb = plan.streetZ(j + 1) + plan.streetHalf(j + 1) + 2.0f;
             put(out.small, wire, Vec3(nx, kKerb, za), 0, Vec3(1, 1, zb - za), Vec3(1, 1, 1));
         }
     }
@@ -486,6 +547,10 @@ void Maker::block(int i, int j) {
         const Vec3 p = longSide ? Vec3(dice.chance(0.5f) ? x0 + off : x1 - off, wall ? kKerb + 0.004f : 0.002f, dice(z0 + 4, z1 - 4)) : Vec3(dice(x0 + 4, x1 - 4), wall ? kKerb + 0.004f : 0.002f, dice.chance(0.5f) ? z0 + (wall ? 3.0f : off) : z1 - (wall ? 3.0f : off));
         small(CityKind::Litter, p, longSide ? 0.5f * kPi : 0, dice(0.7f, 1.3f));
     }
+    if (zone == Zone::Quiet) {
+        suburb(x0, x1, z0, z1);
+        return;
+    }
     if (zone == Zone::Park) {
         ground(3, bx0, bx1, bz0, bz1, kKerb + 0.02f);
         const float cx = 0.5f * (bx0 + bx1), cz = 0.5f * (bz0 + bz1);
@@ -493,13 +558,13 @@ void Maker::block(int i, int j) {
         ground(4, bx0 - 0.1f, bx1 + 0.1f, cz - 1.6f, cz + 1.6f, kKerb + 0.036f);
         ground(4, cx - 6, cx + 6, cz - 6, cz + 6, kKerb + 0.037f);
         
-        for (int k = 0; k < 60; ++k) {
+        for (int k = 0; k < 150; ++k) {
             const float x = dice(bx0 + 2, bx1 - 2), z = dice(bz0 + 2, bz1 - 2);
             if (std::fabs(x - cx) < 3.2f || std::fabs(z - cz) < 3.2f || (std::fabs(x - cx) < 8 && std::fabs(z - cz) < 8)) continue;
-            const bool tree = dice.chance(0.55f);
-            if (!isFree(x, z, tree ? 2.6f : 1.0f)) continue;
-            taken.push_back({x, z, tree ? 2.6f : 1.0f});
-            small(tree ? (dice.chance(0.5f) ? CityKind::Tree : CityKind::Palm) : dice.chance(0.4f) ? CityKind::Flowers : CityKind::Bush, Vec3(x, kKerb, z), dice(0, 6.28f), tree ? dice(0.9f, 1.35f) : dice(0.9f, 1.5f));
+            const bool tree = dice.chance(0.40f);
+            if (!isFree(x, z, tree ? 2.4f : 0.9f)) continue;
+            taken.push_back({x, z, tree ? 2.4f : 0.9f});
+            small(tree ? leafy() : shrub(), Vec3(x, kKerb, z), dice(0, 6.28f), tree ? dice(0.9f, 1.35f) : dice(0.9f, 1.5f));
         }
         for (int k = 0; k < 4; ++k) {
             const float a = 0.5f * kPi * float(k) + 0.25f * kPi;
@@ -523,14 +588,130 @@ void Maker::block(int i, int j) {
         for (int side = -1; side <= 1; side += 2)
             for (float s = bz0 + 3 + dice(0, r.every); s < bz1 - 3; s += r.every) {
                 if (!dice.chance(r.chance * std::min(1.0f, plan.look().furniture))) continue;
-                const int group = r.kind == CityKind::OldBin ? 1 : 1 + dice.pick(4); // la basura se amontona
+                const int group = r.kind == CityKind::OldBin || r.kind == CityKind::Dumpster ? 1 : 1 + dice.pick(4); // la basura se amontona
                 for (int k = 0; k < group; ++k) {
                     const float x = mx + float(side) * (0.5f * alley - r.offset - 0.3f * dice()), z = s + dice(-r.jitter, r.jitter) * 0.35f;
                     if (!isFree(x, z, r.clear * 0.8f)) continue;
                     taken.push_back({x, z, r.clear * 0.8f});
-                    small(r.kind, Vec3(x, kKerb + 0.01f, z), dice(0, 6.28f), dice(r.lo, r.hi));
+                    small(r.kind, Vec3(x, kKerb + 0.01f, z), r.kind == CityKind::Dumpster ? (side > 0 ? -0.5f : 0.5f) * kPi + dice(-0.08f, 0.08f) : dice(0, 6.28f), dice(r.lo, r.hi));
                 }
             }
+    }
+}
+
+void Maker::vacant(float front, float side, float z0, float z1, float depth) {
+    // Un solar: aparcamiento de grava y asfalto viejo, con su alambrada, un contenedor y a veces un anuncio.
+    const float back = front - side * (depth - 0.4f), a = std::min(front, back), b = std::max(front, back);
+    const bool paved = dice.chance(0.65f);
+    ground(paved ? 0 : 3, a, b, z0, z1, kKerb + 0.012f);
+    const auto at = [&](float in, float z) { return Vec3(front - side * in, kKerb + 0.012f, z); };
+    if (paved)
+        for (float z = z0 + 1.7f; z < z1 - 1.3f; z += 2.7f)
+            for (int r = 0; r < 2; ++r)
+                if (dice.chance(0.55f)) put(out.small, cat.pick(CityKind::Car, dice.bits()), at(r ? depth - 3.6f : 4.6f, z), (dice.chance(0.5f) ? 0.5f : -0.5f) * kPi + dice(-0.04f, 0.04f), Vec3(1, 1, 1), cityCarColor(dice.bits()));
+    fence(CityKind::ChainPanel, at(0.3f, z0 + 0.1f), at(depth - 0.5f, z0 + 0.1f));
+    fence(CityKind::ChainPanel, at(0.3f, z1 - 0.1f), at(depth - 0.5f, z1 - 0.1f));
+    fence(CityKind::ChainPanel, at(0.3f, z0 + 5.5f), at(0.3f, z1));
+    small(CityKind::Dumpster, at(depth - 1.4f, z0 + 1.6f), side * 0.5f * kPi);
+    if (dice.chance(0.4f)) small(CityKind::Billboard, at(depth - 4.0f, 0.5f * (z0 + z1)), side * 0.5f * kPi + dice(-0.3f, 0.3f));
+    for (int k = 0; k < 46; ++k) {
+        const bool edge = dice.chance(0.75f);
+        const float z = edge ? (dice.chance(0.5f) ? z0 + dice(0.1f, 0.7f) : z1 - dice(0.1f, 0.7f)) : dice(z0, z1);
+        small(dice.chance(0.8f) || paved ? CityKind::Weed : CityKind::Bush, at(dice(0.5f, depth - 0.6f), z), dice(0, 6.28f), dice(1.2f, 3.2f));
+    }
+    if (!paved) for (int k = 0; k < 3; ++k) small(leafy(), at(dice(4, depth - 2), dice(z0 + 2, z1 - 2)), dice(0, 6.28f), dice(0.7f, 1.1f));
+}
+
+// Casas en su parcela: césped hasta el bordillo, acera estrecha, entrada de coche, valla, árboles delante y sobre todo detrás.
+void Maker::suburb(float x0, float x1, float z0, float z1) {
+    const float R = kCityCorner + 0.6f, y = kKerb + 0.014f, verge = 2.1f, walk = 3.6f;
+    // La acera cubre toda la manzana: encima, el césped de la mediana y el de las parcelas.
+    ground(3, x1 - verge, x1 - 0.2f, z0 + R + 2.2f, z1 - R - 2.2f, y);
+    ground(3, x0 + 0.2f, x0 + verge, z0 + R + 2.2f, z1 - R - 2.2f, y);
+    ground(3, x0 + R + 2.2f, x1 - R - 2.2f, z0 + 0.2f, z0 + verge, y);
+    ground(3, x0 + R + 2.2f, x1 - R - 2.2f, z1 - verge, z1 - 0.2f, y);
+    ground(3, x0 + walk, x1 - walk, z0 + walk, z1 - walk, y);
+    const float mid = 0.5f * (x0 + x1);
+    const float amount = plan.look().vegetation;
+    const Vec3 one(1, 1, 1);
+    std::vector<int> recent;
+    for (int s = -1; s <= 1; s += 2) {
+        const float side = float(s), kerbX = s > 0 ? x1 : x0, front = kerbX - side * walk, depth = std::fabs(front - mid) - 0.3f;
+        const auto at = [&](float in, float z) { return Vec3(front - side * in, y, z); }; // in: hacia el fondo de la parcela
+        float z = z0 + walk + 0.4f;
+        CityKind before = CityKind::FencePanel;
+        while (z < z1 - walk - 11) {
+            float w = dice(13.5f, 19.5f);
+            if (z + w > z1 - walk - 11) w = z1 - walk - 0.4f - z;
+            const float zEnd = z + w;
+            // La casa que quepa, y al lado contrario la entrada del coche.
+            int house = -1;
+            for (int k = 0; k < 16 && house < 0; ++k) {
+                const int m = cat.pick(CityKind::House, dice.bits());
+                const CityMould& q = cat.moulds[size_t(m)];
+                if (std::find(recent.begin(), recent.end(), m) != recent.end() && k < 13) continue; // ni la de al lado ni la de más allá
+                if (q.hi.x - q.lo.x < w - 4.6f && q.hi.z - q.lo.z < depth - 6) house = m;
+            }
+            recent.push_back(house);
+            if (recent.size() > 5) recent.erase(recent.begin());
+            const bool right = dice.chance(0.5f);
+            const float drive = right ? zEnd - 1.9f : z + 1.9f;
+            const float setback = dice(5.2f, 8.4f);
+            float hw = 4, hd = 8, hz = 0.5f * (z + zEnd);
+            if (house >= 0) {
+                const CityMould& q = cat.moulds[size_t(house)];
+                hw = 0.5f * (q.hi.x - q.lo.x);
+                hd = q.hi.z - q.lo.z;
+                hz = right ? z + 0.8f + hw + dice(0, std::max(0.0f, w - 2 * hw - 4.8f)) : zEnd - 0.8f - hw - dice(0, std::max(0.0f, w - 2 * hw - 4.8f));
+                const Vec3 tint = kPastel[dice.pick(int(std::size(kPastel)))];
+                put(out.big, house, at(std::min(setback, depth - hd - 0.5f), hz) - Vec3(0, 0.03f, 0), side * 0.5f * kPi + dice(-0.02f, 0.02f), one, tint);
+                for (float k = -hd; k <= 0; k += 1.6f) taken.push_back({front - side * (setback - k * 1.0f), hz, hw + 0.3f});
+            }
+            // Entrada de hormigón del bordillo al costado de la casa, y del porche a la acera.
+            const float deep = setback + dice(3.0f, 7.0f);
+            const float ga = front - side * deep, gb = kerbX - side * 0.2f;
+            ground(1, std::min(ga, gb), std::max(ga, gb), drive - 1.45f, drive + 1.45f, y + 0.008f);
+            for (float k = 0; k < deep; k += 1.5f) taken.push_back({front - side * k, drive, 1.5f});
+            const float pa = front - side * setback, pb = front;
+            ground(1, std::min(pa, pb), std::max(pa, pb), hz - 0.55f, hz + 0.55f, y + 0.007f);
+            if (dice.chance(0.78f)) put(out.small, cat.pick(CityKind::Car, dice.bits()), at(deep - 2.7f, drive + dice(-0.15f, 0.15f)), (dice.chance(0.7f) ? -side : side) * 0.5f * kPi + dice(-0.03f, 0.03f), one, cityCarColor(dice.bits()));
+            else if (dice.chance(0.25f)) small(CityKind::Boat, at(deep - 3.0f, drive), side * 0.5f * kPi, 0.85f);
+            if (dice.chance(0.35f) && deep > 9.5f) put(out.small, cat.pick(CityKind::Car, dice.bits()), at(deep - 8.0f, drive), -side * 0.5f * kPi, one, cityCarColor(dice.bits()));
+            small(CityKind::MailPost, Vec3(kerbX - side * 0.55f, y, drive + (right ? -2.0f : 2.0f)), side * 0.5f * kPi, 1, cityBright(dice.bits()));
+            for (int k = 0; k < 2; ++k) small(CityKind::Wheelie, at(setback + 1.0f + 0.75f * float(k), hz + (right ? hw + 0.5f : -hw - 0.5f)), dice(-0.2f, 0.2f) + (right ? 0.0f : kPi));
+            // Arriates pegados a la fachada y a los costados.
+            for (float q = hz - hw; q <= hz + hw; q += dice(0.55f, 1.15f)) if (std::fabs(q - hz) > 0.9f && dice.chance(0.80f * std::min(1.2f, amount))) small(shrub(), at(setback - dice(0.5f, 1.1f), q), dice(0, 6.28f), dice(0.6f, 1.15f));
+            for (float q = 0.5f; q < hd; q += dice(0.9f, 1.8f)) if (dice.chance(0.6f * std::min(1.2f, amount))) small(shrub(), at(setback + q, hz + (right ? -hw - 0.5f : hw + 0.5f)), dice(0, 6.28f), dice(0.7f, 1.3f));
+            // Lindes: valla de madera, alambrada con enredo, seto o nada; el fondo, casi siempre cerrado.
+            const CityKind line = dice.chance(0.42f) ? CityKind::FencePanel : dice.chance(0.5f) ? CityKind::ChainPanel : CityKind::Hedge;
+            const float from = line == CityKind::FencePanel ? setback + 1.5f : 0.8f;
+            if (line != CityKind::Hedge) fence(line, at(from, zEnd), at(depth, zEnd));
+            for (float q = from; q < depth; q += dice(1.0f, 2.2f)) if (dice.chance(line == CityKind::Hedge ? 0.92f : 0.45f)) small(line == CityKind::Hedge ? CityKind::Bush : shrub(), at(q, zEnd - dice(0.2f, 0.8f)), dice(0, 6.28f), dice(0.8f, 1.35f));
+            if (s > 0) fence(dice.chance(0.7f) ? CityKind::FencePanel : before, at(depth, z), at(depth, zEnd));
+            before = line == CityKind::Hedge ? before : line;
+            // Árboles: alguno delante; el fondo, tupido, que es lo que asoma por encima de los tejados.
+            const auto tree = [&](float in, float tz, float clear, float lo, float hi) {
+                const Vec3 p = at(in, tz);
+                if (!isFree(p.x, p.z, clear)) return;
+                taken.push_back({p.x, p.z, clear});
+                small(leafy(), p, dice(0, 6.28f), dice(lo, hi));
+                for (int k = 0; k < 5; ++k) if (dice.chance(0.55f)) small(shrub(), p + Vec3(dice(-1.2f, 1.2f), 0, dice(-1.2f, 1.2f)), dice(0, 6.28f), dice(0.6f, 1.2f));
+            };
+            const int ahead = int(amount * dice(1.0f, 3.4f)), behind = int(amount * dice(4.0f, 8.0f));
+            for (int k = 0; k < ahead; ++k) tree(dice(1.4f, setback - 1.8f), dice(z + 1, zEnd - 1), 1.4f, 0.65f, 1.0f);
+            for (int k = 0; k < behind; ++k) tree(dice(setback + hd + 0.5f, depth - 0.6f), dice(z + 0.8f, zEnd - 0.8f), 1.5f, 0.8f, 1.35f);
+            if (dice.chance(0.5f)) small(CityKind::Picnic, at(std::min(depth - 2, setback + hd + 2.5f), hz), dice(0, 6.28f));
+            for (int k = 0; k < int(34 * amount); ++k) small(CityKind::Weed, at(dice(-1.0f, depth), dice(z, zEnd)), dice(0, 6.28f), dice(0.9f, 2.4f));
+            // La mediana: hierbas y algún árbol joven.
+            if (dice.chance(0.45f * amount)) {
+                const Vec3 p(kerbX - side * 1.15f, y, dice(z + 3, zEnd - 3));
+                if (std::fabs(p.z - drive) > 2.4f) small(leafy(), p, dice(0, 6.28f), dice(0.55f, 0.85f));
+            }
+            for (int k = 0; k < 9; ++k) small(CityKind::Weed, Vec3(kerbX - side * dice(0.25f, 2.1f), y, dice(z, zEnd)), dice(0, 6.28f), dice(1.0f, 2.2f));
+            z = zEnd;
+        }
+        // Farolas, pocas: van en los postes o sueltas.
+        put(out.big, cat.of(CityKind::Lamp)[1 % cat.of(CityKind::Lamp).size()], Vec3(kerbX - side * 0.7f, kKerb, 0.5f * (z0 + z1) + 7.0f * side), side * 0.5f * kPi, one, one);
     }
 }
 
@@ -575,10 +756,10 @@ void Maker::seafront(int j) {
             const float x = gx + (k ? dice(-1.3f, 1.3f) : 0), z = gz + (k ? dice(-1.3f, 1.3f) : 0);
             if (!isFree(x, z, 0.7f)) continue;
             taken.push_back({x, z, 0.7f});
-            small(CityKind::Palm, Vec3(x, kKerb, z), dice(0, 6.28f), dice(0.75f, 1.2f));
+            small(dice.chance(0.82f) ? CityKind::Palm : leafy(), Vec3(x, kKerb, z), dice(0, 6.28f), dice(0.75f, 1.15f));
         }
         for (int k = 0; k < 4; ++k)
-            if (dice.chance(0.5f * std::min(look.vegetation, 1.6f))) small(dice.chance(0.45f) ? CityKind::Flowers : CityKind::Bush, Vec3(gx + dice(-2.2f, 2.2f), kKerb, gz + dice(-2.4f, 2.4f)), dice(0, 6.28f), dice(0.7f, 1.4f));
+            if (dice.chance(0.5f * std::min(look.vegetation, 1.6f))) small(shrub(), Vec3(gx + dice(-2.2f, 2.2f), kKerb, gz + dice(-2.4f, 2.4f)), dice(0, 6.28f), dice(0.7f, 1.4f));
     }
     for (float s = 7; s < len - 4; s += 14)
         if (dice.chance(0.75f * std::min(1.2f, look.furniture))) small(CityKind::Bench, Vec3(path - 0.75f, kKerb + 0.02f, z0 + s + dice(-2, 2)), 0.5f * kPi);

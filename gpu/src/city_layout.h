@@ -58,6 +58,7 @@ public:
     int avenueAt(float x) const; // la más cercana
     int streetAt(float z) const;
     Zone zone(int i, int j) const;
+    bool signalized(int i, int j) const; // ¿semáforo, o sólo un stop para los que llegan por la calle?
     float density(int i, int j) const; // 0 a 1: lo céntrica que es la manzana
     const CityLook& look() const { return cfg; }
 

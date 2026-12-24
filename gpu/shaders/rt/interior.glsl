@@ -76,6 +76,7 @@ struct Surface {
     bool emitter;  // su luz ya está en la lista de emisores
     bool glass;    // f0 = tinte
     bool leaf;     // la luz la atraviesa
+    vec3 flake; // pintura metalizada: el color del pigmento, que brilla por debajo del barniz
     float ao, sunlit; // lo que tapa su propio relieve: de la luz de alrededor y del sol (rt/city.glsl)
 };
 
@@ -96,6 +97,7 @@ Surface surfaceAt(Hit h, vec3 rd, float coneWidth) {
     s.emission = vec3(0);
     s.emitter = s.glass = s.leaf = false;
     s.ao = s.sunlit = 1.0;
+    s.flake = vec3(0);
     vec3 base = vec3(0.6);
     vec3 f0 = vec3(-1.0);
     float metal = 0.0, specular = 1.0;
@@ -346,8 +348,8 @@ vec3 lampsSeen(vec3 ro, vec3 rd, float tMax) {
 
 #ifdef RT_CITY
 const float kSunReach = 900.0; // la sombra de un rascacielos
-const float kHaze = 2100.0;
-const float kSkyBounce = 0.52, kSkyGrey = 0.6; // las fachadas de alrededor devuelven luz casi blanca
+const float kHaze = 3200.0;
+const float kSkyBounce = 0.15, kSkyGrey = 0.6; // las fachadas de alrededor devuelven luz casi blanca
 #else
 const float kSunReach = 90.0;
 #endif
@@ -390,7 +392,7 @@ vec3 secondaryLight(vec3 ro, vec3 rd, float coneWidth, bool seeLights, inout uin
     const bool room = inRoom(ro);
     if (g.kind == -3) return lamps + (seeLights ? skyLight(rd, false) : room ? vec3(0) : skyFill(rd));
 #ifdef RT_CITY
-    roughLook = !seeLights;
+    roughLook = !seeLights && !sharpLook;
     if (isSea(g)) {
         vec3 c = cityWater(g, rd, coneWidth + F.p0.z * g.t);
         return c + g.refl * seaReflection(reflect(rd, g.n), g.slopeVar) * skyScale();
@@ -405,6 +407,13 @@ vec3 secondaryLight(vec3 ro, vec3 rd, float coneWidth, bool seeLights, inout uin
     vec3 e = seeLights ? s.emission : min(s.emission, vec3(2.0));
     // De segunda mano, un metal rugoso se ve como si fuera mate.
     vec3 albedo = s.diffuse + s.f0 * s.rough;
+#ifdef RT_CITY
+    // Lo que choca cerca está en un rincón: a esa pared o a ese bajo de coche tampoco le llega casi cielo. Es lo que oscurece de verdad
+    // los huecos; sumando el cielo entero en todas partes, todo quedaba plano.
+    float open = mix(0.10, 1.0, smoothstep(0.05, 5.0, g.t));
+    vec3 around = mix(cityAmbient(), vec3(luma(cityAmbient())), 0.45) * (0.55 + 0.30 * s.n.y) * open;
+    return lamps + e + albedo * (sunDiffuse(s.p, s.n, seed) * 1.15 + sunThrough(s, seed) + (lampsReach(false) ? directDiffuse(s.p, s.n, seed) : vec3(0)) + around);
+#endif
     if (!inRoom(s.p)) // lo que hay fuera: sol y, por aproximar, la mitad del cielo de encima
         return lamps + e + albedo * (sunDiffuse(s.p, s.n, seed) + sunThrough(s, seed) + (lampsReach(false) ? directDiffuse(s.p, s.n, seed) : vec3(0)) + skyFill(vec3(0, 1, 0)) * (0.35 + 0.25 * s.n.y)) * (room && !seeLights ? 0.0 : 1.0);
     return lamps + e + albedo * (directDiffuse(s.p, s.n, seed) + sunDiffuse(s.p, s.n, seed) + kBounceAmbient);
