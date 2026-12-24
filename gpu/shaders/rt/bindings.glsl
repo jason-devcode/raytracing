@@ -17,10 +17,16 @@ struct Obj {
     vec4 extra;       // x = radio envolvente; yzw = centro de la malla (espacio del objeto)
 };
 layout(std430, set = 0, binding = 4) readonly buffer Objs { Obj objs[]; };
-// Las mallas (tetera, coche), todas seguidas: normal y UV de cada esquina de triángulo, y
-// por triángulo su material y la base de su nivel de mip. El triángulo k de una instancia
-// es el info.w + k de estos arrays (k = el índice de primitiva que da el hardware).
-layout(std430, set = 0, binding = 6) readonly buffer CornerNormals { uint cornerNormals[]; };
+// Los triángulos de todas las mallas, seguidos. El k de una instancia es el info.w + k (k: el índice de primitiva que da el hardware).
+// Todo lo de un triángulo va junto: un rayo que rebota al azar toca una o dos líneas de caché, y no una de cada tabla.
+struct Triangle {
+    uint n[3];     // normal de cada esquina, empaquetada
+    uint t[3];     // tangente, y el signo de la bitangente: la base del mapa de normales
+    vec2 uv[3];
+    int material;  // -1 = sin material
+    float lodBase; // 0.5·log2(área en UV / área en el objeto)
+};
+layout(std430, set = 0, binding = 6) readonly buffer Triangles { Triangle triangles[]; };
 // Las direcciones van empaquetadas en 32 bits: la esfera proyectada sobre un octaedro y desplegada en un
 // cuadrado (Cigolle et al. 2014). El error es de centésimas de grado, y ocupan cuatro veces menos.
 vec3 unpackDirection(uint v) {
@@ -31,12 +37,6 @@ vec3 unpackDirection(uint v) {
     return normalize(n);
 }
 float unpackSign(uint v) { return (v & 0x10000u) != 0u ? -1.0 : 1.0; } // el bit 16: el signo de la bitangente
-layout(std430, set = 0, binding = 7) readonly buffer CornerUVs { vec2 cornerUVs[]; };
-struct TriInfo {
-    int material;  // -1 = sin material
-    float lodBase; // 0.5·log2(área en UV / área en el objeto)
-};
-layout(std430, set = 0, binding = 8) readonly buffer TriInfos { TriInfo triInfo[]; };
 struct Material {
     vec4 kdLayer; // rgb = color difuso (Kd), w = su número en textures[] (-1 = sin textura)
     vec4 params;  // x = reflectividad, y = número del mapa de normales (-1 = no tiene), z = su intensidad,
@@ -50,8 +50,6 @@ struct Material {
 };
 layout(std430, set = 0, binding = 9) readonly buffer Materials { Material materials[]; };
 layout(set = 0, binding = 10) uniform sampler2D textures[1024]; // kMaxTextures: color (sRGB) y datos
-// Tangente (xyz) y signo de la bitangente (w) de cada esquina: la base del mapa de normales.
-layout(std430, set = 0, binding = 11) readonly buffer CornerTangents { uint cornerTangents[]; };
 // ReSTIR: el reservorio de cada píxel. a = (luz elegida, W, M, -), b = (normal, distancia a la
 // cámara) del punto, para saber si el reservorio de un píxel vecino sirve aquí. Se lee el del
 // fotograma anterior y se escribe el de este.

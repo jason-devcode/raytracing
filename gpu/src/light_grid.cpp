@@ -25,18 +25,22 @@ void write(const std::vector<PointLight>& lights, int count, uint32_t* grid) {
             }
     };
     for (int i = 0; i < count; ++i) forCells(lights[size_t(i)], [&](size_t c) { ++perCell[c]; });
+    std::vector<uint32_t> first(perCell.size()), used(perCell.size(), 0); // aparte: de `grid` no se lee (es memoria de la tarjeta)
     uint32_t next = uint32_t(header);
     for (size_t c = 0; c < perCell.size(); ++c) {
         const uint32_t n = std::min<uint32_t>(perCell[c], uint32_t(header + kMaxEntries) - next);
-        grid[2 * c] = next;
-        grid[2 * c + 1] = 0;
+        first[c] = next;
         perCell[c] = n; // capacidad de la celda
         next += n;
     }
     for (int i = 0; i < count; ++i)
         forCells(lights[size_t(i)], [&](size_t c) {
-            if (grid[2 * c + 1] < perCell[c]) grid[grid[2 * c] + grid[2 * c + 1]++] = uint32_t(i);
+            if (used[c] < perCell[c]) grid[first[c] + used[c]++] = uint32_t(i);
         });
+    for (size_t c = 0; c < perCell.size(); ++c) {
+        grid[2 * c] = first[c];
+        grid[2 * c + 1] = used[c];
+    }
 }
 
 } // namespace lightgrid

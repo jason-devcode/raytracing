@@ -2,6 +2,8 @@
 // calculan en cada fotograma en vez de promediarse (así el relieve se ve entero), y todos los rayos secundarios pasan por un único
 // bucle: cada llamada de más a secondaryLight() es otra copia de todas las superficies en el programa, y compilarlo se eternizaba.
 
+const float kWideShine = 0.35;
+
 vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
     vec3 ro = F.camPos.xyz, result = vec3(0), T = vec3(1);
     float coneWidth = 0.0;
@@ -56,7 +58,8 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
         vec4 oldDiffuse = vec4(0), oldRefl = vec4(0);
         bool known = false, skip = false, mirror = false, keepRefl = false;
         vec3 Fr = vec3(0);
-        const bool turn = (((pix.x >> 3) + (pix.y >> 2) + F.size.w) & 1) == 0;
+        const int beat = ((pix.x >> 3) + (pix.y >> 2) + F.size.w) & 3; // a qué fotograma de cada cuatro le toca a este bloque de 8x4
+        const bool turn = (beat & 1) == 0;
         if (sea) {
             dirA = reflect(rd, h.n);
             dirA.y = abs(dirA.y);
@@ -78,12 +81,19 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
                 wantA = true;
                 seeA = false;
             }
-            keepRefl = known && oldRefl.w >= 4.0 && turn;
+            // Un brillo ancho y ya promediado apenas cambia: con uno de cada cuatro basta.
+            keepRefl = known && oldRefl.w >= 4.0 && (turn || (beat == 3 && s.rough > kWideShine && oldRefl.w >= 10.0 && motion < 0.5));
             if (!mirror && maxc(T * Fr) >= 0.002 && !keepRefl) {
                 float u1 = rand01(seed) * 0.98, r = s.rough * s.rough * sqrt(u1 / (1.0 - u1)), phi = 2.0 * PI * rand01(seed);
                 dirB = reflect(rd, normalize(s.n + (t * cos(phi) + b * sin(phi)) * r));
                 if (dot(dirB, ng) <= 0.0) dirB = reflect(dirB, ng);
                 wantB = true;
+                // Hojas y briznas no conservan historia (se mueven, tapan y destapan) y su reflejo es un velo ancho y débil: sin rayo, con
+                // la luz de alrededor. Si no, cada una arrastra a su bloque entero a trazar los dos rayos en todos los fotogramas.
+                if (!known && s.rough > 0.45 && maxc(Fr) < 0.12) {
+                    wantB = false;
+                    gotB = skyFill(vec3(dirB.x, max(dirB.y, 0.05), dirB.z)) * mix(0.12, 0.55, smoothstep(-0.3, 0.6, dirB.y));
+                }
             }
         }
         for (int k = 0; k < 2; ++k) {
@@ -109,6 +119,8 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
             continue;
         }
 
+        sunShared = true; // de aquí al final, todo es desde s.p
+        sunKnown = 0;
         // 1. Luz difusa: las farolas y el rebote, acumulados en el tiempo.
         vec3 E = oldDiffuse.rgb;
         float nD = oldDiffuse.w;
@@ -144,7 +156,7 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
         vec4 newRefl = vec4(0);
         bool stop = maxc(T) < 0.002;
         if (!stop && !mirror) {
-            const bool wide = s.rough > 0.35; // los brillos anchos cambian poco: se acumulan con lo demás
+            const bool wide = s.rough > kWideShine; // los brillos anchos cambian poco: se acumulan con lo demás
             if (wide && keepRefl) newRefl = oldRefl;
             else {
                 vec3 shine = roughHighlights(s, rd, seed) + sunHighlight(s, rd, seed);
@@ -164,6 +176,7 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
         }
         if (first && F.size.z != 4) curRes[pix.y * F.size.x + pix.x] = Reservoir(newRefl, vec4(ng, camDist), vec4(E, max(nD, 1.0)));
         if (stop || ++bounce >= kInteriorBounces) break;
+        sunShared = false;
         ro = s.p;
         rd = reflect(rd, s.n);
         if (dot(rd, ng) <= 0.0) rd = reflect(rd, ng);

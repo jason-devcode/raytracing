@@ -746,7 +746,7 @@ void citySurface(inout Surface s, inout vec3 base, inout float metal, inout vec3
 
 // ---------------------------------------------------------------- el mar de la playa
 
-bool isSea(Hit h) { return h.kind == 1 && triInfo[h.tri].material >= 0 && int(materials[triInfo[h.tri].material].baseU.w) == 4; }
+bool isSea(Hit h) { return h.kind == 1 && triangles[h.tri].material >= 0 && int(materials[triangles[h.tri].material].baseU.w) == 4; }
 
 // Color y brillo del agua, sin su reflejo. h sale con la normal de las olas y cuánto refleja. h.albedo = (dónde empieza
 // la orilla, dónde acaba, -): de ahí sale la profundidad (Maker::seafront).

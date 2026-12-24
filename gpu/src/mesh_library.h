@@ -1,14 +1,16 @@
 // Las mallas de la escena en la GPU (la tetera, el coche, los parches de pasto, el cristal).
 //
-// Cada malla tiene su BLAS; sus normales, UVs y materiales van todos juntos en unos arrays
-// globales (bindings 6-12 del shader), y cada instancia dice dónde empiezan sus triángulos
+// Cada malla tiene su BLAS; sus triángulos y materiales van en dos arrays globales
+// (bindings 6 y 9 del shader), y cada instancia dice dónde empiezan sus triángulos
 // (info.w). Los triángulos de cristal van aparte, en su propio BLAS y en una instancia con otra
 // máscara: así los rayos de sombra y de oclusión ni los ven (la luz pasa) y todo lo demás sigue
 // siendo opaco para el hardware (sin preguntar al shader en cada impacto).
 #pragma once
 #include "accel.h"
 #include "bc7.h"
+#include "gpu_types.h"
 #include "mesh.h"
+#include "opacity.h"
 #include "tga.h"
 
 #include <atomic>
@@ -55,8 +57,7 @@ public:
     void endBatch();
     // Se llama de vez en cuando mientras add() sube texturas (para que la ventana no parezca colgada).
     std::function<void()> onProgress;
-    // Bindings 6..11 del set: normales, UVs, info de triángulos, materiales, todas las texturas
-    // (un array de descriptores) y tangentes.
+    // Bindings 6, 9 y 10 del set: triángulos, materiales y todas las texturas (un array de descriptores).
     void writeDescriptors(VkDescriptorSet set) const;
 
 private:
@@ -84,11 +85,8 @@ private:
     static void destroyMesh(VkContext& vk, MeshGPU& g);
     void destroyTexture(Texture& t);
     std::vector<MeshGPU> meshes;
-    // Por esquina: normal (xyz, 0) y UV. Por triángulo: material y base del nivel de mip.
-    // Por material: ver "struct Material" del shader.
-    std::vector<uint32_t> allNormals, allTangents; // empaquetadas (unpackDirection en el shader)
-    std::vector<float> allUVs, allTriLod, allMaterials;
-    std::vector<int32_t> allTriMat;
+    std::vector<TriangleGPU> triangles; // de todas las mallas, seguidos
+    std::vector<float> allMaterials;    // ver "struct Material" del shader
     std::vector<std::string> names; // de cada material
     std::vector<Texture> textures; // la 0 es blanca de 1x1 (rellena los huecos del array)
     std::map<std::pair<size_t, bool>, int> pngIndex; // hash del PNG y srgb -> número de textura
@@ -96,6 +94,8 @@ private:
     static TextureKey keyOf(const std::vector<uint8_t>& file, bool srgb);
     std::map<TextureKey, Bc7Texture> decoded; // lo que dejó decodeTextures() y aún no se ha subido
     bool batch = false;
-    Buffer cornerNormalBuf, cornerUVBuf, triInfoBuf, materialBuf, cornerTangentBuf;
+    std::map<TextureKey, AlphaLevels> alphas; // el alfa de las texturas que recortan; sólo durante la carga
+    const AlphaLevels* alphaOf(const Mesh::Material& m);
+    Buffer triangleBuf, materialBuf;
     VkSampler sampler = VK_NULL_HANDLE;
 };

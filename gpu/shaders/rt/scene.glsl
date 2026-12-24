@@ -81,15 +81,15 @@ Hit intersectMasked(vec3 ro, vec3 rd, float travelled, uint mask) {
             int tri = int(o.info.w) + rayQueryGetIntersectionPrimitiveIndexEXT(q, true);
             vec2 bc = rayQueryGetIntersectionBarycentricsEXT(q, true);
             vec3 w = vec3(1.0 - bc.x - bc.y, bc.x, bc.y);
-            vec3 nObj = unpackDirection(cornerNormals[3 * tri]) * w.x + unpackDirection(cornerNormals[3 * tri + 1]) * w.y +
-                        unpackDirection(cornerNormals[3 * tri + 2]) * w.z;
+            Triangle c = triangles[tri];
+            vec3 nObj = unpackDirection(c.n[0]) * w.x + unpackDirection(c.n[1]) * w.y + unpackDirection(c.n[2]) * w.z;
             if (dot(nObj, nObj) < 1e-12) nObj = vec3(0, 1, 0);
             // Con escala uniforme basta mat3(M); los cristales del valle están estirados (más altos
             // que anchos) y ahí la normal necesita la inversa traspuesta.
             h.n = normalize(o.info.z == 4u ? transpose(inverse(mat3(M))) * nObj : mat3(M) * nObj);
-            h.uv = cornerUVs[3 * tri] * w.x + cornerUVs[3 * tri + 1] * w.y + cornerUVs[3 * tri + 2] * w.z;
-            vec3 tg = unpackDirection(cornerTangents[3 * tri]) * w.x + unpackDirection(cornerTangents[3 * tri + 1]) * w.y + unpackDirection(cornerTangents[3 * tri + 2]) * w.z;
-            h.tangent = vec4(mat3(M) * tg, unpackSign(cornerTangents[3 * tri]));
+            h.uv = c.uv[0] * w.x + c.uv[1] * w.y + c.uv[2] * w.z;
+            vec3 tg = unpackDirection(c.t[0]) * w.x + unpackDirection(c.t[1]) * w.y + unpackDirection(c.t[2]) * w.z;
+            h.tangent = vec4(mat3(M) * tg, unpackSign(c.t[0]));
             h.tri = tri;
             h.scale = length(M[0]);
         }

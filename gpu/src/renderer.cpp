@@ -51,7 +51,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
     for (uint32_t i = 0; i < kBindings; ++i) {
         b[i].binding = i;
         b[i].descriptorType = types[i];
-        b[i].descriptorCount = i == 10 ? kMaxTextures : 1; // 10: todas las texturas de las mallas
+        b[i].descriptorCount = i == 10 ? kMaxTextures : i == 7 || i == 8 || i == 11 ? 0 : 1; // 10: todas las texturas de las mallas; 7, 8 y 11, libres
         b[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
     }
     VkDescriptorSetLayoutCreateInfo lci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
@@ -75,14 +75,14 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
     if (!pipe.create(vk->device, "raytrace", setLayout, 0, error)) return false;
 
     if (!interiorPipe.create(vk->device, "raytrace_interior", setLayout, 0, error)) return false;
-    emitterBuf = vk->createBuffer(sizeof(EmitterGPU) * kMaxEmitters, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+    emitterBuf = vk->createBuffer(sizeof(EmitterGPU) * kMaxEmitters, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VkContext::Memory::Shared);
 
     // Recursos por fotograma en vuelo: el TLAS y los buffers del fotograma N no se pueden
     // tocar mientras la GPU aún está trazando el N-1.
     for (Slot& s : slots) {
         s.tlas.init(*vk, kMaxObjects);
-        s.objs = vk->createBuffer(sizeof(ObjGPU) * kMaxObjects, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
-        s.ubo = vk->createBuffer(sizeof(FrameUBO), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true);
+        s.objs = vk->createBuffer(sizeof(ObjGPU) * kMaxObjects, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VkContext::Memory::Shared);
+        s.ubo = vk->createBuffer(sizeof(FrameUBO), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VkContext::Memory::Shared);
         VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         ai.descriptorPool = pool;
         ai.descriptorSetCount = 1;
@@ -111,7 +111,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
         wr[2].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
         wr[2].pBufferInfo = &uboInfo;
         vkUpdateDescriptorSets(vk->device, 3, wr, 0, nullptr);
-        s.lights = vk->createBuffer(sizeof(LightGPU) * kMaxLights, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+        s.lights = vk->createBuffer(sizeof(LightGPU) * kMaxLights, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VkContext::Memory::Shared);
         VkDescriptorBufferInfo li{s.lights.buffer, 0, VK_WHOLE_SIZE};
         VkWriteDescriptorSet lw{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         lw.dstSet = s.set;
@@ -120,9 +120,9 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
         lw.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         lw.pBufferInfo = &li;
         vkUpdateDescriptorSets(vk->device, 1, &lw, 0, nullptr);
-        s.lamps = vk->createBuffer(sizeof(EmitterGPU) * citylights::kMaxLamps, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+        s.lamps = vk->createBuffer(sizeof(EmitterGPU) * citylights::kMaxLamps, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VkContext::Memory::Shared);
         s.lightGrid = vk->createBuffer(std::max(lightgrid::kBufferWords, citylights::kBufferWords) * 4,
-                                       VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+                                       VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VkContext::Memory::Shared);
         VkDescriptorBufferInfo gi{s.lightGrid.buffer, 0, VK_WHOLE_SIZE};
         lw.dstBinding = 16;
         lw.pBufferInfo = &gi;

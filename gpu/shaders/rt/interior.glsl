@@ -109,9 +109,10 @@ Surface surfaceAt(Hit h, vec3 rd, float coneWidth) {
         s.f0 = vec3(0.04);
         return s;
     }
-    TriInfo ti = triInfo[h.tri];
-    if (ti.material >= 0) {
-        Material m = materials[ti.material];
+    const int material = triangles[h.tri].material;
+    if (material >= 0) {
+        const float lodBase = triangles[h.tri].lodBase;
+        Material m = materials[material];
         base = m.kdLayer.rgb;
         s.rough = m.pbr.x;
         metal = m.pbr.y;
@@ -120,8 +121,8 @@ Surface surfaceAt(Hit h, vec3 rd, float coneWidth) {
         s.emitter = m.flags.x > 0.5;
         s.glass = m.emission.w > 0.5;
         s.leaf = m.flags.y > 1.5;
-        float coneTerm = ti.lodBase + log2(max(coneWidth, 1e-7) / h.scale) - log2(max(abs(dot(ng, rd)), 0.05));
-        Footprint foot = footprintOf(rd, ng, h.tangent, ti.lodBase, max(coneWidth, 1e-7), h.scale);
+        float coneTerm = lodBase + log2(max(coneWidth, 1e-7) / h.scale) - log2(max(abs(dot(ng, rd)), 0.05));
+        Footprint foot = footprintOf(rd, ng, h.tangent, lodBase, max(coneWidth, 1e-7), h.scale);
         vec3 uv1 = vec3(h.uv, 1.0);
         vec2 uv = vec2(dot(m.baseU.xyz, uv1), dot(m.baseV.xyz, uv1));
         // La rugosidad y la emisión usan las mismas UV que el color.
@@ -355,10 +356,16 @@ const float kSunReach = 90.0;
 #endif
 // Un punto al azar de su disco, y si se ve desde p. El rayo llega hasta fuera de la casa: el paisaje está
 // más lejos.
+// Lo que el píxel ve primero le pregunta al sol hasta tres veces desde el mismo punto (difusa, pigmento y brillo): con una basta.
+int sunKnown = 0;       // 0 sin mirar, 1 se ve, 2 no
+bool sunShared = false; // sólo mientras se sombrea un mismo punto
 bool sunVisible(vec3 p, inout uint seed) {
+    if (sunShared && sunKnown != 0) return sunKnown == 1;
     vec3 L = F.sunTime.xyz, t = normalize(vec3(L.z, 0.0, -L.x) + vec3(1e-5, 0, 0));
     float r = F.ambient.w * sqrt(rand01(seed)), a = 2.0 * PI * rand01(seed);
-    return !inShadow(p, normalize(L + r * (cos(a) * t + sin(a) * cross(L, t))), kSunReach);
+    bool seen = !inShadow(p, normalize(L + r * (cos(a) * t + sin(a) * cross(L, t))), kSunReach);
+    if (sunShared) sunKnown = seen ? 1 : 2;
+    return seen;
 }
 vec3 sunDiffuse(vec3 p, vec3 n, inout uint seed) {
     float c = dot(n, F.sunTime.xyz);
@@ -368,6 +375,7 @@ vec3 sunDiffuse(vec3 p, vec3 n, inout uint seed) {
 vec3 sunThrough(Surface s, inout uint seed) {
     float c = -dot(s.n, F.sunTime.xyz);
     if (!s.leaf || c <= 0.0 || F.sunColor.r <= 0.0) return vec3(0);
+    // (Aquí el punto está al otro lado de la hoja; si cuenta, el de este lado da la espalda al sol y no ha preguntado.)
     return sunVisible(s.p - s.n * 0.01, seed) ? F.sunColor.rgb * c * vec3(0.62, 0.72, 0.22) : vec3(0);
 }
 // Su brillo en una superficie rugosa (GGX, sin el Fresnel).

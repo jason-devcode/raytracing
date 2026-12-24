@@ -100,7 +100,7 @@ int App::runBenchmark() {
                           {"ciudad_noche_aire", Vec3(190.0f, 75.0f, 220.0f), -2.35f, -0.16f, false, 0, 5, 50.0f, 21.5f},
                           {"hora_valle", Vec3(11.5f, 4.0f, 3.4f), 3.2f, 0.02f, false, 0, 1, 55.0f, 18.7f}};
     const AaMode modes[] = {AaMode::Dlss, AaMode::Native};
-    const int warm = 150, measured = 300; // 150: que ya haya entrado el cielo definitivo
+    const int warm = 150, measured = cfg.benchFrames; // 150: que ya haya entrado el cielo definitivo
     if (!cfg.benchDir.empty()) {
         std::error_code ec;
         std::filesystem::create_directories(cfg.benchDir, ec);
@@ -124,6 +124,7 @@ int App::runBenchmark() {
         if (v.scenario == 5 && !loadCity()) continue;
         for (AaMode m : modes) {
             if (quit) break;
+            if (!cfg.benchMode.empty() && (cfg.benchMode == "dlss") != (m == AaMode::Dlss)) continue;
             cfg.aa = m;
             reconfigure();
             FlyCamera cam;

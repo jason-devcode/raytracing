@@ -36,6 +36,15 @@ struct ObjGPU {
 };
 static_assert(sizeof(ObjGPU) == 96, "ObjGPU debe coincidir con el shader");
 
+// "struct Triangle" del shader: lo que se necesita al chocar con uno, todo junto.
+struct TriangleGPU {
+    uint32_t normal[3], tangent[3]; // empaquetadas (unpackDirection en el shader)
+    float uv[3][2];
+    int32_t material;
+    float lodBase;
+};
+static_assert(sizeof(TriangleGPU) == 56, "TriangleGPU debe coincidir con el shader");
+
 // "struct Light" del shader.
 struct LightGPU {
     float pos[4];   // xyz, w = radio de la bombilla

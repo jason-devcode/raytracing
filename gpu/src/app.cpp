@@ -49,6 +49,8 @@ bool Settings::parse(int argc, char** argv) {
             scenario = 3;
         }
         else if (arg == "--vista" && i + 1 < argc) benchView = argv[++i]; // benchmark: sólo esa vista
+        else if (arg == "--modo" && i + 1 < argc) benchMode = argv[++i];
+        else if (arg == "--fotogramas" && i + 1 < argc) benchFrames = std::max(10, std::atoi(argv[++i]));
         else if (arg == "--farolillos" && i + 1 < argc) {
             lanternCount = std::clamp(std::atoi(argv[++i]), 0, 1000);
             lanternsOn = true;

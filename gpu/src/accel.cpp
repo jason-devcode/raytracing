@@ -140,7 +140,7 @@ static VkAccelerationStructureBuildGeometryInfoKHR tlasInfo(VkAccelerationStruct
 void Tlas::init(VkContext& vk, uint32_t maxInst) {
     maxInstances = maxInst;
     instanceBuffer = vk.createBuffer(sizeof(VkAccelerationStructureInstanceKHR) * maxInst,
-                                     VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR, true);
+                                     VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR, VkContext::Memory::Shared);
     VkAccelerationStructureGeometryKHR geom;
     auto info = tlasInfo(geom, instanceBuffer.address);
     VkAccelerationStructureBuildSizesInfoKHR sizes{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};

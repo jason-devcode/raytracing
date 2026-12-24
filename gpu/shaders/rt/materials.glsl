@@ -43,9 +43,10 @@ void shadeMosaic(inout Hit h, vec3 rd, float coneWidth) {
 // Material de una malla (.mtl o glTF): color, reflectividad y emisión, la textura de color
 // y el mapa de normales.
 void shadeMeshMaterial(inout Hit h, vec3 rd, float coneWidth) {
-    TriInfo ti = triInfo[h.tri];
-    if (ti.material < 0) return;
-    Material m = materials[ti.material];
+    const int material = triangles[h.tri].material;
+    if (material < 0) return;
+    const float lodBase = triangles[h.tri].lodBase;
+    Material m = materials[material];
     h.albedo = m.kdLayer.rgb;
     h.refl = m.params.x;
     h.emission = m.emission.rgb;
@@ -56,7 +57,7 @@ void shadeMeshMaterial(inout Hit h, vec3 rd, float coneWidth) {
     // los bordes, el reflejo; con una reflectividad fija el rojo salía rosa de día (el cielo
     // claro reflejado encima).
     if (m.params.w > 0.5) h.refl = 0.05 + 0.95 * pow(1.0 - cosT, 5.0) * min(1.0, m.params.x / 0.35);
-    float coneTerm = ti.lodBase + log2(max(coneWidth, 1e-7) / h.scale) - log2(cosT);
+    float coneTerm = lodBase + log2(max(coneWidth, 1e-7) / h.scale) - log2(cosT);
     vec3 uv1 = vec3(h.uv, 1.0);
     if (m.kdLayer.w >= 0.0) {
         vec2 uv = vec2(dot(m.baseU.xyz, uv1), dot(m.baseV.xyz, uv1));

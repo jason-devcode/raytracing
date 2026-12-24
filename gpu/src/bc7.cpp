@@ -233,6 +233,24 @@ Bc7Texture compressBc7(const RgbaImage& img, bool srgb) {
     return out;
 }
 
+void decodeBc7Alpha(const uint8_t* blocks, uint32_t w, uint32_t h, std::vector<uint8_t>& alpha) {
+    alpha.resize(size_t(w) * h);
+    for (uint32_t by = 0; by < h; by += 4)
+        for (uint32_t bx = 0; bx < w; bx += 4, blocks += 16) {
+            uint64_t b[2];
+            std::memcpy(b, blocks, 16);
+            // Modo 6: 7 bits de modo, RGBA de los dos extremos (7 bits cada uno), sus dos bits compartidos y los índices.
+            const int a0 = int(b[0] >> 49 & 127) << 1 | int(b[0] >> 63), a1 = int(b[0] >> 56 & 127) << 1 | int(b[1] & 1);
+            uint64_t index = b[1] >> 1;
+            for (uint32_t i = 0; i < 16; ++i) {
+                const int k = int(index & (i ? 15 : 7));
+                index >>= i ? 4 : 3;
+                const uint32_t x = bx + i % 4, y = by + i / 4;
+                if (x < w && y < h) alpha[size_t(y) * w + x] = uint8_t((a0 * (64 - kWeights[k]) + a1 * kWeights[k] + 32) >> 6);
+            }
+        }
+}
+
 bool loadBc7Cache(const std::string& key, Bc7Texture& out) {
     const std::filesystem::path path = cacheFile(key);
     FILE* f = path.empty() ? nullptr : std::fopen(path.c_str(), "rb");

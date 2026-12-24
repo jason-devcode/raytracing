@@ -77,17 +77,16 @@ bool collectDecals = false;
 bool cutoutHit(rayQueryEXT q) {
     int tri = int(objs[rayQueryGetIntersectionInstanceCustomIndexEXT(q, false)].info.w) +
               rayQueryGetIntersectionPrimitiveIndexEXT(q, false);
-    TriInfo ti = triInfo[tri];
-    Material m = materials[ti.material];
+    Material m = materials[triangles[tri].material];
     if (m.kdLayer.w < 0.0) return true;
     vec2 bc = rayQueryGetIntersectionBarycentricsEXT(q, false);
-    vec3 uv1 = vec3(cornerUVs[3 * tri] * (1.0 - bc.x - bc.y) + cornerUVs[3 * tri + 1] * bc.x +
-                        cornerUVs[3 * tri + 2] * bc.y, 1.0);
+    vec3 uv1 = vec3(triangles[tri].uv[0] * (1.0 - bc.x - bc.y) + triangles[tri].uv[1] * bc.x + triangles[tri].uv[2] * bc.y, 1.0);
+    float lodBase = triangles[tri].lodBase;
     vec2 uv = vec2(dot(m.baseU.xyz, uv1), dot(m.baseV.xyz, uv1));
     float cone = F.p0.z * rayQueryGetIntersectionTEXT(q, false);
     if (m.flags.w > 0.5) {
         if (collectDecals && decalCount < kMaxDecals) {
-            vec4 ink = sampleTexture(m.kdLayer.w, uv, ti.lodBase + log2(max(cone, 1e-7)), m.baseU, m.baseV);
+            vec4 ink = sampleTexture(m.kdLayer.w, uv, lodBase + log2(max(cone, 1e-7)), m.baseU, m.baseV);
             if (ink.a > 0.01) {
                 decals[decalCount] = vec4(ink.rgb * m.kdLayer.rgb, ink.a);
                 decalT[decalCount++] = rayQueryGetIntersectionTEXT(q, false);
@@ -97,7 +96,7 @@ bool cutoutHit(rayQueryEXT q) {
     }
     // Casi sin reducir: en un nivel de mip pequeño el alfa se promedia, y una pieza hecha de trozos (los
     // asientos del coche) desaparecía entera de lejos.
-    float lod = textureLodFor(ti.lodBase + log2(max(cone, 1e-7)), vec2(textureSize(textures[nonuniformEXT(int(m.kdLayer.w))], 0)), m.baseU, m.baseV);
+    float lod = textureLodFor(lodBase + log2(max(cone, 1e-7)), vec2(textureSize(textures[nonuniformEXT(int(m.kdLayer.w))], 0)), m.baseU, m.baseV);
     return textureLod(textures[nonuniformEXT(int(m.kdLayer.w))], uv, min(lod, 1.0)).a >= 0.5;
 }
 #endif

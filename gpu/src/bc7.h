@@ -15,6 +15,9 @@ struct Bc7Texture {
 // srgb: los mipmaps se promedian en lineal, como debe ser con un color.
 Bc7Texture compressBc7(const RgbaImage& img, bool srgb);
 
+// Sólo el alfa de un nivel comprimido por compressBc7().
+void decodeBc7Alpha(const uint8_t* blocks, uint32_t w, uint32_t h, std::vector<uint8_t>& alpha);
+
 // Comprimir tarda; el resultado se guarda en ~/.cache/raytracer-dlss y la siguiente vez sólo se lee.
 bool loadBc7Cache(const std::string& key, Bc7Texture& out);
 void saveBc7Cache(const std::string& key, const Bc7Texture& t);

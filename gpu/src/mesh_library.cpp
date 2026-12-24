@@ -45,15 +45,10 @@ void MeshLibrary::keepFirst(int n) {
     marks.resize(size_t(n));
     textures.resize(m.textures);
     for (auto it = pngIndex.begin(); it != pngIndex.end();) it = size_t(it->second) >= m.textures ? pngIndex.erase(it) : std::next(it);
-    allNormals.resize(m.triangles * 3);
-    allTangents.resize(m.triangles * 3);
-    allUVs.resize(m.triangles * 6);
-    allTriLod.resize(m.triangles);
-    allTriMat.resize(m.triangles);
+    triangles.resize(m.triangles);
+    triangles.shrink_to_fit(); // también en la RAM
     allMaterials.resize(m.materials * kMaterialFloats);
     names.resize(m.materials);
-    for (auto* v : {&allNormals, &allTangents}) v->shrink_to_fit(); // también en la RAM
-    for (auto* v : {&allUVs, &allTriLod}) v->shrink_to_fit();
     upload();
 }
 
@@ -62,7 +57,7 @@ void MeshLibrary::destroy() {
     for (MeshGPU& g : meshes) destroyMesh(*vk, g);
     meshes.clear();
     marks.clear();
-    for (Buffer* b : {&cornerNormalBuf, &cornerUVBuf, &triInfoBuf, &materialBuf, &cornerTangentBuf})
+    for (Buffer* b : {&triangleBuf, &materialBuf})
         vk->destroyBuffer(*b);
     for (Texture& t : textures) destroyTexture(t);
     textures.clear();
@@ -72,29 +67,22 @@ void MeshLibrary::destroy() {
 }
 
 void MeshLibrary::writeDescriptors(VkDescriptorSet set) const {
-    const VkDescriptorBufferInfo bi[5] = {{cornerNormalBuf.buffer, 0, VK_WHOLE_SIZE},
-                                          {cornerUVBuf.buffer, 0, VK_WHOLE_SIZE},
-                                          {triInfoBuf.buffer, 0, VK_WHOLE_SIZE},
-                                          {materialBuf.buffer, 0, VK_WHOLE_SIZE},
-                                          {cornerTangentBuf.buffer, 0, VK_WHOLE_SIZE}};
+    const VkDescriptorBufferInfo bi[2] = {{triangleBuf.buffer, 0, VK_WHOLE_SIZE}, {materialBuf.buffer, 0, VK_WHOLE_SIZE}};
     // Los huecos del array de texturas sin usar apuntan a la blanca.
     std::vector<VkDescriptorImageInfo> ii(kMaxTextures);
     for (uint32_t i = 0; i < kMaxTextures; ++i)
         ii[i] = {sampler, textures[i < textures.size() ? i : 0].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-    VkWriteDescriptorSet wr[6]{};
-    for (int i = 0; i < 6; ++i) {
+    VkWriteDescriptorSet wr[3]{};
+    for (uint32_t i = 0; i < 3; ++i) {
         wr[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         wr[i].dstSet = set;
-        wr[i].dstBinding = uint32_t(6 + i);
-        wr[i].descriptorCount = 1;
-        wr[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        wr[i].dstBinding = i == 0 ? 6 : 8 + i; // 6, 9 y 10
+        wr[i].descriptorCount = i == 2 ? kMaxTextures : 1;
+        wr[i].descriptorType = i == 2 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        if (i == 2) wr[i].pImageInfo = ii.data();
+        else wr[i].pBufferInfo = &bi[i];
     }
-    for (int i = 0; i < 4; ++i) wr[i].pBufferInfo = &bi[i];
-    wr[4].descriptorCount = kMaxTextures;
-    wr[4].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    wr[4].pImageInfo = ii.data();
-    wr[5].pBufferInfo = &bi[4];
-    vkUpdateDescriptorSets(vk->device, 6, wr, 0, nullptr);
+    vkUpdateDescriptorSets(vk->device, 3, wr, 0, nullptr);
 }
 
 // Una dirección en 32 bits; ver unpackDirection en rt/bindings.glsl.
@@ -113,7 +101,7 @@ static uint32_t packDirection(const Vec3& d, bool negative) {
 int MeshLibrary::add(const Mesh& mesh, std::string& error, const Mesh* shared, int sharedMesh) {
     vkDeviceWaitIdle(vk->device);
     MeshGPU g;
-    marks.push_back({allTriMat.size(), allMaterials.size() / kMaterialFloats, textures.size()});
+    marks.push_back({triangles.size(), allMaterials.size() / kMaterialFloats, textures.size()});
     // Posiciones e índices: sólo para construir el BLAS (el hardware los recorre solo).
     const auto& P = mesh.positions();
     // Reordenar los triángulos: primero los opacos, luego los recortados por alfa y al final los
@@ -125,28 +113,34 @@ int MeshLibrary::add(const Mesh& mesh, std::string& error, const Mesh* shared, i
         return mt.transmission > 0.0f ? 2 : mt.alphaTest ? 1 : 0;
     };
     const auto& TM0 = mesh.triangleMaterials();
-    std::vector<uint32_t> order;
-    uint32_t partCount[3];
-    for (int p = 0; p < 3; ++p) {
-        const size_t before = order.size();
-        for (uint32_t t = 0; t < TM0.size(); ++t)
-            if (part(TM0[t]) == p) order.push_back(t);
-        partCount[p] = uint32_t(order.size() - before);
-    }
-    std::vector<uint32_t> I(order.size() * 3);
-    std::vector<Vec3> N(order.size() * 3);
-    std::vector<float> UV(order.size() * 6), TG(order.size() * 12);
-    std::vector<int> TM(order.size());
-    for (size_t k = 0; k < order.size(); ++k) {
-        const size_t t = order[k];
-        TM[k] = TM0[t];
+    std::vector<const AlphaLevels*> alpha(mats.size(), nullptr);
+    for (size_t m = 0; m < mats.size(); ++m)
+        if (part(int(m)) == 1 && !mats[m].decal) alpha[m] = alphaOf(mats[m]);
+    std::vector<uint8_t> where(TM0.size()); // 0 macizo, 1 recortado, 2 cristal, 3 a la basura
+#pragma omp parallel for schedule(static) if (TM0.size() > 20000)
+    for (size_t t = 0; t < TM0.size(); ++t) {
+        where[t] = uint8_t(part(TM0[t]));
+        const AlphaLevels* a = TM0[t] >= 0 ? alpha[size_t(TM0[t])] : nullptr;
+        if (!a) continue;
+        const float *b = mats[size_t(TM0[t])].baseUV, *in = &mesh.cornerUVs()[6 * t];
+        float uv[6];
         for (size_t c = 0; c < 3; ++c) {
-            I[3 * k + c] = mesh.indices()[3 * t + c];
-            N[3 * k + c] = mesh.cornerNormals()[3 * t + c];
-            for (size_t j = 0; j < 2; ++j) UV[6 * k + 2 * c + j] = mesh.cornerUVs()[6 * t + 2 * c + j];
-            for (size_t j = 0; j < 4; ++j) TG[12 * k + 4 * c + j] = mesh.cornerTangents()[12 * t + 4 * c + j];
+            uv[2 * c] = b[0] * in[2 * c] + b[1] * in[2 * c + 1] + b[2];
+            uv[2 * c + 1] = b[3] * in[2 * c] + b[4] * in[2 * c + 1] + b[5];
         }
+        const AlphaBits::State s = triangleOpacity(uv, *a);
+        if (s != AlphaBits::Unknown) where[t] = s == AlphaBits::Solid ? 0 : 3;
     }
+    // Repartirlos contando primero cuántos hay de cada uno: una sola pasada, y en su orden.
+    uint32_t partCount[4] = {};
+    for (uint8_t w : where) ++partCount[w];
+    std::vector<uint32_t> order(partCount[0] + partCount[1] + partCount[2]);
+    uint32_t next[4] = {0, partCount[0], partCount[0] + partCount[1], 0};
+    for (uint32_t t = 0; t < where.size(); ++t)
+        if (where[t] < 3) order[next[where[t]]++] = t;
+    std::vector<uint32_t> I(order.size() * 3);
+    for (size_t k = 0; k < order.size(); ++k)
+        for (size_t c = 0; c < 3; ++c) I[3 * k + c] = mesh.indices()[3 * size_t(order[k]) + c];
     std::vector<float> pos(P.size() * 3);
     for (size_t i = 0; i < P.size(); ++i) {
         pos[3 * i] = P[i].x; pos[3 * i + 1] = P[i].y; pos[3 * i + 2] = P[i].z;
@@ -170,7 +164,7 @@ int MeshLibrary::add(const Mesh& mesh, std::string& error, const Mesh* shared, i
     vk->destroyBuffer(vertices);
     g.bmin = mesh.boundsMin();
     g.bmax = mesh.boundsMax();
-    g.firstTriangle = uint32_t(allTriMat.size());
+    g.firstTriangle = uint32_t(triangles.size());
     g.firstCutoutTriangle = g.firstTriangle + partCount[0];
     g.firstGlassTriangle = g.firstCutoutTriangle + partCount[1];
 
@@ -207,22 +201,26 @@ int MeshLibrary::add(const Mesh& mesh, std::string& error, const Mesh* shared, i
         allMaterials.insert(allMaterials.end(), mat, mat + kMaterialFloats);
         names.push_back(m.name.empty() ? "(sin nombre)" : m.name);
     }
-    // Por esquina: normal y UV. Por triángulo: material, y cuánto mide su textura respecto a
-    // su superficie (para elegir el nivel de mip; ver el shader).
-    allNormals.reserve(allNormals.size() + N.size());
-    allTangents.reserve(allTangents.size() + N.size());
-    for (size_t c = 0; c < N.size(); ++c) {
-        allNormals.push_back(packDirection(N[c], false));
-        allTangents.push_back(packDirection(Vec3(TG[4 * c], TG[4 * c + 1], TG[4 * c + 2]), TG[4 * c + 3] < 0));
-    }
-    allUVs.insert(allUVs.end(), UV.begin(), UV.end());
-    for (size_t t = 0; t < TM.size(); ++t) {
-        allTriMat.push_back(TM[t] >= 0 ? firstMat + TM[t] : -1);
-        const Vec3 &a = P[I[3 * t]], &b = P[I[3 * t + 1]], &c = P[I[3 * t + 2]];
-        const float area = 0.5f * length(cross(b - a, c - a));
-        const float* u = &UV[6 * t];
-        const float uvArea = 0.5f * std::fabs((u[2] - u[0]) * (u[5] - u[1]) - (u[4] - u[0]) * (u[3] - u[1]));
-        allTriLod.push_back(area > 0 && uvArea > 0 ? 0.5f * std::log2(uvArea / area) : -20.0f);
+    // Los triángulos: sus esquinas, su material y cuánto mide su textura respecto a su superficie (para elegir el nivel de mip; ver
+    // el shader). Cada uno sale sólo de los datos de la malla, así que se reparten entre los hilos.
+    const size_t base = triangles.size();
+    triangles.resize(base + order.size());
+#pragma omp parallel for schedule(static) if (order.size() > 20000)
+    for (size_t k = 0; k < order.size(); ++k) {
+        const size_t t = order[k];
+        TriangleGPU& o = triangles[base + k];
+        const Vec3* n = &mesh.cornerNormals()[3 * t];
+        const float *tg = &mesh.cornerTangents()[12 * t], *u = &mesh.cornerUVs()[6 * t];
+        for (size_t c = 0; c < 3; ++c) {
+            o.normal[c] = packDirection(n[c], false);
+            o.tangent[c] = packDirection(Vec3(tg[4 * c], tg[4 * c + 1], tg[4 * c + 2]), tg[4 * c + 3] < 0);
+            o.uv[c][0] = u[2 * c];
+            o.uv[c][1] = u[2 * c + 1];
+        }
+        o.material = TM0[t] >= 0 ? firstMat + TM0[t] : -1;
+        const Vec3 &a = P[I[3 * k]], &b = P[I[3 * k + 1]], &c = P[I[3 * k + 2]];
+        const float area = 0.5f * length(cross(b - a, c - a)), uvArea = 0.5f * std::fabs((u[2] - u[0]) * (u[5] - u[1]) - (u[4] - u[0]) * (u[3] - u[1]));
+        o.lodBase = area > 0 && uvArea > 0 ? 0.5f * std::log2(uvArea / area) : -20.0f;
     }
     meshes.push_back(g);
     if (!batch) upload();
@@ -236,24 +234,15 @@ void MeshLibrary::materialsChanged() {
 
 void MeshLibrary::upload() {
     vkDeviceWaitIdle(vk->device);
-    for (Buffer* b : {&cornerNormalBuf, &cornerUVBuf, &triInfoBuf, &materialBuf, &cornerTangentBuf})
+    for (Buffer* b : {&triangleBuf, &materialBuf})
         vk->destroyBuffer(*b);
-    // Info por triángulo, intercalada: (material, base del mip).
-    std::vector<uint32_t> tri(allTriMat.size() * 2);
-    for (size_t t = 0; t < allTriMat.size(); ++t) {
-        tri[2 * t] = uint32_t(allTriMat[t]);
-        std::memcpy(&tri[2 * t + 1], &allTriLod[t], 4);
-    }
     auto make = [&](Buffer& buf, const void* data, size_t bytes) {
         buf = vk->createBuffer(std::max<size_t>(bytes, 16),
                                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false);
         if (bytes) vk->upload(buf, data, bytes);
     };
-    make(cornerNormalBuf, allNormals.data(), allNormals.size() * 4);
-    make(cornerUVBuf, allUVs.data(), allUVs.size() * 4);
-    make(triInfoBuf, tri.data(), tri.size() * 4);
+    make(triangleBuf, triangles.data(), triangles.size() * sizeof(TriangleGPU));
     make(materialBuf, allMaterials.data(), allMaterials.size() * 4);
-    make(cornerTangentBuf, allTangents.data(), allTangents.size() * 4);
 }
 
 MeshLibrary::TextureKey MeshLibrary::keyOf(const std::vector<uint8_t>& file, bool srgb) {
@@ -297,7 +286,20 @@ void MeshLibrary::decodeTextures(const std::vector<const Mesh*>& list0, std::ato
 void MeshLibrary::endBatch() {
     batch = false;
     decoded.clear();
+    alphas.clear();
     upload();
+}
+
+// Se llama antes de subir la textura, mientras aún está en la memoria.
+const AlphaLevels* MeshLibrary::alphaOf(const Mesh::Material& m) {
+    if (m.textureData.empty()) return nullptr;
+    const TextureKey key = keyOf(m.textureData, true);
+    if (auto it = alphas.find(key); it != alphas.end()) return &it->second;
+    if (auto it = decoded.find(key); it != decoded.end()) return &alphas.emplace(key, AlphaLevels(it->second)).first->second;
+    RgbaImage img;
+    std::string e;
+    if (!decodePng(m.textureData.data(), m.textureData.size(), img, e)) return nullptr;
+    return &alphas.emplace(key, AlphaLevels(img)).first->second;
 }
 
 int MeshLibrary::addPng(const std::vector<uint8_t>& png, bool srgb, const std::string& what, std::string& error) {

@@ -304,7 +304,16 @@ void VkContext::endFrame(uint32_t swapIndex) {
 
 // ---------------------------------------------------------------- recursos
 
-uint32_t VkContext::findMemoryType(uint32_t bits, VkMemoryPropertyFlags props) {
+bool VkContext::hasMemoryType(uint32_t bits, VkMemoryPropertyFlags props) const {
+    VkPhysicalDeviceMemoryProperties mp;
+    vkGetPhysicalDeviceMemoryProperties(physical, &mp);
+    for (uint32_t i = 0; i < mp.memoryTypeCount; ++i)
+        // (sin Resizable BAR hay un trozo así, de 256 MB: no se cuenta con él)
+        if ((bits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & props) == props && mp.memoryHeaps[mp.memoryTypes[i].heapIndex].size > (1ull << 30)) return true;
+    return false;
+}
+
+uint32_t VkContext::findMemoryType(uint32_t bits, VkMemoryPropertyFlags props) const {
     VkPhysicalDeviceMemoryProperties mp;
     vkGetPhysicalDeviceMemoryProperties(physical, &mp);
     for (uint32_t i = 0; i < mp.memoryTypeCount; ++i)
@@ -325,7 +334,8 @@ VkDeviceSize VkContext::freeVideoMemory() const {
     return best;
 }
 
-Buffer VkContext::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, bool hostVisible) {
+Buffer VkContext::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, Memory where) {
+    const bool hostVisible = where != Memory::Device;
     Buffer b;
     b.size = size;
     VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -339,10 +349,10 @@ Buffer VkContext::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, bool
     VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     ai.pNext = &flags;
     ai.allocationSize = req.size;
-    ai.memoryTypeIndex = findMemoryType(req.memoryTypeBits,
-                                        hostVisible ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                                                          VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
-                                                    : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    constexpr VkMemoryPropertyFlags kHost = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    VkMemoryPropertyFlags props = hostVisible ? kHost : VkMemoryPropertyFlags(VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (where == Memory::Shared && hasMemoryType(req.memoryTypeBits, kHost | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) props |= VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    ai.memoryTypeIndex = findMemoryType(req.memoryTypeBits, props);
     VK_CHECK(vkAllocateMemory(device, &ai, nullptr, &b.memory));
     VK_CHECK(vkBindBufferMemory(device, b.buffer, b.memory, 0));
     VkBufferDeviceAddressInfo dai{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};

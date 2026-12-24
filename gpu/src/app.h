@@ -24,6 +24,8 @@ struct Settings {
     bool vsync = true;
     bool bench = false;
     std::string benchDir, benchView; // --bench [carpeta] y --vista nombre
+    std::string benchMode;           // --modo dlss | nativo (los dos, si no se dice)
+    int benchFrames = 300;           // --fotogramas N: cuántos se miden
     std::string centerModel;         // --centro otro.obj/.glb
     std::string pavilionModel;       // --pabellon modelo.glb: el edificio del escenario 3
     std::string studyScene;          // --estudio escena.glb: la del escenario 4

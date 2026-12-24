@@ -44,7 +44,11 @@ public:
     void destroy();
 
     // --- recursos
-    Buffer createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, bool hostVisible);
+    // Dónde vive un buffer. Shared: la CPU lo escribe en cada fotograma y la GPU lo lee muchas veces; va en la memoria de la
+    // tarjeta si se puede escribir desde fuera (Resizable BAR). OJO: leerlo desde la CPU es lentísimo; sólo escribir, y seguido.
+    enum class Memory { Device, Host, Shared };
+    Buffer createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, Memory where);
+    Buffer createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, bool hostVisible) { return createBuffer(size, usage, hostVisible ? Memory::Host : Memory::Device); }
     void destroyBuffer(Buffer& b);
     Image createImage(uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage,
                       uint32_t depth = 1); // depth > 1: textura 3D
@@ -53,7 +57,8 @@ public:
     void upload(Buffer& dst, const void* data, VkDeviceSize size);
     // Bytes de memoria de la tarjeta que quedan libres (contando lo que usan otros programas).
     VkDeviceSize freeVideoMemory() const;
-    uint32_t findMemoryType(uint32_t bits, VkMemoryPropertyFlags props);
+    uint32_t findMemoryType(uint32_t bits, VkMemoryPropertyFlags props) const;
+    bool hasMemoryType(uint32_t bits, VkMemoryPropertyFlags props) const;
 
     // Comandos de un solo uso (para inicializar cosas): begin -> grabar -> end (espera).
     VkCommandBuffer beginOneShot();
