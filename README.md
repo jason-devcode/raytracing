@@ -652,8 +652,9 @@ Sin (izquierda) y con (derecha) iluminación global:
   violeta.
 - **Nubes volumétricas horneadas en una textura** (`gpu/shaders/clouds.comp`). Las nubes no
   cambian de un fotograma a otro, así que no se calculan en cada píxel: se hornean en una
-  textura de 4096×512 que cubre todo el cielo (u = acimut, v = raíz del seno de la altura, con
-  más resolución cerca del horizonte), y el raytracer sólo la lee. Eso permite nubes de verdad,
+  textura de 3072×3072 que cubre todo el cielo (la media esfera desplegada en un cuadrado, un
+  hemioctaedro: ~21 texels por grado en todas direcciones, 1 por píxel de pantalla), y el
+  raytracer sólo la lee. Eso permite nubes de verdad,
   mucho más caras de calcular:
   - Una capa entre 1400 y 3400 m sobre la curvatura de la Tierra (las nubes lejanas convergen
     en el horizonte en vez de estirarse).
@@ -664,19 +665,25 @@ Sin (izquierda) y con (derecha) iluminación global:
   - **Turbulencia** (domain warping): antes de calcular la forma se deforma el espacio con un
     ruido vectorial, así que cada nube se retuerce y se deshilacha como un gas en vez de ser
     una bola de algodón; y una extinción baja deja los bordes translúcidos, como humo.
-  - Luz: 56 pasos a través de la nube y, desde cada uno, 5 hacia el sol sumando cuánta nube hay
-    por medio (se sombrea a sí misma: base gris, cima blanca), fase de Henyey-Greenstein (la
+  - Luz: pasos de 14 a 40 m dentro de la nube (y cuatro veces más largos por el aire vacío) y, cada
+    dos, 5 hacia el sol sumando cuánta nube hay por medio (se sombrea a sí misma: base gris, cima
+    blanca; los dos primeros con el relieve fino, para que cada bulto tenga su sombra), fase de Henyey-Greenstein (la
     luz la atraviesa sobre todo hacia delante: bordes plateados a contraluz) y una aproximación
     de la dispersión múltiple (sin ella, las nubes gruesas se verían negras por dentro).
-  - Se rehace poco a poco: 1 fila por fotograma (~0.2–0.25 ms) de una textura nueva con el
-    viento avanzado (una textura entera cada ~4 s); al completarse sustituye a la actual y el raytracer funde de una a otra, así que
-    las nubes se mueven sin saltos. Cuando cambia el sol (día / noche) se hornea entera en ese
-    mismo fotograma (~16 ms, una vez), así que la luz de las nubes nunca queda desfasada con la
-    del sol. (No hacen falta normales para reiluminarla: en una nube la luz depende de cuánta
-    nube hay entre cada punto y el sol, no de una superficie, y se recalcula exacta.)
-  - Con 1024 de ancho cada texel ocupaba ~7.5 píxeles de pantalla y se veía pixelado; con
-    4096, ~2, y al leerla se promedian 4 muestras a medio texel para quitar el grano del
-    desplazamiento al azar con que se hornea (contra el bandeado).
+  - Se rehace poco a poco: una textura nueva cada 60 s, un par de filas por fotograma y a la vez
+    que se trazan los rayos (~0,35 ms a 60 fps, la mitad a 120). Al completarse entra fundiéndose
+    con la actual durante los 60 s siguientes. El viento no espera: al leer, cada textura se
+    desplaza lo que han avanzado las nubes desde que se horneó, así que se mueven en cada
+    fotograma y las dos que se funden coinciden. Coinciden exactas a 1700 m de altura; en las
+    cimas, a mitad de fundido, el borde de una nube cercana se ve algo más suave.
+  - Cuando cambia el sol (día / noche) se hornea en ese fotograma un cielo provisional con 1 de
+    cada 16 texels (~40 ms) y el definitivo en el medio segundo siguiente. Entero de una vez
+    serían 340 ms con la imagen congelada. (No hacen falta normales para reiluminarla: en una
+    nube la luz depende de cuánta nube hay entre cada punto y el sol, no de una superficie.)
+  - Antes era de 4096×512 en (acimut, altura): mirando hacia arriba cada texel medía 2 píxeles de
+    ancho y hasta 5 de alto. Y subir sólo la resolución no bastaba: con 56 pasos fijos, cada uno
+    medía ~100 m sobre la cabeza y 200 m hacia el horizonte, y al afinar los bordes las nubes
+    salían a rayas; de ahí el paso adaptado.
   - De noche, iluminadas por la luna, tapan las estrellas.
   - Leerlas en vez de calcularlas dejó el valle en ~6–7 ms de rayos con DLSS (antes ~8).
 
@@ -869,7 +876,7 @@ App::run (app.cpp)                  teclas, cámara -> FrameInput
     Scenario::build                 el escenario activo pone objetos y luces
       InstanceBuilder::add          instancia del TLAS + objs[] del shader
     lightgrid::write                qué luces tocan cada celda del suelo
-    SkyBaker::bake                  unas filas más del cielo con nubes
+    SkyBaker::update / bakeRows     qué cielo se ve, y unas filas más del siguiente
     Tlas::build                     el TLAS del fotograma (los BLAS ya están hechos)
     raytrace.comp                   un hilo por píxel: color, profundidad, motion vectors
   DLSS / TAA (dlss_gpu, taa)        suavizado y escalado

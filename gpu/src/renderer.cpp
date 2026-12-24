@@ -366,6 +366,10 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
                                 VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                                 VK_ACCESS_SHADER_WRITE_BIT);
 
+    // Mientras se traza, unas filas más del cielo siguiente (la barrera de arriba, en el próximo
+    // fotograma, las deja listas para leer).
+    if (!scenario.interior()) sky.bakeRows(cmd);
+
     // 6) Un hilo por píxel, en grupos de 8x8.
     const ComputePipeline& rays = scenario.interior() ? interiorPipe : pipe;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, rays.pipeline);
@@ -398,8 +402,10 @@ void GpuRenderer::fillFrameUniform(VkCommandBuffer cmd, const FrameInput& in, Sl
     if (!scenario.interior()) { // dentro no se ve el cielo: no se hornea
         const Vec3 skySun = in.night ? moonDir : sunDir;
         const Vec3 skyLight = in.night ? Vec3(0.10f, 0.12f, 0.20f) * 0.8f : Vec3(1.0f, 0.93f, 0.82f) * 2.0f;
-        sky.bake(cmd, skySun, skyLight, in.night, in.scene.ocean.time);
+        sky.update(cmd, skySun, skyLight, in.night, in.scene.ocean.time);
         u.skyInfo[0] = sky.blend();
+        u.skyInfo[2] = sky.currentAge();
+        u.skyInfo[3] = sky.previousAge();
         // Las dos texturas de cielo que funde el raytracer (cambian al terminar cada horneado).
         VkDescriptorImageInfo ii[2] = {{sky.sampler(), sky.currentView(), VK_IMAGE_LAYOUT_GENERAL},
                                        {sky.sampler(), sky.previousView(), VK_IMAGE_LAYOUT_GENERAL}};

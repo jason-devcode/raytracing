@@ -1,8 +1,11 @@
 // Cielo con nubes volumétricas horneado en texturas (shaders/clouds.comp).
 //
-// Tres texturas de 4096x512: la anterior y la actual (el raytracer funde las dos) y la que se
-// está calculando, unas filas por fotograma con el viento avanzado. Cuando cambia el sol (día /
-// noche) se hornea entera en el mismo fotograma, así la luz de las nubes nunca va desfasada.
+// Tres texturas: la anterior y la actual (el raytracer funde las dos) y la que se está
+// calculando, unas filas por fotograma. El viento no espera a que haya una nueva: el raytracer
+// desplaza cada textura según su antigüedad (cloudCoord en rt/sky.glsl). Cuando cambia el sol
+// (día / noche) hace falta un cielo nuevo ya, así que se hornea uno provisional en el mismo
+// fotograma (1 de cada 16 texels, ~40 ms) y enseguida el definitivo, en menos de un segundo:
+// entero de golpe serían 0,34 s con la imagen congelada.
 #pragma once
 #include "compute_pipeline.h"
 #include "vk_context.h"
@@ -12,24 +15,41 @@ class SkyBaker {
 public:
     bool init(VkContext& vk, std::string& error);
     void destroy();
-    // Graba el horneado de este fotograma (y la barrera para que lo lea el raytracer).
-    void bake(VkCommandBuffer cmd, const Vec3& sunDir, const Vec3& sunColor, bool night, float time);
+    // Al empezar el fotograma: qué texturas se ven y cuánto de cada una. Si ha cambiado el sol,
+    // graba el cielo provisional (y su barrera).
+    void update(VkCommandBuffer cmd, const Vec3& sunDir, const Vec3& sunColor, bool night, float time);
+    // Graba las filas que tocan de la siguiente textura, que nadie lee todavía. Llamar justo antes
+    // de trazar, sin barrera en medio: la GPU hace las dos cosas a la vez. Tiene que haber una
+    // barrera de escritura a lectura antes de trazar el fotograma siguiente.
+    void bakeRows(VkCommandBuffer cmd);
 
     // Lo que lee el raytracer: la textura actual, la anterior y cuánto de la actual mostrar.
     VkImageView currentView() const { return img[cur].view; }
     VkImageView previousView() const { return img[prev].view; }
     VkSampler sampler() const { return samp; }
     float blend() const { return blendNow; }
+    // Segundos de viento entre lo que hay en cada textura y ahora (negativo: se horneó adelantada).
+    float currentAge() const { return now - bakedAt[cur]; }
+    float previousAge() const { return now - bakedAt[prev]; }
 
 private:
-    // 4096 de ancho: ~2 píxeles de pantalla por texel (con 1024 eran ~7.5 y se veía pixelado).
-    static constexpr uint32_t kW = 4096, kH = 512, kRowsPerFrame = 1;
+    void dispatchRows(VkCommandBuffer cmd, int target, uint32_t row0, uint32_t rows, uint32_t block = 1);
+    // ~21 texels por grado en todas direcciones: 1 por píxel de pantalla a 1080p.
+    static constexpr uint32_t kW = 3072, kH = 3072;
+    static constexpr uint32_t kDraftBlock = 4; // lado de los bloques del cielo provisional
+    static constexpr uint32_t kFastRows = 64;  // filas por fotograma del definitivo que lo sustituye
+    static constexpr int kFadeFrames = 30;     // y en cuántos fotogramas aparece
+    static constexpr float kPeriod = 60.0f; // segundos en rehacerse
     VkContext* vk = nullptr;
     Image img[3];
     int prev = 0, cur = 1, next = 2;
     uint32_t row = 0;
-    float bakeTime = 0.0f, blendNow = 1.0f;
-    Vec3 bakedSun;
+    bool draft = false; // se está viendo el provisional
+    int fade = 0;       // fotogramas que quedan para que aparezca el definitivo
+    float rowsDue = 0.0f; // filas que tocan ya (con fracción: a 120 fps, menos de una por fotograma)
+    float bakedAt[3] = {0, 0, 0}; // para qué instante está horneada cada una
+    float now = 0.0f, blendNow = 1.0f;
+    Vec3 sun, light; // con qué luz está horneado
     int bakedNight = -1; // -1: todavía no hay nada horneado
     VkSampler samp = VK_NULL_HANDLE;
     VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;

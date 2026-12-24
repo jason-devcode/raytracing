@@ -73,7 +73,8 @@ layout(std140, set = 0, binding = 5) uniform Frame {
     ivec4 lightInfo;      // x = número de luces puntuales, y = mapas de normales (0/1),
                           // z = ReSTIR (0/1), w = hay reservorios del fotograma anterior (0/1)
     vec4 skyInfo;         // x = cuánto de la textura de cielo actual frente a la anterior;
-                          // y = número de emisores (interiores)
+                          // y = número de emisores (interiores);
+                          // z, w = segundos de viento desde que se horneó cada una
 } F;
 
 // Luces puntuales (farolas, farolillos): hasta 1024.

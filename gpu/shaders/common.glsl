@@ -124,6 +124,23 @@ vec3 floorAlbedo(vec3 pos, vec3 rd, float coneWidth) {
     return mix(dark, light, c);
 }
 
+// ---------------------------------------------------------------- el cielo horneado
+//
+// Lo que comparten quien lo hornea (clouds.comp) y quien lo lee (rt/sky.glsl). La textura es la
+// media esfera de arriba desplegada en un cuadrado (hemioctaedro): el cenit en el centro y el
+// horizonte en el borde. Reparte los texels casi por igual en todas direcciones y no tiene
+// costura ni polo, donde (acimut, altura) los desperdicia.
+vec2 skyEncode(vec3 d) {
+    vec2 p = d.xz / (abs(d.x) + abs(d.y) + abs(d.z));
+    return vec2(p.x + p.y, p.x - p.y) * 0.5 + 0.5;
+}
+vec3 skyDecode(vec2 uv) {
+    vec2 e = uv * 2.0 - 1.0, p = vec2(e.x + e.y, e.x - e.y) * 0.5;
+    return normalize(vec3(p.x, 1.0 - abs(p.x) - abs(p.y), p.y));
+}
+const float kEarthRadius = 6360e3;
+const vec3 kWind = vec3(7.0, 0.0, 3.0); // m/s: el ruido de las nubes se lee en p + kWind·t
+
 float toSRGB(float c) {
     if (!(c > 0.0)) return 0.0; // también descarta NaN
     c = min(c, 1.0);

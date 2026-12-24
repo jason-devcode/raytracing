@@ -38,6 +38,9 @@ int App::runBenchmark() {
                           {"valle_suelo", Vec3(3.0f, 1.7f, 22.0f), 4.577f, -0.06f, false, 0, 1},
                           // De cerca, un cristal de cuarzo de la plataforma con el prado detrás.
                           {"cristales", Vec3(8.6f, 2.0f, 8.2f), 3.85f, -0.08f, false, 0, 1},
+                          // Mirando a las nubes (y de noche).
+                          {"cielo", Vec3(11.5f, 4.0f, 3.4f), 3.43f, 0.45f, false, 0, 1},
+                          {"cielo_noche", Vec3(11.5f, 4.0f, 3.4f), 3.43f, 0.45f, true, 0, 1},
                           // El garaje: la cámara de Blender (con su zoom), el frontal de cerca y
                           // una vista general.
                           {"garaje", Vec3(-10.162f, 0.474f, 3.023f), -0.9134f, 0.0199f, true, 0, 2, 16.461f},

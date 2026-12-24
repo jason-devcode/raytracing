@@ -1,6 +1,6 @@
 #version 460
-// Hornea el cielo con nubes volumétricas en una textura (4096x512, todo el cielo por encima del
-// horizonte). El raytracer sólo la lee: una consulta por rayo en vez de calcular nubes en cada
+// Hornea el cielo con nubes volumétricas en una textura cuadrada con todo el cielo por encima del
+// horizonte (ver skyEncode en common.glsl). El raytracer sólo la lee: una consulta por rayo en vez de calcular nubes en cada
 // píxel de cada fotograma. Se rehace poco a poco (unas filas por fotograma, con el viento
 // avanzado) y entera cuando cambia el sol (día / noche), así que la luz de las nubes nunca queda
 // desfasada con la del sol.
@@ -31,21 +31,14 @@ layout(set = 0, binding = 0, rgba16f) uniform writeonly image2D outSky;
 layout(push_constant) uniform Params {
     vec4 sunDir;   // xyz = hacia el sol (o la luna), w = noche (0/1)
     vec4 sunColor; // rgb = su luz, w = tiempo (para el viento)
-    ivec4 rows;    // x = primera fila a calcular, y = cuántas, z = ancho, w = alto
+    ivec4 rows;    // x = primera fila de bloques, y = cuántas, z = lado de la textura, w = lado del bloque
+                   // (los texels que comparten un cálculo: 1, o más para un cielo provisional)
 } P;
 
-const float kRe = 6360e3;                    // radio de la Tierra
+const float kRe = kEarthRadius;
 const float kBottom = 1400.0, kTop = 3400.0; // la capa de nubes
 const float kMaxDist = 45000.0;              // más allá, nada (y antes se funde con la bruma)
 const float kSigma = 0.03;                   // extinción por metro con densidad 1 (bordes translúcidos)
-
-// Dirección de un texel: u = acimut, v = raíz del seno de la altura (más resolución cerca del
-// horizonte, donde las nubes se ven pequeñas). Igual que skyTexCoord() en raytrace.comp.
-vec3 texelDir(vec2 uv) {
-    float s = uv.y * uv.y, c = sqrt(max(1.0 - s * s, 0.0));
-    float az = uv.x * 6.2831853;
-    return vec3(c * cos(az), s, c * sin(az));
-}
 
 // Distancias a las que el rayo (desde la altura h0 sobre el suelo) atraviesa la esfera de
 // radio kRe + h. Devuelve la de salida (el rayo empieza dentro).
@@ -63,7 +56,7 @@ float density(vec3 p, bool cheap) {
     float h = length(p + vec3(0.0, kRe, 0.0)) - kRe;
     float hf = (h - kBottom) / (kTop - kBottom); // 0 en la base, 1 arriba
     if (hf <= 0.0 || hf >= 1.0) return 0.0;
-    vec3 q = p + vec3(14.0, 0.0, 6.0) * P.sunColor.w; // el viento, en m/s
+    vec3 q = p + kWind * P.sunColor.w;
     // Turbulencia: se deforma el espacio con un ruido vectorial antes de calcular la forma
     // (domain warping). Así cada nube se retuerce y se deshilacha como un gas, en vez de ser
     // una bola de algodón lisa.
@@ -85,9 +78,13 @@ float density(vec3 p, bool cheap) {
         // Erosión de los bordes con ruido fino, también deformado: abajo bultos (billow), arriba
         // hebras (el ruido normal), como el humo que se deshace.
         vec3 dq = q / 170.0 + warp * 2.0;
-        float n = valueNoise(dq) * 0.6 + valueNoise(dq * 2.4) * 0.4;
+        // Cuatro octavas, de 170 m a 13 m: sobre la cabeza, 13 m son unos 9 píxeles.
+        float n = valueNoise(dq) * 0.46 + valueNoise(dq * 2.4 + 3.1) * 0.28 + valueNoise(dq * 5.7 + 9.7) * 0.16 +
+                  valueNoise(dq * 13.1 + 23.3) * 0.10;
         float detail = mix(1.0 - n, n, smoothstep(0.2, 0.8, hf));
-        d = remap(d, detail * 0.5 * (1.0 - d), 1.0, 0.0, 1.0);
+        d = remap(d, detail * 0.6 * (1.0 - d), 1.0, 0.0, 1.0);
+        // Bordes más firmes: el paso de cielo a nube, en menos metros.
+        d *= 2.2;
     }
     return clamp(d, 0.0, 1.0);
 }
@@ -98,39 +95,68 @@ float henyeyGreenstein(float c, float g) {
 }
 
 void main() {
+    const int block = P.rows.w;
     ivec2 px = ivec2(gl_GlobalInvocationID.x, gl_GlobalInvocationID.y + uint(P.rows.x));
-    if (px.x >= P.rows.z || px.y >= P.rows.x + P.rows.y || px.y >= P.rows.w) return;
-    vec2 uv = (vec2(px) + 0.5) / vec2(P.rows.zw);
-    vec3 rd = texelDir(uv);
+    if (any(greaterThanEqual(px * block, ivec2(P.rows.z)))) return;
+    vec2 uv = (vec2(px) + 0.5) * float(block) / float(P.rows.z);
+    vec3 rd = skyDecode(uv);
     const float h0 = 2.0; // la altura de la cámara (la escena es pequeña frente a las nubes)
 
     float t0 = shellExit(h0, rd, kBottom), t1 = min(shellExit(h0, rd, kTop), kMaxDist);
     vec3 scattered = vec3(0.0);
     float T = 1.0;
     if (t0 < t1) {
-        const int kSteps = 56;
-        float ds = (t1 - t0) / float(kSteps);
-        float jitter = fract(sin(dot(vec2(px), vec2(12.9898, 78.233))) * 43758.5453); // contra el bandeado
+        // Contra el bandeado, cada texel empieza en un punto distinto del paso, en un patrón fijo
+        // de 2x2: quien lee promedia justo esos 4 vecinos, así que equivale a 4 veces más pasos y
+        // no deja grano (con un desplazamiento al azar, sí).
+        float jitter = (float(((px.x & 1) << 1) ^ ((px.y & 1) * 3)) + 0.5) * 0.25;
         vec3 L = normalize(P.sunDir.xyz);
         float cosTheta = dot(rd, L);
         float night = P.sunDir.w;
         // Luz del cielo que rodea a la nube: más clara arriba que en la base.
         vec3 ambBottom = mix(vec3(0.26, 0.34, 0.50), vec3(0.008, 0.010, 0.016), night);
         vec3 ambTop = mix(vec3(0.55, 0.68, 0.92), vec3(0.016, 0.020, 0.030), night);
-        for (int i = 0; i < kSteps && T > 0.01; ++i) {
-            float t = t0 + (float(i) + jitter) * ds;
+        // Paso adaptado: largo por el aire vacío y corto dentro de la nube, donde la luz se apaga
+        // en unas decenas de metros. Al chocar con una nube en un paso largo se vuelve atrás y se
+        // recorre despacio. (Con un número fijo de pasos, hacia el horizonte medían 200 m y cada
+        // uno se veía como una lámina: las nubes salían a rayas.)
+        float t = t0 + jitter * 14.0;
+        bool inside = false;
+        int empty = 0, lit = 0;
+        float tau = 0.0;
+        for (int i = 0; i < 500 && T > 0.02 && t < t1; ++i) {
+            float ds = clamp(t * 0.002, 14.0, 40.0);
             vec3 p = rd * t + vec3(0.0, h0, 0.0);
             float d = density(p, false);
-            if (d <= 0.0) continue;
+            if (!inside) {
+                if (d <= 0.0) {
+                    t += 4.0 * ds;
+                } else {
+                    inside = true;
+                    empty = lit = 0;
+                    t = max(t - 3.0 * ds, t0);
+                }
+                continue;
+            }
+            t += ds;
+            if (d <= 0.0) {
+                if (++empty > 6) inside = false;
+                continue;
+            }
+            empty = 0;
             float hf = (length(p + vec3(0.0, kRe, 0.0)) - kRe - kBottom) / (kTop - kBottom);
             // Marcha hacia el sol: cuánta nube hay por medio (pasos cada vez más largos).
-            float tau = 0.0, step = 90.0;
+            // Es lo más caro, y de un paso al siguiente apenas cambia: uno sí y otro no.
+            float step = 55.0;
             vec3 lp = p;
-            for (int k = 0; k < 5; ++k) {
+            if ((lit & 1) == 0) tau = 0.0;
+            for (int k = 0; k < 5 && (lit & 1) == 0; ++k) {
                 lp += L * step;
-                tau += density(lp, true) * kSigma * step;
-                step *= 1.8;
+                // Los dos primeros, con el relieve fino: cada bulto se sombrea a sí mismo.
+                tau += density(lp, k > 1) * kSigma * step;
+                step *= 2.0;
             }
+            ++lit;
             // Dispersión múltiple aproximada: 3 "octavas" con cada vez menos absorción y una
             // fase menos direccional (la luz que ya rebotó dentro de la nube).
             vec3 sun = vec3(0.0);
@@ -154,5 +180,6 @@ void main() {
         scattered *= 1.0 - haze;
         T = mix(T, 1.0, haze);
     }
-    imageStore(outSky, px, vec4(scattered, T));
+    for (int y = 0; y < block; ++y)
+        for (int x = 0; x < block; ++x) imageStore(outSky, px * block + ivec2(x, y), vec4(scattered, T));
 }

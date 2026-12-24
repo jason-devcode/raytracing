@@ -24,20 +24,28 @@ vec3 daySky(vec3 rd, vec3 sunDir) {
     return col;
 }
 
-// Nubes: leídas de la textura horneada. u = acimut, v = raíz del seno de la altura (más
-// resolución cerca del horizonte), igual que texelDir() en clouds.comp.
+// Dónde está ahora en la textura lo que se ve en la dirección rd, si se horneó hace age segundos
+// (o para dentro de -age): el viento ha movido las nubes. Se busca el punto del rayo a la altura
+// típica de las bases, que es lo que se ve desde abajo, y se deshace lo que ha avanzado. Así las
+// nubes se mueven en cada fotograma, y las dos texturas que se funden coinciden aunque se
+// hornearan con medio minuto de diferencia (si no, se verían dobles).
+vec2 cloudCoord(vec3 rd, float age) {
+    const float H = 1700.0;
+    float t = 2.0 * H / (rd.y + sqrt(rd.y * rd.y + 2.0 * H / kEarthRadius)); // con la curvatura de la Tierra
+    return skyEncode(rd * t + kWind * age);
+}
+vec4 readClouds(sampler2D tex, vec2 uv) {
+    // 4 muestras a medio texel: el patrón de 2x2 con que se hornea (ver clouds.comp) se cancela.
+    vec2 h = 0.5 / vec2(textureSize(tex, 0));
+    return 0.25 * (textureLod(tex, uv + h, 0.0) + textureLod(tex, uv + vec2(-h.x, h.y), 0.0) +
+                   textureLod(tex, uv + vec2(h.x, -h.y), 0.0) + textureLod(tex, uv - h, 0.0));
+}
+
+// Nubes: leídas de las texturas horneadas (la actual y la anterior, fundidas).
 vec4 cloudLayer(vec3 rd) {
     if (rd.y <= 0.0) return vec4(0.0, 0.0, 0.0, 1.0);
-    vec2 uv = vec2(atan(rd.z, rd.x) * (1.0 / 6.2831853), sqrt(rd.y));
-    // 4 muestras a medio texel alrededor (un desenfoque mínimo): el horneado desplaza cada texel
-    // un poco al azar para que no se vean bandas, y en los bordes muy brillantes eso se notaba
-    // como grano.
-    vec2 h = 0.5 / vec2(textureSize(skyNow, 0));
-    vec4 now = 0.25 * (textureLod(skyNow, uv + vec2(h.x, h.y), 0.0) + textureLod(skyNow, uv + vec2(-h.x, h.y), 0.0) +
-                       textureLod(skyNow, uv + vec2(h.x, -h.y), 0.0) + textureLod(skyNow, uv - h, 0.0));
-    vec4 before = 0.25 * (textureLod(skyBefore, uv + vec2(h.x, h.y), 0.0) + textureLod(skyBefore, uv + vec2(-h.x, h.y), 0.0) +
-                          textureLod(skyBefore, uv + vec2(h.x, -h.y), 0.0) + textureLod(skyBefore, uv - h, 0.0));
-    return mix(before, now, F.skyInfo.x);
+    return mix(readClouds(skyBefore, cloudCoord(rd, F.skyInfo.w)), readClouds(skyNow, cloudCoord(rd, F.skyInfo.z)),
+               F.skyInfo.x);
 }
 
 // El cielo sin nubes (para reflejos débiles en vidrios, donde no se distinguirían).
