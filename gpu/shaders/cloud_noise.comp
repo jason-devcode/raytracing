@@ -1,0 +1,56 @@
+#version 460
+// La textura 3D de ruido con la que se modelan las nubes (clouds.comp). Se calcula una vez, al
+// arrancar, y se repite sin costura (128^3 texels).
+//
+//   r = Perlin fractal: ondulado, para romper la regularidad y para los jirones.
+//   g = Worley fractal invertido: cada punto mira lo cerca que está del más próximo de unos
+//       puntos repartidos al azar. Vale 1 en cada punto y baja hasta los pliegues entre unos y
+//       otros: esferas apretadas, y sobre ellas otras más pequeñas. Es la forma de coliflor de
+//       un cúmulo, que con un ruido liso no sale (parece plastilina).
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
+layout(set = 0, binding = 0, rgba16f) uniform writeonly image3D outNoise;
+
+uvec3 hash(uvec3 v) { // pcg3d (Jarzynski y Olano, 2020)
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    v ^= v >> 16u;
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    return v;
+}
+// Al azar en [0, 1)^3 para la celda c de una rejilla de n^3 que se repite.
+vec3 cellRandom(ivec3 c, int n, uint salt) { return vec3(hash(uvec3((c + n) % n) + salt * 97u) >> 8u) / 16777216.0; }
+
+float worley(vec3 p, int n) { // p en [0, 1)
+    p *= float(n);
+    ivec3 i = ivec3(floor(p));
+    vec3 f = p - vec3(i);
+    float d = 9.0;
+    for (int z = -1; z <= 1; ++z)
+        for (int y = -1; y <= 1; ++y)
+            for (int x = -1; x <= 1; ++x) {
+                ivec3 c = ivec3(x, y, z);
+                vec3 r = vec3(c) + cellRandom(i + c, n, 1u) - f;
+                d = min(d, dot(r, r));
+            }
+    return 1.0 - min(sqrt(d), 1.0);
+}
+
+float perlin(vec3 p, int n) {
+    p *= float(n);
+    ivec3 i = ivec3(floor(p));
+    vec3 f = p - vec3(i), u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    float v[8];
+    for (int k = 0; k < 8; ++k) {
+        ivec3 c = ivec3(k & 1, (k >> 1) & 1, k >> 2);
+        v[k] = dot(normalize(cellRandom(i + c, n, 2u) * 2.0 - 1.0 + 1e-4), f - vec3(c));
+    }
+    return mix(mix(mix(v[0], v[1], u.x), mix(v[2], v[3], u.x), u.y),
+               mix(mix(v[4], v[5], u.x), mix(v[6], v[7], u.x), u.y), u.z);
+}
+
+void main() {
+    vec3 p = (vec3(gl_GlobalInvocationID) + 0.5) / vec3(imageSize(outNoise));
+    float pe = perlin(p, 4) + 0.5 * perlin(p, 8) + 0.25 * perlin(p, 16) + 0.125 * perlin(p, 32);
+    float wo = 0.55 * worley(p, 4) + 0.29 * worley(p, 9) + 0.16 * worley(p, 19);
+    imageStore(outNoise, ivec3(gl_GlobalInvocationID), vec4(clamp(0.5 + 0.8 * pe, 0.0, 1.0), wo, 0.0, 0.0));
+}

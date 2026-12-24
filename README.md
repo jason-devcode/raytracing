@@ -275,6 +275,7 @@ gpu/src/tga.*, image_io.*   texturas (.tga, PNG de los .glb) y capturas .ppm
 gpu/shaders/raytrace.comp   el raytracer: main() e includes de shaders/rt/
 gpu/shaders/rt/*.glsl       sus módulos (cámara, escena, valle, óptica, cielo, luces, ReSTIR, GI...)
 gpu/shaders/clouds.comp     horneado de las nubes
+gpu/shaders/cloud_noise.comp  ruido 3D del que salen sus formas
 gpu/shaders/common.glsl, textures.glsl   mar, tablero y texturas (traducidos de la versión CPU)
 ```
 
@@ -658,16 +659,22 @@ Sin (izquierda) y con (derecha) iluminación global:
   mucho más caras de calcular:
   - Una capa entre 1400 y 3400 m sobre la curvatura de la Tierra (las nubes lejanas convergen
     en el horizonte en vez de estirarse).
-  - Densidad: un mapa de cobertura reparte muchas nubes medianas y pequeñas por todo el cielo
-    (con claros azules entre ellas), la forma es ruido fractal 3D con el perfil de un cúmulo
-    (base plana, cima redondeada) y un ruido fino erosiona los bordes: abajo en bultos, arriba
-    en hebras.
-  - **Turbulencia** (domain warping): antes de calcular la forma se deforma el espacio con un
-    ruido vectorial, así que cada nube se retuerce y se deshilacha como un gas en vez de ser
-    una bola de algodón; y una extinción baja deja los bordes translúcidos, como humo.
-  - Luz: pasos de 14 a 40 m dentro de la nube (y cuatro veces más largos por el aire vacío) y, cada
-    dos, 5 hacia el sol sumando cuánta nube hay por medio (se sombrea a sí misma: base gris, cima
-    blanca; los dos primeros con el relieve fino, para que cada bulto tenga su sombra), fase de Henyey-Greenstein (la
+  - **Forma de coliflor**: la densidad se esculpe con ruido de Worley invertido (la distancia al
+    punto más próximo de unos repartidos al azar: esferas apretadas con pliegues entre ellas), de
+    1300 m a 10 m. Cada escala le quita un poco a la anterior, y quedan bultos sobre bultos con el
+    borde quebrado, como en un cúmulo. Antes era un ruido liso deformado por otro, y las nubes
+    parecían de plastilina. El ruido está en una textura 3D de 128³ que se calcula al arrancar
+    (`cloud_noise.comp`).
+  - Base plana (la altura a la que el vapor condensa), con jirones de Perlin en vez de bultos; y
+    la altura de la cima según la fuerza de la corriente que sube, de nubes bajas a torres.
+  - Los pliegues reciben menos luz del cielo: se marca el relieve también en la parte iluminada.
+  - Un velo muy tenue de cirros a 8 km.
+  - Luz: pasos de 10 a 40 m dentro de la nube (y cuatro veces más largos por el aire vacío) y, cada
+    dos, 7 hacia el sol sumando cuánta nube hay por medio (se sombrea a sí misma: base gris, cima
+    blanca). Para esa suma la nube tiene los bordes suaves; con los de verdad las sombras salían a
+    manchas. La primera de las 7 dice además si hacia el sol se sale de la nube o se entra más, que
+    es lo que diría la normal de una superficie: da volumen a la cara iluminada, que se deja por
+    debajo del blanco para que el relieve no se queme. Más la fase de Henyey-Greenstein (la
     luz la atraviesa sobre todo hacia delante: bordes plateados a contraluz) y una aproximación
     de la dispersión múltiple (sin ella, las nubes gruesas se verían negras por dentro).
   - Se rehace poco a poco: una textura nueva cada 60 s, un par de filas por fotograma y a la vez
@@ -677,8 +684,8 @@ Sin (izquierda) y con (derecha) iluminación global:
     fotograma y las dos que se funden coinciden. Coinciden exactas a 1700 m de altura; en las
     cimas, a mitad de fundido, el borde de una nube cercana se ve algo más suave.
   - Cuando cambia el sol (día / noche) se hornea en ese fotograma un cielo provisional con 1 de
-    cada 16 texels (~40 ms) y el definitivo en el medio segundo siguiente. Entero de una vez
-    serían 340 ms con la imagen congelada. (No hacen falta normales para reiluminarla: en una
+    cada 16 texels (~15 ms) y el definitivo en el medio segundo siguiente. Entero de una vez
+    la imagen se congelaría un momento. (No hacen falta normales para reiluminarla: en una
     nube la luz depende de cuánta nube hay entre cada punto y el sol, no de una superficie.)
   - Antes era de 4096×512 en (acimut, altura): mirando hacia arriba cada texel medía 2 píxeles de
     ancho y hasta 5 de alto. Y subir sólo la resolución no bastaba: con 56 pasos fijos, cada uno

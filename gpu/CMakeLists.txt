@@ -27,6 +27,7 @@ compile_shader(raytrace_interior "de rayos (interiores)" raytrace -DRT_INTERIOR)
 compile_shader(taa "de TAA")
 compile_shader(overlay "del panel")
 compile_shader(clouds "de las nubes")
+compile_shader(cloud_noise "del ruido de las nubes")
 add_custom_target(gpu_shaders DEPENDS ${ALL_SPV})
 
 # FreeType: el texto del panel de atajos.

@@ -342,15 +342,16 @@ void VkContext::destroyBuffer(Buffer& b) {
     b = Buffer{};
 }
 
-Image VkContext::createImage(uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage) {
+Image VkContext::createImage(uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage, uint32_t depth) {
     Image img;
     img.width = w;
     img.height = h;
+    img.depth = depth;
     img.format = format;
     VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-    ci.imageType = VK_IMAGE_TYPE_2D;
+    ci.imageType = depth > 1 ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
     ci.format = format;
-    ci.extent = {w, h, 1};
+    ci.extent = {w, h, depth};
     ci.mipLevels = 1;
     ci.arrayLayers = 1;
     ci.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -366,7 +367,7 @@ Image VkContext::createImage(uint32_t w, uint32_t h, VkFormat format, VkImageUsa
     VK_CHECK(vkBindImageMemory(device, img.image, img.memory, 0));
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image = img.image;
-    vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    vi.viewType = depth > 1 ? VK_IMAGE_VIEW_TYPE_3D : VK_IMAGE_VIEW_TYPE_2D;
     vi.format = format;
     vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     VK_CHECK(vkCreateImageView(device, &vi, nullptr, &img.view));

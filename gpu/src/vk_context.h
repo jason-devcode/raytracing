@@ -32,7 +32,7 @@ struct Image {
     VkImageView view = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
     VkFormat format = VK_FORMAT_UNDEFINED;
-    uint32_t width = 0, height = 0;
+    uint32_t width = 0, height = 0, depth = 1;
 };
 
 class VkContext {
@@ -46,7 +46,8 @@ public:
     // --- recursos
     Buffer createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, bool hostVisible);
     void destroyBuffer(Buffer& b);
-    Image createImage(uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage);
+    Image createImage(uint32_t w, uint32_t h, VkFormat format, VkImageUsageFlags usage,
+                      uint32_t depth = 1); // depth > 1: textura 3D
     void destroyImage(Image& img);
     // Copia datos de la CPU a un buffer en la GPU (a través de un buffer intermedio).
     void upload(Buffer& dst, const void* data, VkDeviceSize size);

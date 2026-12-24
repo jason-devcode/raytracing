@@ -10,11 +10,10 @@
 // cielo · a + rgb.
 //
 // Nubes volumétricas como las de los juegos actuales (Horizon Zero Dawn, Frostbite):
-// - Una capa entre 1500 y 4000 m de altura, sobre la curvatura de la Tierra (así las nubes
+// - Una capa entre 1400 y 3400 m de altura, sobre la curvatura de la Tierra (así las nubes
 //   lejanas convergen en el horizonte en vez de estirarse hasta el infinito).
-// - Densidad: un mapa de cobertura dice dónde hay nubes; la forma es ruido fractal con el
-//   perfil vertical de un cúmulo (base plana, cima redondeada), y un ruido fino erosiona los
-//   bordes.
+// - Densidad: un mapa de cobertura dice dónde hay nubes y cuánto crecen; la forma se esculpe con
+//   ruido de Worley (bultos sobre bultos, como una coliflor) de una textura 3D (cloud_noise.comp).
 // - Luz: se marcha desde cada punto hacia el sol sumando cuánta nube hay por medio (la nube se
 //   sombrea a sí misma: base gris, cima blanca), con la función de fase de Henyey-Greenstein
 //   (la luz atraviesa la nube sobre todo hacia delante: bordes plateados a contraluz) y una
@@ -27,6 +26,7 @@
 
 layout(local_size_x = 64, local_size_y = 1) in; // filas enteras: se hornean pocas por fotograma
 layout(set = 0, binding = 0, rgba16f) uniform writeonly image2D outSky;
+layout(set = 0, binding = 1) uniform sampler3D cloudNoise; // r = Perlin, g = Worley invertido (cloud_noise.comp)
 
 layout(push_constant) uniform Params {
     vec4 sunDir;   // xyz = hacia el sol (o la luna), w = noche (0/1)
@@ -48,45 +48,71 @@ float shellExit(float h0, vec3 d, float h) {
     return -b + sqrt(max(b * b - c, 0.0));
 }
 
-float remap(float v, float a, float b, float c, float d) { return c + (v - a) / (b - a) * (d - c); }
-
-// Densidad de nube en p (metros, el origen en el suelo bajo la cámara). cheap: sin el detalle
-// fino (para la marcha hacia el sol, que sólo necesita la forma grande).
-float density(vec3 p, bool cheap) {
+// Densidad de nube en p (metros, el origen en el suelo bajo la cámara), a t metros del ojo.
+// cheap: sin el detalle fino (para la marcha hacia el sol, que sólo necesita la forma grande).
+//
+// Se construye como quien esculpe: d mide "cuánto nos adentramos en la nube" (0 = la superficie)
+// y cada escala de ruido le quita un poco. Como el Worley invertido vale 1 en el centro de cada
+// bulto y menos en los pliegues, lo que queda son bultos redondos con grietas entre medias, y
+// sobre ellos otros más pequeños: 1300 m, 580, 270, 220, 100... hasta 10 m.
+//
+// raw: lo mismo sin recortar (cuánto nos adentramos en la nube).
+// crease: 1 en lo alto de un bulto, menos en los pliegues, adonde llega menos luz del cielo.
+float density(vec3 p, float t, bool cheap, out float crease, out float raw) {
+    crease = 1.0;
+    raw = -0.05;
     float h = length(p + vec3(0.0, kRe, 0.0)) - kRe;
     float hf = (h - kBottom) / (kTop - kBottom); // 0 en la base, 1 arriba
     if (hf <= 0.0 || hf >= 1.0) return 0.0;
     vec3 q = p + kWind * P.sunColor.w;
-    // Turbulencia: se deforma el espacio con un ruido vectorial antes de calcular la forma
-    // (domain warping). Así cada nube se retuerce y se deshilacha como un gas, en vez de ser
-    // una bola de algodón lisa.
-    vec3 wq = q / 900.0;
-    vec3 warp = vec3(valueNoise(wq), valueNoise(wq + 17.1), valueNoise(wq + 41.3)) - 0.5;
-    q += warp * 750.0;
-    // Cobertura: muchas nubes medianas y pequeñas repartidas por todo el cielo.
-    float cov = 0.6 * valueNoise(vec3(q.xz / 2600.0, 0.0)) + 0.4 * valueNoise(vec3(q.xz / 1100.0, 5.0));
-    cov = smoothstep(0.50, 0.72, cov);
-    if (cov <= 0.0) return 0.0;
-    // Perfil vertical: base plana y cima redondeada (más estrecha arriba).
-    float profile = smoothstep(0.0, 0.08, hf) * smoothstep(1.0, 0.4, hf);
-    // Forma: ruido fractal en 3D, a escala de nube mediana.
-    vec3 s = q / 650.0;
-    float base = 0.5 * valueNoise(s) + 0.3 * valueNoise(s * 2.3 + 7.3) + 0.2 * valueNoise(s * 5.1 + 1.7);
-    float d = remap(base * profile, 1.0 - cov * 0.9, 1.0, 0.0, 1.0);
+    // Dónde hay nube y cuánto crece: corrientes de aire que suben, de varios tamaños.
+    float c = 0.50 * valueNoise(vec3(q.xz / 3100.0, 0.5)) + 0.32 * valueNoise(vec3(q.xz / 1250.0, 7.5)) +
+              0.18 * valueNoise(vec3(q.xz / 520.0, 13.5));
+    float up = smoothstep(0.40, 0.70, c);
+    if (up <= 0.0) return 0.0;
+    // Base plana (la altura a la que el vapor condensa) y cima que se estrecha: las corrientes
+    // débiles dan nubes bajas y las fuertes, torres.
+    float top = mix(0.22, 1.0, up);
+    float d = up * smoothstep(0.0, 0.06, hf) * (1.0 - smoothstep(0.25 * top, top, hf));
+    if (d <= 0.0) return 0.0;
+    vec2 big = textureLod(cloudNoise, q / 5200.0, 0.0).rg;
+    d -= 0.95 * (1.0 - (0.62 * big.g + 0.38 * big.r) * 1.3);
     if (d <= 0.0) return 0.0;
     if (!cheap) {
-        // Erosión de los bordes con ruido fino, también deformado: abajo bultos (billow), arriba
-        // hebras (el ruido normal), como el humo que se deshace.
-        vec3 dq = q / 170.0 + warp * 2.0;
-        // Cuatro octavas, de 170 m a 13 m: sobre la cabeza, 13 m son unos 9 píxeles.
-        float n = valueNoise(dq) * 0.46 + valueNoise(dq * 2.4 + 3.1) * 0.28 + valueNoise(dq * 5.7 + 9.7) * 0.16 +
-                  valueNoise(dq * 13.1 + 23.3) * 0.10;
-        float detail = mix(1.0 - n, n, smoothstep(0.2, 0.8, hf));
-        d = remap(d, detail * 0.6 * (1.0 - d), 1.0, 0.0, 1.0);
-        // Bordes más firmes: el paso de cielo a nube, en menos metros.
-        d *= 2.2;
+        // En la base los bordes no son bultos sino jirones que se evaporan.
+        float wisps = 1.0 - smoothstep(0.03, 0.16, hf);
+        vec2 mid = textureLod(cloudNoise, q / 890.0 + 0.37, 0.0).rg;
+        float m = mix(mid.g, mid.r, wisps);
+        d -= 0.42 * (1.0 - m);
+        crease = smoothstep(0.25, 0.80, m);
+        // Lo más fino, sólo donde cabe en un píxel (de lejos sería ruido).
+        float near = 1.0 - smoothstep(7000.0, 18000.0, t);
+        if (near > 0.0 && d > 0.0 && d < 0.35) {
+            float f = textureLod(cloudNoise, q / 187.0 + 0.71, 0.0).g;
+            d -= 0.17 * near * (1.0 - f);
+            crease *= mix(1.0, 0.55 + 0.75 * f, near);
+        }
+    } else {
+        d -= 0.20; // lo que quita de media el detalle
     }
-    return clamp(d, 0.0, 1.0);
+    raw = d;
+    // Para la sombra, una nube de bordes suaves: con los de verdad, cada muestra da "todo" o
+    // "nada" y las sombras salían a manchas.
+    return clamp(d * (cheap ? 2.2 : 6.0), 0.0, 1.0);
+}
+
+// Cirros: un velo de hielo a 8 km, finísimo, peinado por el viento. Devuelve su opacidad.
+float cirrus(vec3 rd) {
+    const float H = 8000.0;
+    float t = 2.0 * H / (rd.y + sqrt(rd.y * rd.y + 2.0 * H / kRe));
+    vec2 q = rd.xz * t + kWind.xz * P.sunColor.w;
+    q = mat2(0.92, -0.39, 0.39, 0.92) * q; // a lo largo del viento
+    float bend = textureLod(cloudNoise, vec3(q / 42000.0, 0.13), 0.0).r;
+    q.y += 1500.0 * bend;
+    float fibers = 0.6 * textureLod(cloudNoise, vec3(q.x / 30000.0, q.y / 11000.0, 0.4), 0.0).r +
+                   0.4 * textureLod(cloudNoise, vec3(q.x / 9000.0, q.y / 2600.0, 0.8), 0.0).r;
+    float where = smoothstep(0.45, 0.80, valueNoise(vec3(q / 13000.0, 3.5)));
+    return 0.13 * where * smoothstep(0.35, 0.95, fibers) * smoothstep(0.05, 0.3, rd.y);
 }
 
 float henyeyGreenstein(float c, float g) {
@@ -123,11 +149,12 @@ void main() {
         float t = t0 + jitter * 14.0;
         bool inside = false;
         int empty = 0, lit = 0;
-        float tau = 0.0;
+        float tau = 0.0, facing = 0.5;
         for (int i = 0; i < 500 && T > 0.02 && t < t1; ++i) {
-            float ds = clamp(t * 0.002, 14.0, 40.0);
+            float ds = clamp(t * 0.002, 10.0, 40.0);
             vec3 p = rd * t + vec3(0.0, h0, 0.0);
-            float d = density(p, false);
+            float crease, depth;
+            float d = density(p, t, false, crease, depth);
             if (!inside) {
                 if (d <= 0.0) {
                     t += 4.0 * ds;
@@ -147,14 +174,18 @@ void main() {
             float hf = (length(p + vec3(0.0, kRe, 0.0)) - kRe - kBottom) / (kTop - kBottom);
             // Marcha hacia el sol: cuánta nube hay por medio (pasos cada vez más largos).
             // Es lo más caro, y de un paso al siguiente apenas cambia: uno sí y otro no.
-            float step = 55.0;
-            vec3 lp = p;
-            if ((lit & 1) == 0) tau = 0.0;
-            for (int k = 0; k < 5 && (lit & 1) == 0; ++k) {
-                lp += L * step;
-                // Los dos primeros, con el relieve fino: cada bulto se sombrea a sí mismo.
-                tau += density(lp, k > 1) * kSigma * step;
-                step *= 2.0;
+            if ((lit & 1) == 0) {
+                float step = 30.0, unused, r;
+                vec3 lp = p;
+                tau = 0.0;
+                for (int k = 0; k < 7; ++k) {
+                    lp += L * step;
+                    tau += density(lp, t, k > 0, unused, r) * kSigma * step;
+                    // Hacia el sol, ¿se sale de la nube o se entra más? Es lo que haría la normal
+                    // en una superficie: distingue la cara de cada bulto que mira al sol.
+                    if (k == 0) facing = smoothstep(-0.12, 0.16, depth - r);
+                    step *= 1.7;
+                }
             }
             ++lit;
             // Dispersión múltiple aproximada: 3 "octavas" con cada vez menos absorción y una
@@ -168,7 +199,11 @@ void main() {
                 b *= 0.4;
                 g *= 0.5;
             }
-            vec3 light = P.sunColor.rgb * sun + mix(ambBottom, ambTop, hf) * (0.6 + 0.4 * d);
+            // De día se deja margen hasta el blanco: si la parte iluminada lo toca, el relieve
+            // desaparece y la nube se ve plana.
+            float relief = mix(0.50, 1.0, facing) * mix(0.70, 1.0, crease);
+            vec3 light = P.sunColor.rgb * sun * mix(0.40, 0.72, night) * relief +
+                         mix(ambBottom, ambTop, hf) * mix(0.55, 0.85, crease);
             // Integración que conserva la energía en cada paso.
             float ext = d * kSigma;
             float stepT = exp(-ext * ds);
@@ -180,6 +215,10 @@ void main() {
         scattered *= 1.0 - haze;
         T = mix(T, 1.0, haze);
     }
+    // Los cirros, detrás de todo lo demás.
+    float ci = cirrus(rd);
+    scattered += T * ci * mix(P.sunColor.rgb * 0.45, P.sunColor.rgb * 0.6, P.sunDir.w);
+    T *= 1.0 - ci;
     for (int y = 0; y < block; ++y)
         for (int x = 0; x < block; ++x) imageStore(outSky, px * block + ivec2(x, y), vec4(scattered, T));
 }

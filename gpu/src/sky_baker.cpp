@@ -18,35 +18,62 @@ bool SkyBaker::init(VkContext& ctx, std::string& error) {
     sci.magFilter = sci.minFilter = VK_FILTER_LINEAR;
     sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     VK_CHECK(vkCreateSampler(vk->device, &sci, nullptr, &samp));
-    // Pipeline del horneado: una imagen de salida y parámetros por push constants.
-    VkDescriptorSetLayoutBinding b{0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    VK_CHECK(vkCreateSampler(vk->device, &sci, nullptr, &noiseSamp));
+    noise = vk->createImage(kNoiseSize, kNoiseSize, VK_FORMAT_R16G16B16A16_SFLOAT,
+                            VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, kNoiseSize);
+    // Descriptores del horneado: la imagen de salida y el ruido.
+    VkDescriptorSetLayoutBinding b[2] = {
+        {0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}};
     VkDescriptorSetLayoutCreateInfo lci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    lci.bindingCount = 1;
-    lci.pBindings = &b;
+    lci.bindingCount = 2;
+    lci.pBindings = b;
     VK_CHECK(vkCreateDescriptorSetLayout(vk->device, &lci, nullptr, &setLayout));
-    VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 3};
+    VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 4}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4}};
     VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    pci.maxSets = 3;
-    pci.poolSizeCount = 1;
-    pci.pPoolSizes = &ps;
+    pci.maxSets = 4;
+    pci.poolSizeCount = 2;
+    pci.pPoolSizes = ps;
     VK_CHECK(vkCreateDescriptorPool(vk->device, &pci, nullptr, &pool));
-    VkDescriptorSetLayout layouts[3] = {setLayout, setLayout, setLayout};
+    VkDescriptorSetLayout layouts[4] = {setLayout, setLayout, setLayout, setLayout};
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     ai.descriptorPool = pool;
-    ai.descriptorSetCount = 3;
+    ai.descriptorSetCount = 4;
     ai.pSetLayouts = layouts;
     VK_CHECK(vkAllocateDescriptorSets(vk->device, &ai, sets));
-    for (int i = 0; i < 3; ++i) {
-        VkDescriptorImageInfo ii{VK_NULL_HANDLE, img[i].view, VK_IMAGE_LAYOUT_GENERAL};
-        VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-        w.dstSet = sets[i];
-        w.dstBinding = 0;
-        w.descriptorCount = 1;
-        w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-        w.pImageInfo = &ii;
-        vkUpdateDescriptorSets(vk->device, 1, &w, 0, nullptr);
+    for (int i = 0; i < 4; ++i) {
+        const VkDescriptorImageInfo out{VK_NULL_HANDLE, i < 3 ? img[i].view : noise.view, VK_IMAGE_LAYOUT_GENERAL};
+        const VkDescriptorImageInfo in{noiseSamp, noise.view, VK_IMAGE_LAYOUT_GENERAL};
+        VkWriteDescriptorSet w[2]{};
+        for (uint32_t k = 0; k < 2; ++k) {
+            w[k].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            w[k].dstSet = sets[i];
+            w[k].dstBinding = k;
+            w[k].descriptorCount = 1;
+            w[k].descriptorType = b[k].descriptorType;
+            w[k].pImageInfo = k == 0 ? &out : &in;
+        }
+        vkUpdateDescriptorSets(vk->device, 2, w, 0, nullptr);
     }
-    return pipe.create(vk->device, "clouds", setLayout, 48, error);
+    if (!pipe.create(vk->device, "clouds", setLayout, 48, error)) return false;
+
+    // El ruido, una sola vez.
+    ComputePipeline noisePipe;
+    if (!noisePipe.create(vk->device, "cloud_noise", setLayout, 0, error)) return false;
+    cmd = vk->beginOneShot();
+    VkContext::imageBarrier(cmd, noise.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+                            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                            VK_ACCESS_SHADER_WRITE_BIT);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, noisePipe.pipeline);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, noisePipe.layout, 0, 1, &sets[3], 0, nullptr);
+    vkCmdDispatch(cmd, kNoiseSize / 8, kNoiseSize / 8, kNoiseSize / 8);
+    VkContext::imageBarrier(cmd, noise.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+    vk->endOneShot(cmd);
+    noisePipe.destroy(vk->device);
+    return true;
 }
 
 void SkyBaker::dispatchRows(VkCommandBuffer cmd, int target, uint32_t row0, uint32_t rows, uint32_t block) {
@@ -121,7 +148,9 @@ void SkyBaker::bakeRows(VkCommandBuffer cmd) {
 void SkyBaker::destroy() {
     if (!vk) return;
     for (Image& im : img) vk->destroyImage(im);
+    vk->destroyImage(noise);
     vkDestroySampler(vk->device, samp, nullptr);
+    vkDestroySampler(vk->device, noiseSamp, nullptr);
     pipe.destroy(vk->device);
     vkDestroyDescriptorPool(vk->device, pool, nullptr);
     vkDestroyDescriptorSetLayout(vk->device, setLayout, nullptr);

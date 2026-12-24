@@ -4,8 +4,8 @@
 // calculando, unas filas por fotograma. El viento no espera a que haya una nueva: el raytracer
 // desplaza cada textura según su antigüedad (cloudCoord en rt/sky.glsl). Cuando cambia el sol
 // (día / noche) hace falta un cielo nuevo ya, así que se hornea uno provisional en el mismo
-// fotograma (1 de cada 16 texels, ~40 ms) y enseguida el definitivo, en menos de un segundo:
-// entero de golpe serían 0,34 s con la imagen congelada.
+// fotograma (1 de cada 16 texels, ~15 ms) y enseguida el definitivo, en menos de un segundo:
+// entero de golpe, la imagen se congelaría un momento.
 #pragma once
 #include "compute_pipeline.h"
 #include "vk_context.h"
@@ -42,6 +42,9 @@ private:
     static constexpr float kPeriod = 60.0f; // segundos en rehacerse
     VkContext* vk = nullptr;
     Image img[3];
+    static constexpr uint32_t kNoiseSize = 128;
+    Image noise; // ruido 3D del que salen las nubes (cloud_noise.comp), calculado al arrancar
+    VkSampler noiseSamp = VK_NULL_HANDLE;
     int prev = 0, cur = 1, next = 2;
     uint32_t row = 0;
     bool draft = false; // se está viendo el provisional
@@ -54,6 +57,6 @@ private:
     VkSampler samp = VK_NULL_HANDLE;
     VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
     VkDescriptorPool pool = VK_NULL_HANDLE;
-    VkDescriptorSet sets[3] = {};
+    VkDescriptorSet sets[4] = {}; // las 3 texturas del cielo y el ruido como salida
     ComputePipeline pipe;
 };
