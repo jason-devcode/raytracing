@@ -83,3 +83,26 @@ vec3 skyColor(vec3 rd) {
          vec3(0.15, 0.18, 0.25) * pow(max(m, 0.0), 60.0) * 0.3;
     return n * cl.a + cl.rgb; // las nubes tapan las estrellas
 }
+
+// Lo que refleja por término medio el mar lejano en la dirección rd: allí en cada píxel caben miles
+// de olas, cada una mirando a un sitio, así que se promedia una zona amplia de cielo. (Con un solo
+// rayo por píxel salía moteado de blanco y azul.)
+vec3 seaReflection(vec3 rd) {
+    vec3 sum = vec3(0.0);
+    vec2 f = normalize(rd.xz + vec2(1e-6, 0.0)), s = vec2(-f.y, f.x);
+    // 12 direcciones en una rejilla de 4x3, movidas dentro de su casilla de un píxel a otro y de un
+    // fotograma a otro (con unas fijas salían franjas verticales).
+    vec2 px = vec2(gl_GlobalInvocationID.xy);
+    float n = fract(52.9829189 * fract(dot(px, vec2(0.06711056, 0.00583715))));
+    vec2 jit = fract(vec2(n, n * 7.13) + float(F.size.w & 63) * vec2(0.7548776662, 0.5698402910));
+    for (int i = 0; i < 12; ++i) {
+        float side = 0.9 * ((float(i & 3) + jit.x) / 4.0 - 0.5), v = (float(i >> 2) + jit.y) / 3.0;
+        float up = 0.08 + 0.75 * v * v;
+        vec2 h = f + s * side;
+        vec3 d = normalize(vec3(h.x, up, h.y));
+        vec4 cl = mix(textureLod(skyBefore, cloudCoord(d, F.skyInfo.w), 0.0),
+                      textureLod(skyNow, cloudCoord(d, F.skyInfo.z), 0.0), F.skyInfo.x);
+        sum += skyColorClear(d) * cl.a + cl.rgb;
+    }
+    return sum / 12.0;
+}

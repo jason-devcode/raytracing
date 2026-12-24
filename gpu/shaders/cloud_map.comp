@@ -3,8 +3,9 @@
 // redonda. Se calcula una vez por cielo (clouds.comp lo consulta cientos de veces por texel; con
 // las 10 capas de ruido que lleva dentro, hacerlo allí en cada paso era la mitad del coste).
 //
-//   r = fuerza de la corriente que sube (0 = cielo despejado), g = altura de la cima (0..1),
+//   r = fuerza de la corriente que sube (0 = cielo despejado), g = altura de la cima (en unidades de 2 km),
 //   b = cuánto sube la base sobre el fondo de la capa (fracción de su grosor)
+//   a = edad: 0 = creciendo (coliflor nítida), 1 = deshaciéndose (jirones, humo)
 #extension GL_GOOGLE_include_directive : require
 
 #include "common.glsl"
@@ -24,6 +25,10 @@ const mat2 kTurn2 = mat2(0.788, 0.616, -0.616, 0.788);
 void main() {
     vec2 x = cloudMapPosition((vec2(gl_GlobalInvocationID.xy) + 0.5) / vec2(imageSize(outMap)));
     vec2 g = x + kWind.xz * P.sunColor.w;
+    // Contornos irregulares: el plano entero se deforma a dos escalas, como lo haría la turbulencia.
+    // (Sin esto, las curvas de nivel de un ruido suave son siempre las mismas "patatas".)
+    g += 900.0 * (vec2(valueNoise(vec3(g / 2700.0, 101.5)), valueNoise(vec3(g / 2700.0, 113.5))) - 0.5);
+    g += 330.0 * (vec2(valueNoise(vec3(g / 640.0, 127.5)), valueNoise(vec3(g / 640.0, 139.5))) - 0.5);
     // Primero, el tiempo de la zona (decenas de km): comarcas casi despejadas y otras cargadas.
     // Dentro de cada una, grupos de nubes con claros entre ellos, a escalas cada vez menores y
     // cada una con su giro, para que no caigan en filas. El umbral cambia con la zona: donde es
@@ -36,14 +41,21 @@ void main() {
     float c = 0.17 * valueNoise(vec3(g / 5300.0, 0.5)) + 0.38 * valueNoise(vec3(kTurn2 * g / 2100.0, 7.5)) +
               0.31 * mix(valueNoise(vec3(kTurn2 * kTurn2 * g / 1050.0, 13.5)), 0.5, 0.4 * distant) +
               0.14 * mix(valueNoise(vec3(g / 470.0, 19.5)), 0.5, distant);
-    float edge = mix(0.53, 0.44, zone);
+    float edge = mix(0.53, 0.44, zone) + 0.03 * distant;
     float up = smoothstep(edge, edge + 0.20, c);
     // La mayoría se queda baja; sólo crecen torres donde la corriente es fuerte y la zona está
     // cargada.
     float top = 0.30 + 0.70 * up * mix(0.7, 1.0, zone);
+    // Las torres más altas (hasta 5 km) se dejan lejos, donde se ven de perfil, de pie unas detrás
+    // de otras, cerrando la cúpula. Encima de la cámara taparían medio cielo.
+    float towers = smoothstep(0.35, 0.75, valueNoise(vec3(kTurn2 * g / 7000.0, 87.5)));
+    top *= 1.0 + smoothstep(7000.0, 26000.0, length(x)) * up * (0.25 + 0.75 * towers);
     // La panza es redonda: hacia el borde de cada nube, la base sube. (Con la base recta, desde
     // abajo cada nube era un disco plano.) Y la altura a la que condensa el vapor cambia algo de una nube a otra (el aire de cada sitio
     // tiene su humedad) y ondula dentro de cada una. Con todas a la misma formaban un techo.
     float base = 0.26 * (1.0 - up) * (1.0 - up) + 0.10 * valueNoise(vec3(kTurn2 * g / 3400.0, 41.5)) + 0.06 * valueNoise(vec3(g / 640.0, 21.5));
-    imageStore(outMap, ivec2(gl_GlobalInvocationID.xy), vec4(up, top, base, 0.0));
+    // Cada nube está en un momento de su vida, y las partes finas van siempre más adelantadas.
+    float age = 0.60 * valueNoise(vec3(kTurn2 * g / 3900.0, 151.5)) + 0.40 * valueNoise(vec3(g / 1300.0, 163.5));
+    age = clamp(smoothstep(0.34, 0.66, age) + 0.55 * (1.0 - up) * (1.0 - up), 0.0, 1.0) * (1.0 - 0.6 * distant);
+    imageStore(outMap, ivec2(gl_GlobalInvocationID.xy), vec4(up, top, base, age));
 }

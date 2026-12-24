@@ -128,8 +128,19 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
             continue;
         }
         vec3 p = h.pos + h.n * (h.kind == -1 ? 0.01 : kEps);
-        // Niebla hacia el color del cielo.
-        float fog = fogAmount(h.t);
+        // Bruma hacia el color del cielo.
+        const bool sea = isSea(h);
+        float fog = sea ? seaHaze(h.t) : fogAmount(h.t);
+        // En el mar, los objetos del límite de visión no se pintan de bruma (eso borraba el
+        // horizonte entero): se vuelven transparentes y se ve el mar o el cielo que hay detrás.
+        const bool fading = !isValley() && h.kind >= 0 && fog > 0.0;
+        // De lejos no se distinguen las olas: el reflejo es el de una zona de cielo (seaReflection),
+        // más débil que el de un espejo, y los brillos, más finos que un píxel, se alisan.
+        float far = sea ? smoothstep(25.0, 130.0, h.t) : 0.0;
+        if (far > 0.0) {
+            h.refl = mix(h.refl, min(h.refl, 0.50), far);
+            h.n = normalize(mix(h.n, vec3(0.0, 1.0, 0.0), 0.95 * far));
+        }
         float weight = maxc(throughput) * (1.0 - h.refl) * (1.0 - fog);
         vec3 amb, dif;
         // Con ReSTIR, las luces puntuales con un solo rayo de sombra: en el primer impacto con
@@ -151,13 +162,29 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
             lit += amb * ao + dif * mix(1.0, ao, 0.5);
         }
         // El color de la bruma (8 lecturas de la textura del cielo) sólo si hay bruma.
+        if (fading) {
+            vec3 c = (lit + h.emission) * (1.0 - h.refl) + skyColorClear(reflect(rd, h.n)) * h.refl;
+            result += throughput * c * (1.0 - fog);
+            throughput *= fog;
+            if (maxc(throughput) < 0.01) break;
+            ro = h.pos + rd * (2.0 * h.radius); // al otro lado del objeto
+            continue;
+        }
         vec3 haze = fog > 0.0 ? fogColor(rd) * fog : vec3(0);
         result += throughput * ((lit + h.emission) * ((1.0 - h.refl) * (1.0 - fog)) + haze);
         throughput *= h.refl * (1.0 - fog);
+        if (far > 0.0) {
+            result += throughput * far * seaReflection(rd);
+            throughput *= 1.0 - far;
+            if (far > 0.98) break;
+        }
         if (h.refl < 0.01 || ++bounce >= kMaxBounces) break;
         if (h.kind == 0 || h.kind == 1) coneSpread += 2.0 * coneWidth / h.radius; // espejo convexo: el cono se abre
         ro = p;
         rd = reflect(rd, h.coat ? h.nRefl : h.n);
+        // Una ola vista de refilón puede mandar el reflejo hacia abajo; en la realidad rebota en la
+        // siguiente y acaba en el cielo. Sin esto salían rayas negras a lo lejos.
+        if (sea && h.t > 15.0) rd.y = abs(rd.y);
     }
     return result;
 }

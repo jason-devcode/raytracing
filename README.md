@@ -660,9 +660,10 @@ Sin (izquierda) y con (derecha) iluminación global:
   mucho más caras de calcular:
   - Una capa entre 1400 y 3400 m sobre la curvatura de la Tierra (las nubes lejanas convergen
     en el horizonte en vez de estirarse). Llegan hasta donde se verían de verdad: una base a
-    1400 m se pierde tras la curvatura a ~133 km, y la bruma las va borrando poco a poco (a 60 km
-    queda una cuarta parte). El detalle, las nubes pequeñas y el claroscuro se apagan con la
-    distancia: apiñados en pocos píxeles parecían ruido.
+    1400 m se pierde tras la curvatura a ~133 km. El aire las va borrando poco a poco (a 60 km
+    queda algo más de la mitad), y el detalle y las nubes pequeñas se apagan con la distancia:
+    apiñados en pocos píxeles parecían ruido. Lejos hay además torres más altas (hasta 5 km), que
+    se ven de perfil, unas detrás de otras, cerrando la cúpula.
   - **Forma de coliflor**: la densidad se esculpe con ruido de Worley invertido (la distancia al
     punto más próximo de unos repartidos al azar: esferas apretadas con pliegues entre ellas), de
     1300 m a 10 m. Cada escala le quita un poco a la anterior, y quedan bultos sobre bultos con el
@@ -674,7 +675,14 @@ Sin (izquierda) y con (derecha) iluminación global:
     hacia los bordes: la panza es redonda (con la base recta, desde abajo se veían discos planos).
     Todo eso va en un "mapa del tiempo" visto desde arriba (`cloud_map.comp`), calculado una vez
     por cielo: hacerlo en cada paso de cada rayo salía mucho más caro.
+  - **Azar**: los contornos se deforman a dos escalas, el viento inclina las torres y cada nube
+    tiene su edad: las que crecen son coliflor nítida y las que se deshacen, hebras retorcidas
+    cada vez más translúcidas.
   - Un velo muy tenue de cirros a 8 km.
+  - **El horizonte del mar**: antes todo se fundía con una bruma a 80 m, para disimular que los
+    objetos aparecen de golpe, y eso borraba también el horizonte y el pie de las nubes. Ahora sólo
+    los objetos se vuelven transparentes en ese límite. El mar lejano refleja la media de una zona
+    de cielo: en cada píxel caben miles de olas, y con un rayo por píxel salía moteado.
   - **Sombra propia**: pasos de 7 a 40 m dentro de la nube y, cada dos, 9 hacia el sol con el
     relieve de verdad, así que cada bulto da sombra al siguiente. Con una versión simplificada de
     la nube para esa cuenta (lo que había antes) las grietas no existían y parecía aerografiada.
