@@ -58,11 +58,12 @@ struct FrameUBO {
     float p0[4];         // jitter, ángulo del ray cone, distancia de la bruma
     float p1[4];         // amplitud de las olas, near, far, AO
     int32_t size[4];     // ancho, alto, muestras por píxel, número de fotograma
-    float sunColor[4];   // rgb = luz del sol o de la luna, w = noche (en interiores, el radio del sol)
+    float sunColor[4];   // rgb = luz del sol o de la luna, w = noche
     int32_t lightInfo[4]; // número de luces, mapas de normales, ReSTIR, historia válida
     float skyInfo[4];    // x = cuánto de la textura de cielo nueva (frente a la anterior); y = nº de emisores (interiores);
                          // z, w = antigüedad de las dos texturas de cielo (s de viento)
-    float ambient[4];    // interiores: lo que aportan los rebotes que no se trazan
+    float ambient[4];    // interiores: lo que aportan los rebotes que no se trazan; w = radio del sol
+    float roomLo[4], roomHi[4]; // la habitación; roomHi.w = 1 si fuera hay cielo
 };
 
 inline void put(float* dst, const Vec3& v, float w) {

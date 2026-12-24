@@ -66,7 +66,8 @@ private:
     bool loadInterior(int which); // 0 el garaje, 1 el estudio
     bool loadPavilion();
     void releaseScenes();
-    bool loadScene(const std::string& path, const char* name, std::string& err, const std::function<bool(const Mesh&, std::string&)>& upload);
+    bool loadScene(const std::string& path, const char* name, std::string& err, const std::function<bool(const Mesh&, const std::vector<Mesh>&, std::string&)>& upload,
+                   const std::vector<std::string>& moulds = {}); // sus moldes, si tiene
     void loadingFrame(const char* name, float progress, const char* step);
     bool scenarioAvailable(int n) const; // ¿está su modelo en el disco?
     void buildPanel(bool& reset);         // el panel de controles (panel.cpp)
@@ -93,6 +94,8 @@ private:
     std::string shotMessage;
     float frameMs[120] = {}, shownFps = 0;
     int frameMsAt = 0;
+    static constexpr float kOutdoorExposure = -2.3f; // diafragmas que cierra al salir del estudio
+    float adapted = 0.0f;
     SceneLights interiorLights[2]; // las luces y la cámara del garaje y del estudio
     bool interiorLoaded[2] = {false, false}, pavilionLoaded = false;
     Mesh teapot, centerMesh; // las mallas tienen que vivir mientras se usan (setSceneMesh)

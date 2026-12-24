@@ -186,16 +186,32 @@ void App::releaseScenes() {
 // la ventana sigue viva con una barra de progreso. Subirlo a la tarjeta tiene que hacerse aquí, pero entre
 // textura y textura también se dibuja.
 bool App::loadScene(const std::string& path, const char* name, std::string& err,
-                    const std::function<bool(const Mesh&, std::string&)>& upload) {
+                    const std::function<bool(const Mesh&, const std::vector<Mesh>&, std::string&)>& upload, const std::vector<std::string>& moulds) {
     const auto t0 = std::chrono::steady_clock::now();
     Mesh mesh; // sólo hace falta mientras se sube
     mesh.gpuOnly = true;
     std::atomic<int> done{0}, total{0};
     std::atomic<bool> finished{false};
     bool ok = false;
+    std::vector<Mesh> parts(moulds.size());
     std::thread worker([&] {
         ok = mesh.load(path, err);
-        if (ok) renderer.meshes().decodeTextures(mesh, done, total);
+        std::atomic<size_t> next{0};
+        std::vector<std::thread> readers;
+        for (int k = 0; k < 6 && ok; ++k)
+            readers.emplace_back([&] {
+                for (size_t i; (i = next++) < parts.size();) {
+                    std::string e;
+                    parts[i].gpuOnly = true;
+                    if (!parts[i].load(path.substr(0, path.rfind('.')) + "_" + moulds[i] + ".glb", e)) std::fprintf(stderr, "Aviso: %s\n", e.c_str());
+                }
+            });
+        for (std::thread& t : readers) t.join();
+        if (ok) {
+            std::vector<const Mesh*> all{&mesh};
+            for (const Mesh& m : parts) all.push_back(&m);
+            renderer.meshes().decodeTextures(all, done, total);
+        }
         finished = true;
     });
     // Cuánto tarda en leerse el archivo no se sabe de antemano: se estima por su tamaño.
@@ -207,7 +223,9 @@ bool App::loadScene(const std::string& path, const char* name, std::string& err,
         loadingFrame(name, total ? 0.5f + 0.25f * float(done) / float(total) : read, total ? "Preparando texturas" : "Leyendo el modelo");
     }
     worker.join();
-    if (!ok || !renderer.fits(mesh, err)) return false;
+    size_t triangles = mesh.triangleCount();
+    for (const Mesh& m : parts) triangles += m.triangleCount();
+    if (!ok || !renderer.fits(triangles, err)) return false;
     int uploaded = 0;
     auto last = std::chrono::steady_clock::now();
     renderer.meshes().onProgress = [&] {
@@ -218,9 +236,9 @@ bool App::loadScene(const std::string& path, const char* name, std::string& err,
         loadingFrame(name, 0.75f + 0.25f * std::min(1.0f, float(uploaded) / float(std::max(1, int(total)))), "Subiendo a la tarjeta");
     };
     loadingFrame(name, 0.75f, "Subiendo a la tarjeta");
-    ok = upload(mesh, err);
+    ok = upload(mesh, parts, err);
     renderer.meshes().onProgress = nullptr;
-    std::printf("%s: %s (%zu triángulos, %zu materiales) en %.1f s\n", name, path.c_str(), mesh.triangleCount(), mesh.materials().size(),
+    std::printf("%s: %s (%zu triángulos, %zu materiales) en %.1f s\n", name, path.c_str(), triangles, mesh.materials().size(),
                 std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     return ok;
 }
@@ -263,9 +281,10 @@ bool App::loadInterior(int which) {
         const std::string& path = which ? cfg.studyScene : cfg.interiorScene;
         std::string err;
         L = SceneLights{};
+        L.loadCopies(std::filesystem::path(path).replace_extension(".copias").string());
         interiorLoaded[which] = L.load(std::filesystem::path(path).replace_extension(".luces").string(), err) &&
                                 loadScene(path, which ? "El estudio" : "El garaje", err,
-                                          [&](const Mesh& mesh, std::string& e) { return renderer.setInterior(which, mesh, e); });
+                                          [&](const Mesh& mesh, const std::vector<Mesh>& parts, std::string& e) { return renderer.setInterior(which, mesh, parts, e); }, L.moulds);
         if (!err.empty()) std::fprintf(stderr, "Aviso: %s\n", err.c_str());
     }
     if (interiorLoaded[which]) renderer.useInteriorLights(L);
@@ -276,7 +295,7 @@ bool App::loadPavilion() {
     if (pavilionLoaded) return true;
     releaseScenes();
     std::string err;
-    pavilionLoaded = loadScene(cfg.pavilionModel, "El pabellón", err, [&](const Mesh& mesh, std::string& e) { return renderer.setPavilion(mesh, e); });
+    pavilionLoaded = loadScene(cfg.pavilionModel, "El pabellón", err, [&](const Mesh& mesh, const std::vector<Mesh>&, std::string& e) { return renderer.setPavilion(mesh, e); });
     if (!err.empty()) std::fprintf(stderr, "Aviso: %s\n", err.c_str());
     return pavilionLoaded;
 }
@@ -406,6 +425,10 @@ int App::run() {
         in.scenario = cfg.scenario;
         in.resetHistory = reset;
         in.look = cfg.look;
+        // Al salir al jardín, como el ojo: en un segundo se acostumbra a una luz mucho más fuerte.
+        const float target = cfg.scenario == 4 && !interiorLights[1].inside(fly.pos) ? kOutdoorExposure : 0.0f;
+        adapted += (target - adapted) * (reset ? 1.0f : 1.0f - std::exp(-2.5f * std::min(dt, 0.1f)));
+        in.look.exposure += adapted;
         in.frameIndex = frame++;
 
         updateHud();

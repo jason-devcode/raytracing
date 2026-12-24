@@ -27,7 +27,6 @@ void MeshLibrary::init(VkContext& ctx) {
 
 void MeshLibrary::destroyMesh(VkContext& vk, MeshGPU& g) {
     for (AccelStruct* a : {&g.blas, &g.glassBlas, &g.cutoutBlas}) destroyAccel(vk, *a);
-    for (Buffer* b : {&g.vertices, &g.indices, &g.glassIndices, &g.cutoutIndices}) vk.destroyBuffer(*b);
 }
 
 void MeshLibrary::destroyTexture(Texture& t) {
@@ -46,14 +45,15 @@ void MeshLibrary::keepFirst(int n) {
     marks.resize(size_t(n));
     textures.resize(m.textures);
     for (auto it = pngIndex.begin(); it != pngIndex.end();) it = size_t(it->second) >= m.textures ? pngIndex.erase(it) : std::next(it);
-    allNormals.resize(m.triangles * 12);
-    allTangents.resize(m.triangles * 12);
+    allNormals.resize(m.triangles * 3);
+    allTangents.resize(m.triangles * 3);
     allUVs.resize(m.triangles * 6);
     allTriLod.resize(m.triangles);
     allTriMat.resize(m.triangles);
     allMaterials.resize(m.materials * kMaterialFloats);
     names.resize(m.materials);
-    for (auto* v : {&allNormals, &allTangents, &allUVs, &allTriLod}) v->shrink_to_fit(); // también en la RAM
+    for (auto* v : {&allNormals, &allTangents}) v->shrink_to_fit(); // también en la RAM
+    for (auto* v : {&allUVs, &allTriLod}) v->shrink_to_fit();
     upload();
 }
 
@@ -95,6 +95,19 @@ void MeshLibrary::writeDescriptors(VkDescriptorSet set) const {
     wr[4].pImageInfo = ii.data();
     wr[5].pBufferInfo = &bi[4];
     vkUpdateDescriptorSets(vk->device, 6, wr, 0, nullptr);
+}
+
+// Una dirección en 32 bits; ver unpackDirection en rt/bindings.glsl.
+static uint32_t packDirection(const Vec3& d, bool negative) {
+    const float l = std::fabs(d.x) + std::fabs(d.y) + std::fabs(d.z);
+    Vec3 n = l > 1e-12f ? d / l : Vec3(0, 1, 0);
+    if (n.z < 0) {
+        const float x = (1 - std::fabs(n.y)) * (n.x >= 0 ? 1.0f : -1.0f), y = (1 - std::fabs(n.x)) * (n.y >= 0 ? 1.0f : -1.0f);
+        n.x = x;
+        n.y = y;
+    }
+    const uint32_t a = uint32_t(std::lround((n.x * 0.5f + 0.5f) * 65535.0f)), b = uint32_t(std::lround((n.y * 0.5f + 0.5f) * 32767.0f));
+    return a | (negative ? 0x10000u : 0u) | (b << 17);
 }
 
 int MeshLibrary::add(const Mesh& mesh, std::string& error) {
@@ -140,19 +153,21 @@ int MeshLibrary::add(const Mesh& mesh, std::string& error) {
     }
     const VkBufferUsageFlags asInput =
         VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-    g.vertices = vk->createBuffer(pos.size() * 4, asInput, false);
-    vk->upload(g.vertices, pos.data(), pos.size() * 4);
+    // (Sólo hacen falta para construir el BLAS, que se queda con su propia copia.)
+    Buffer vertices = vk->createBuffer(pos.size() * 4, asInput, false);
+    vk->upload(vertices, pos.data(), pos.size() * 4);
     uint32_t partFirst = 0;
-    Buffer* indexBufs[3] = {&g.indices, &g.cutoutIndices, &g.glassIndices};
     AccelStruct* blases[3] = {&g.blas, &g.cutoutBlas, &g.glassBlas};
     for (int p = 0; p < 3; ++p) {
         if (partCount[p]) {
-            *indexBufs[p] = vk->createBuffer(size_t(partCount[p]) * 12, asInput, false);
-            vk->upload(*indexBufs[p], I.data() + size_t(partFirst) * 3, size_t(partCount[p]) * 12);
-            *blases[p] = buildBlasTriangles(*vk, g.vertices, uint32_t(P.size()), *indexBufs[p], partCount[p], p != 1);
+            Buffer indices = vk->createBuffer(size_t(partCount[p]) * 12, asInput, false);
+            vk->upload(indices, I.data() + size_t(partFirst) * 3, size_t(partCount[p]) * 12);
+            *blases[p] = buildBlasTriangles(*vk, vertices, uint32_t(P.size()), indices, partCount[p], p != 1);
+            vk->destroyBuffer(indices);
         }
         partFirst += partCount[p];
     }
+    vk->destroyBuffer(vertices);
     g.bmin = mesh.boundsMin();
     g.bmax = mesh.boundsMax();
     g.firstTriangle = uint32_t(allTriMat.size());
@@ -188,18 +203,19 @@ int MeshLibrary::add(const Mesh& mesh, std::string& error) {
                                             nu[0], nu[1], nu[2], 0,
                                             nu[3], nu[4], nu[5], 0,
                                             m.roughness, m.metallic, float(rough), float(emissive),
-                                            emitter ? 1.0f : 0.0f, m.alphaTest ? 1.0f : 0.0f, m.specular, m.decal ? 1.0f : 0.0f};
+                                            emitter ? 1.0f : 0.0f, (m.alphaTest ? 1.0f : 0.0f) + (m.leaf ? 2.0f : 0.0f), m.specular, m.decal ? 1.0f : 0.0f};
         allMaterials.insert(allMaterials.end(), mat, mat + kMaterialFloats);
         names.push_back(m.name.empty() ? "(sin nombre)" : m.name);
     }
     // Por esquina: normal y UV. Por triángulo: material, y cuánto mide su textura respecto a
     // su superficie (para elegir el nivel de mip; ver el shader).
+    allNormals.reserve(allNormals.size() + N.size());
+    allTangents.reserve(allTangents.size() + N.size());
     for (size_t c = 0; c < N.size(); ++c) {
-        const float n[4] = {N[c].x, N[c].y, N[c].z, 0};
-        allNormals.insert(allNormals.end(), n, n + 4);
+        allNormals.push_back(packDirection(N[c], false));
+        allTangents.push_back(packDirection(Vec3(TG[4 * c], TG[4 * c + 1], TG[4 * c + 2]), TG[4 * c + 3] < 0));
     }
     allUVs.insert(allUVs.end(), UV.begin(), UV.end());
-    allTangents.insert(allTangents.end(), TG.begin(), TG.end());
     for (size_t t = 0; t < TM.size(); ++t) {
         allTriMat.push_back(TM[t] >= 0 ? firstMat + TM[t] : -1);
         const Vec3 &a = P[I[3 * t]], &b = P[I[3 * t + 1]], &c = P[I[3 * t + 2]];
@@ -244,9 +260,10 @@ MeshLibrary::TextureKey MeshLibrary::keyOf(const std::vector<uint8_t>& file, boo
     return {std::hash<std::string_view>{}({reinterpret_cast<const char*>(file.data()), file.size()}), srgb};
 }
 
-void MeshLibrary::decodeTextures(const Mesh& mesh, std::atomic<int>& done, std::atomic<int>& total) {
+void MeshLibrary::decodeTextures(const std::vector<const Mesh*>& list0, std::atomic<int>& done, std::atomic<int>& total) {
     std::map<TextureKey, const std::vector<uint8_t>*> todo;
-    for (const Mesh::Material& m : mesh.materials()) {
+    for (const Mesh* mesh : list0)
+    for (const Mesh::Material& m : mesh->materials()) {
         for (const auto* t : {&m.textureData, &m.emissiveTextureData})
             if (!t->empty()) todo.emplace(keyOf(*t, true), t);
         for (const auto* t : {&m.normalTextureData, &m.roughTextureData})

@@ -32,6 +32,25 @@ const float kReflectHistory = 12.0;
 #define kBounceAmbient F.ambient.rgb
 const uint kMaskNoGlass = 0xFBu;
 
+// ---------------------------------------------------------------- dentro y fuera
+//
+// En el estudio se puede salir al jardín. Dentro de la habitación ilumina lo mismo que en cualquier interior: los
+// paneles de las ventanas, que son la luz de cielo que entra, y los rebotes lejanos como una constante. Fuera, el
+// cielo de verdad, el mismo que al aire libre (sky.glsl), al que llegan los rayos de luz indirecta que escapan.
+bool hasSky() { return F.roomHi.w > 0.5; }
+bool inRoom(vec3 p) { return !hasSky() || (all(greaterThan(p, F.roomLo.xyz)) && all(lessThan(p, F.roomHi.xyz))); }
+// En los escenarios de fuera el sol vale 2; aquí, lo que diga la escena: el cielo, en la misma proporción.
+float skyScale() { return dot(F.sunColor.rgb, vec3(0.33)) * (F.prevRight.w > 0.5 ? 1.1 : 0.55); }
+vec3 skyLight(vec3 rd, bool disc) {
+    hideSun = !disc;
+    return hasSky() ? skyColor(normalize(vec3(rd.x, max(rd.y, 0.001), rd.z))) * skyScale() : vec3(0);
+}
+// El cielo como luz: sin buscar las nubes una a una, con un poco más de blanco.
+vec3 skyFill(vec3 rd) {
+    hideSun = true;
+    return hasSky() ? mix(skyColorClear(normalize(vec3(rd.x, max(rd.y, 0.02), rd.z))), vec3(0.42, 0.46, 0.52), 0.35) * skyScale() : vec3(0);
+}
+
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 float maxc(vec3 v) { return max(v.x, max(v.y, v.z)); }
 
@@ -46,6 +65,7 @@ struct Surface {
     vec3 emission;
     bool emitter;  // su luz ya está en la lista de emisores
     bool glass;    // f0 = tinte
+    bool leaf;     // la luz la atraviesa
 };
 
 Surface surfaceAt(Hit h, vec3 rd, float coneWidth) {
@@ -55,7 +75,7 @@ Surface surfaceAt(Hit h, vec3 rd, float coneWidth) {
     s.p = h.pos + ng * kEps;
     s.n = ng;
     s.emission = vec3(0);
-    s.emitter = s.glass = false;
+    s.emitter = s.glass = s.leaf = false;
     vec3 base = vec3(0.6);
     float metal = 0.0, specular = 1.0;
     s.rough = 0.5;
@@ -69,6 +89,7 @@ Surface surfaceAt(Hit h, vec3 rd, float coneWidth) {
         s.emission = m.emission.rgb;
         s.emitter = m.flags.x > 0.5;
         s.glass = m.emission.w > 0.5;
+        s.leaf = m.flags.y > 1.5;
         float coneTerm = ti.lodBase + log2(max(coneWidth, 1e-7) / h.scale) - log2(max(abs(dot(ng, rd)), 0.05));
         Footprint foot = footprintOf(rd, ng, h.tangent, ti.lodBase, max(coneWidth, 1e-7), h.scale);
         vec3 uv1 = vec3(h.uv, 1.0);
@@ -219,6 +240,7 @@ float tubeCoverage(Emitter e, vec3 p, vec3 r, vec3 u, vec3 v, vec2 sigma, float 
 
 // Las luces reflejadas en una superficie rugosa (sin el Fresnel), con un rayo de sombra.
 vec3 roughHighlights(Surface s, vec3 rd, inout uint seed) {
+    if (!inRoom(s.p)) return vec3(0);
     vec3 r = reflect(rd, s.n);
     float c = max(dot(r, s.n), 0.05);
     vec3 u = normalize(cross(s.n, r) + vec3(1e-5, 0, 0)), v = cross(r, u);
@@ -269,12 +291,18 @@ vec3 lampsSeen(vec3 ro, vec3 rd, float tMax) {
 // más lejos.
 bool sunVisible(vec3 p, inout uint seed) {
     vec3 L = F.sunTime.xyz, t = normalize(vec3(L.z, 0.0, -L.x) + vec3(1e-5, 0, 0));
-    float r = F.sunColor.w * sqrt(rand01(seed)), a = 2.0 * PI * rand01(seed);
-    return !inShadow(p, normalize(L + r * (cos(a) * t + sin(a) * cross(L, t))), 14.0);
+    float r = F.ambient.w * sqrt(rand01(seed)), a = 2.0 * PI * rand01(seed);
+    return !inShadow(p, normalize(L + r * (cos(a) * t + sin(a) * cross(L, t))), 90.0);
 }
 vec3 sunDiffuse(vec3 p, vec3 n, inout uint seed) {
     float c = dot(n, F.sunTime.xyz);
     return c > 0.0 && F.sunColor.r > 0.0 && sunVisible(p, seed) ? F.sunColor.rgb * c : vec3(0);
+}
+// Una hoja a contraluz no está en sombra: el sol la atraviesa y sale verde amarillento.
+vec3 sunThrough(Surface s, inout uint seed) {
+    float c = -dot(s.n, F.sunTime.xyz);
+    if (!s.leaf || c <= 0.0 || F.sunColor.r <= 0.0) return vec3(0);
+    return sunVisible(s.p - s.n * 0.01, seed) ? F.sunColor.rgb * c * vec3(0.62, 0.72, 0.22) : vec3(0);
 }
 // Su brillo en una superficie rugosa (GGX, sin el Fresnel).
 vec3 sunHighlight(Surface s, vec3 rd, inout uint seed) {
@@ -295,13 +323,16 @@ vec3 sunHighlight(Surface s, vec3 rd, inout uint seed) {
 vec3 secondaryLight(vec3 ro, vec3 rd, float coneWidth, bool seeLights, inout uint seed) {
     Hit g = intersectMasked(ro, rd, 0.0, kMaskNoGlass);
     vec3 lamps = seeLights ? lampsSeen(ro, rd, g.kind == -3 ? INF : g.t) : vec3(0);
-    if (g.kind == -3) return lamps;
+    const bool room = inRoom(ro);
+    if (g.kind == -3) return lamps + (seeLights ? skyLight(rd, false) : room ? vec3(0) : skyFill(rd));
     Surface s = surfaceAt(g, rd, coneWidth + F.p0.z * g.t);
     if (s.emitter) return seeLights ? s.emission + lamps : vec3(0);
     // Un rayo entre miles que choca con un faro no debe encender un píxel suelto.
     vec3 e = seeLights ? s.emission : min(s.emission, vec3(2.0));
     // De segunda mano, un metal rugoso se ve como si fuera mate.
     vec3 albedo = s.diffuse + s.f0 * s.rough;
+    if (!inRoom(s.p)) // lo que hay fuera: sol y, por aproximar, la mitad del cielo de encima
+        return lamps + e + albedo * (sunDiffuse(s.p, s.n, seed) + sunThrough(s, seed) + skyFill(vec3(0, 1, 0)) * (0.35 + 0.25 * s.n.y)) * (room && !seeLights ? 0.0 : 1.0);
     return lamps + e + albedo * (directDiffuse(s.p, s.n, seed) + sunDiffuse(s.p, s.n, seed) + kBounceAmbient);
 }
 
@@ -348,9 +379,18 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
         Hit h = intersectMasked(ro, rd, 0.0, bounce == 0 ? 0xFFu : kMaskNoGlass);
         if (step == 0) primary = h;
         if (bounce > 0) result += T * lampsSeen(ro, rd, h.kind == -3 ? INF : h.t);
-        if (h.kind == -3) break; // fuera del edificio, negro
+        if (h.kind == -3) { // el cielo; en un sótano no hay, y es negro
+            result += T * skyLight(rd, true);
+            break;
+        }
         coneWidth += F.p0.z * h.t;
         Surface s = surfaceAt(h, rd, coneWidth);
+        if (hasSky() && h.t > 15.0) { // el aire: lo lejano se va fundiendo con el color del horizonte
+            float haze = 1.0 - exp(-(h.t - 15.0) / 420.0);
+            hideSun = true;
+            result += T * horizonColor(rd) * skyScale() * haze;
+            T *= 1.0 - haze;
+        }
         float c = clamp(-dot(rd, s.n), 0.0, 1.0);
         if (s.glass) {
             // Lámina fina: refleja según el ángulo y deja pasar el resto, teñido.
@@ -381,14 +421,15 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
         const bool turn = (((pix.x >> 3) + (pix.y >> 2) + F.size.w) & 1) == 0;
         bool skip = known && nD >= 8.0 && !turn;
         if (maxc(s.diffuse) > 0.002 && !skip) {
-            E = directDiffuse(s.p, s.n, seed) + sunDiffuse(s.p, s.n, seed);
+            const bool room = inRoom(s.p);
+            E = (room ? directDiffuse(s.p, s.n, seed) : vec3(0)) + sunDiffuse(s.p, s.n, seed) + sunThrough(s, seed);
             if (first && F.camUp.w > 0.5) {
                 vec3 t = normalize(cross(abs(s.n.y) < 0.99 ? vec3(0, 1, 0) : vec3(1, 0, 0), s.n)), b = cross(s.n, t);
                 float u1 = rand01(seed), phi = 2.0 * PI * rand01(seed), r = sqrt(u1);
                 vec3 dir = t * (r * cos(phi)) + b * (r * sin(phi)) + s.n * sqrt(1.0 - u1);
                 E += secondaryLight(s.p, dir, coneWidth + 0.3, false, seed);
             } else {
-                E += kBounceAmbient;
+                E += room ? kBounceAmbient : skyFill(s.n) * 0.7;
             }
             nD = known ? min(nD, kDiffuseHistory - 1.0) : 0.0;
             E = mix(oldDiffuse.rgb, E, 1.0 / (nD + 1.0));

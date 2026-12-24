@@ -26,6 +26,7 @@
 #include "rt/scene.glsl"
 #include "rt/ao.glsl"
 #ifdef RT_INTERIOR
+#include "rt/sky.glsl"
 #include "rt/interior.glsl"
 #else
 #include "rt/sky.glsl"

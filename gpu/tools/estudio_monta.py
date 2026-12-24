@@ -17,7 +17,8 @@ from mathutils import Matrix, Vector
 
 SRC, OUT = (os.path.abspath(a) for a in sys.argv[sys.argv.index("--") + 1:][:2])
 X0, X1, Y0, Y1, H = -3.0, 3.0, -2.7, 2.4, 3.1  # la habitación
-WINDOWS = [(-2.05, -0.70), (0.72, 2.07)]       # huecos en y
+DOOR = (-2.05, -0.70)                          # la puerta al jardín (hueco en y)
+WINDOWS = [DOOR, (0.72, 2.07)]                 # y la ventana
 SILL, HEAD, WALL = 0.32, 2.72, 0.34
 SUN_DIR = Vector((-0.80, -0.36, 0.50)).normalized()  # hacia el sol
 SUN = (1.0, 0.74, 0.47)
@@ -104,10 +105,17 @@ M = {"pared": material("pared", maps="white_plaster_02", mean=(0.56, 0.49, 0.39)
      "suelo": material("suelo", maps="diagonal_parquet", tint=(0.56, 0.55, 0.58)),
      "blanco": material("madera_blanca", (0.72, 0.69, 0.63), 0.38),
      "verde": material("madera_verde", (0.034, 0.050, 0.036), 0.40),
+     "piedra": material("piedra", maps="sandstone_blocks_08", tint=(0.60, 0.58, 0.56)),
+     "sillar": material("sillar", (0.36, 0.33, 0.28), 0.85),
+     "teja": material("teja", maps="grey_roof_tiles_02", tint=(0.34, 0.34, 0.36)),
+     "losas": material("losas", maps="stone_pathway_02"),
+     "cesped": material("cesped", maps="leafy_grass", tint=(0.50, 0.64, 0.34)),
+     "tierra": material("tierra", maps="brown_mud_leaves_01", tint=(0.75, 0.70, 0.66)),
+     "zinc": material("zinc", (0.30, 0.31, 0.32), 0.42, 1.0),
      "lino": material("lino", maps="rough_linen", mean=(0.50, 0.44, 0.35)),
      "laton": material("laton", (0.72, 0.50, 0.22), 0.28, 1.0),
      "vidrio": glass("vidrio_ventana", (0.97, 0.98, 0.97))}
-TILE = {"pared": 2.0, "techo": 2.0, "suelo": 2.2, "lino": 0.35}
+TILE = {"pared": 2.0, "techo": 2.0, "suelo": 2.2, "lino": 0.35, "piedra": 2.4, "teja": 1.9, "losas": 2.6, "cesped": 2.6, "tierra": 2.0}
 
 
 
@@ -185,9 +193,12 @@ def room():
     for i in range(0, len(ys), 2):
         box("pared_ventanas", (X0 - WALL, ys[i], 0), (X0, ys[i + 1], H), "pared")
     for a, b in WINDOWS:
-        box("antepecho", (X0 - WALL, a, 0), (X0, b, SILL), "pared")
         box("dintel", (X0 - WALL, a, HEAD), (X0, b, H), "pared")
-        window(a, b)
+        if (a, b) == DOOR:
+            door(a, b)
+        else:
+            box("antepecho", (X0 - WALL, a, 0), (X0, b, SILL), "pared")
+            window(a, b)
     # Rodapié y cornisa, con perfil de moldura clásica.
     foot = [(0.0, 0.17), (0.010, 0.17), (0.016, 0.155), (0.016, 0.14), (0.024, 0.13), (0.026, 0.12), (0.026, 0.0)]
     crown = [(0.0, H - 0.17), (0.012, H - 0.165), (0.014, H - 0.145)] + \
@@ -199,7 +210,62 @@ def room():
         profile_strip("cornisa%d" % k, crown, w, "techo")
 
 
-def window(a, b):
+def sky_panels(x, a, b, z0, z1):
+    """La luz del cielo que entra: seis paneles por hueco, que ni se ven ni se reflejan."""
+    y0, y1 = a + .06, b - .06
+    for i in range(2):
+        for j in range(3):
+            l = bpy.data.lights.new("cielo", "AREA")
+            l.shape, l.size, l.size_y = "RECTANGLE", (y1 - y0) / 2, (z1 - z0) / 3
+            top = max(SKY_LIGHT)
+            l.color, l.energy = [c / top for c in SKY_LIGHT], top * 4 * l.size * l.size_y
+            o = bpy.data.objects.new("cielo", l)
+            o.location = (x + .06, y0 + (y1 - y0) * (i + .5) / 2, z0 + (z1 - z0) * (j + .5) / 3)
+            o.rotation_euler = (math.pi / 2, 0, -math.pi / 2)  # su -z local, hacia +x
+            o.visible_camera = o.visible_glossy = o.visible_transmission = False
+            sc.collection.objects.link(o)
+
+
+def jamb(a, b, z):
+    for lo, hi in (((X0 - .002, a - .10, z), (X0 + .022, a, HEAD + .10)), ((X0 - .002, b, z), (X0 + .022, b + .10, HEAD + .10)),
+                   ((X0 - .002, a, HEAD), (X0 + .022, b, HEAD + .10))):
+        box("jamba", lo, hi, "blanco", 0.007)
+
+
+def door(a, b):
+    """Puerta acristalada de dos hojas, abiertas hacia la terraza: por aquí se sale al jardín."""
+    x = X0 - 0.20
+    for lo, hi in (((x - .05, a, 0), (x + .05, a + .05, HEAD)), ((x - .05, b - .05, 0), (x + .05, b, HEAD)), ((x - .05, a, HEAD - .05), (x + .05, b, HEAD))):
+        box("marco", lo, hi, "blanco", 0.006)
+    box("umbral", (X0 - WALL - .05, a, -.06), (X0 + .01, b, .012), "sillar", 0.008)
+    w = (b - a) / 2 - .055
+    for hinge, side, angle in ((a + .05, 1, 104), (b - .05, -1, -96)):
+        parts = []
+        y = lambda t: side * t * w
+        rail = lambda n, t0, t1, z0, z1, d=.022: parts.append(box(n, (-d, min(y(t0), y(t1)), z0), (d, max(y(t0), y(t1)), z1), "blanco", 0.005))
+        s = .085 / w
+        rail("hoja", 0, s, .02, HEAD - .06)
+        rail("hoja", 1 - s, 1, .02, HEAD - .06)
+        rail("hoja", s, 1 - s, HEAD - .06 - .09, HEAD - .06)
+        rail("hoja", s, 1 - s, .02, .02 + .24)
+        for k in range(1, 5):
+            z = .26 + (HEAD - .15 - .26) * k / 5
+            rail("hoja", s, 1 - s, z - .012, z + .012, .012)
+        rail("hoja", .5 - .012 / w, .5 + .012 / w, .26, HEAD - .15, .012)
+        g = mesh("vidrio", [(0, y(s), .26), (0, y(1 - s), .26), (0, y(1 - s), HEAD - .15), (0, y(s), HEAD - .15)], [(0, 1, 2, 3)], "vidrio")
+        parts.append(g)
+        for d in (-.05, .05):  # la manilla
+            parts.append(cylinder("manilla", (0, y(1 - s / 2), 1.04), (d, y(1 - s / 2), 1.04), .008, "laton", 12))
+            parts.append(cylinder("manilla", (d, y(1 - s / 2), 1.04), (d, y(1 - s / 2) - side * .11, 1.04), .008, "laton", 12))
+        R = Matrix.Translation((x - .02, hinge, 0)) @ Matrix.Rotation(math.radians(angle), 4, "Z")
+        for o in parts:
+            o.matrix_world = R @ o.matrix_world
+    jamb(a, b, 0)
+    sky_panels(x, a, b, .10, HEAD - .06)
+    dress(a, b)
+
+
+def window(a, b, real=True):
     x = X0 - 0.20  # el plano de la carpintería, a media pared
     for lo, hi in (((x - .04, a, SILL), (x + .04, a + .06, HEAD)), ((x - .04, b - .06, SILL), (x + .04, b, HEAD)),
                    ((x - .04, a, HEAD - .06), (x + .04, b, HEAD)), ((x - .04, a, SILL), (x + .04, b, SILL + .08)),
@@ -213,23 +279,14 @@ def window(a, b):
         box("cuarteron", (x - .02, y - .014, SILL + .06), (x + .02, y + .014, HEAD - .05), "blanco", 0.005)
     mesh("vidrio", [(x, a, SILL), (x, b, SILL), (x, b, HEAD), (x, a, HEAD)], [(0, 1, 2, 3)], "vidrio")
     box("alfeizar", (X0 - WALL + .1, a - .05, SILL - .035), (X0 + .05, b + .05, SILL + .004), "blanco", 0.008)
-    # Jambas de madera por dentro.
-    for lo, hi in (((X0 - .002, a - .10, SILL), (X0 + .022, a, HEAD + .10)), ((X0 - .002, b, SILL), (X0 + .022, b + .10, HEAD + .10)),
-                   ((X0 - .002, a, HEAD), (X0 + .022, b, HEAD + .10))):
-        box("jamba", lo, hi, "blanco", 0.007)
-    # La luz del cielo que entra: seis paneles por ventana, que ni se ven ni se reflejan.
-    for i in range(2):
-        for j in range(3):
-            y0, y1, z0, z1 = a + .06, b - .06, SILL + .08, HEAD - .06
-            l = bpy.data.lights.new("cielo", "AREA")
-            l.shape, l.size, l.size_y = "RECTANGLE", (y1 - y0) / 2, (z1 - z0) / 3
-            top = max(SKY_LIGHT)
-            l.color, l.energy = [c / top for c in SKY_LIGHT], top * 4 * l.size * l.size_y
-            o = bpy.data.objects.new("cielo", l)
-            o.location = (x + .06, y0 + (y1 - y0) * (i + .5) / 2, z0 + (z1 - z0) * (j + .5) / 3)
-            o.rotation_euler = (math.pi / 2, 0, -math.pi / 2)  # su -z local, hacia +x
-            o.visible_camera = o.visible_glossy = o.visible_transmission = False
-            sc.collection.objects.link(o)
+    if not real:
+        return
+    jamb(a, b, SILL)
+    sky_panels(x, a, b, SILL + .08, HEAD - .06)
+    dress(a, b)
+
+
+def dress(a, b):
     # Barra y cortinas.
     zr = 2.90
     cylinder("barra", (X0 + .11, a - .42, zr), (X0 + .11, b + .42, zr), 0.013, "laton")
@@ -417,6 +474,12 @@ def load(asset, only=None):
     for o in new:
         if o not in keep:
             bpy.data.objects.remove(o)
+    # Una pieza de medio metro no necesita texturas de 2048: con 1024 va sobrada.
+    lo, hi = bounds(keep)
+    if max(hi - lo) < .75 or asset.startswith(("shrub", "flower", "grass", "fern", "periwinkle", "dandelion", "celandine", "wild")):
+        for o in keep:
+            for m in o.data.materials:
+                m["rt_max_tex"] = 1024
     return keep
 
 
@@ -608,11 +671,10 @@ def furnish():
     place(load("vintage_grandfather_clock_01"), 0.05, Y1 - .25, 0, z=0)
 
     # Entre las ventanas: el busto en su mesita y el cuadro.
-    place(load("side_table_01"), X0 + .28, 0.01, 90, z=0)
-    place(load("marble_bust_01"), X0 + .27, 0.02, 72, top=.9)
+    place(load("side_table_01"), X0 + .28, 0.20, 90, z=0)
+    place(load("marble_bust_01"), X0 + .27, 0.21, 72, top=.9)
     place(load("fancy_picture_frame_02"), X0 + .05, 0.01, 90, z=1.42)
     place(load("potted_plant_01"), X0 + .47, 1.93, 200, z=0, scale=1.12)
-    place(load("potted_plant_02"), X0 + .46, -1.62, 30, z=0)
 
     # El rincón de lectura.
     place(load("mid_century_lounge_chair"), -1.25, 0.92, 47, top=.05)
@@ -637,7 +699,7 @@ def furnish():
     place(load("magnifying_glass_01"), 0.98, -0.10, 115, z=z, turn=(90, "X"))
 
     # Por el suelo y contra la librería.
-    place(load("vintage_suitcase", lambda n: "suitcase_01" in n), -2.52, -0.80, 97, z=0)
+    place(load("vintage_suitcase", lambda n: "suitcase_01" in n), -2.56, -0.42, 97, z=0)
     place(load("wicker_basket_01"), -2.32, 0.66, 80, z=0, scale=1.05)
     for k, o in enumerate([b for b in books if b.name.startswith("magazine")][:4]):
         m = clone([o])[0]
@@ -648,6 +710,420 @@ def furnish():
         bpy.data.objects.remove(o)
 
 
+# ------------------------------------------------------------------ la casa por fuera
+
+EX = X0 - WALL                     # la cara de fuera de la pared de las ventanas
+HX, HY0, HY1, EAVE = 5.6, -6.6, 5.6, 3.42  # hasta dónde llega la casa y dónde empieza el tejado
+RIDGE_X, RIDGE_Z = (EX + HX) / 2, 6.35
+GROUND = -0.10
+
+
+def facade():
+    """La casa: el estudio es sólo una habitación. Muros de piedra con el hueco de la puerta y de tres
+    ventanas en la fachada (las otras dos, con una habitación a oscuras detrás), tejado y chimenea."""
+    t = .30
+    fake = [(-5.55, -4.25), (3.55, 4.85)]
+    holes = sorted(WINDOWS + fake)
+    x0, x1 = EX - .075, EX + .005
+    ys = [HY0] + [y for h in holes for y in h] + [HY1]
+    for i in range(0, len(ys), 2):
+        box("muro", (x0, ys[i], GROUND - .3), (x1, ys[i + 1], EAVE), "piedra")
+    for a, b in holes:
+        low = GROUND - .3 if (a, b) == DOOR else SILL
+        if low > 0:
+            box("muro", (x0, a, GROUND - .3), (x1, b, SILL), "piedra")
+        box("muro", (x0, a, HEAD), (x1, b, EAVE), "piedra")
+        # Recercado de sillería: dintel, jambas y alféizar.
+        box("sillar", (x0 - .035, a - .22, HEAD - .004), (x1, b + .22, HEAD + .24), "sillar", .010)
+        for k in range(8):
+            z = max(low, 0) + (HEAD - max(low, 0)) * k / 8
+            w = .20 if k % 2 else .13
+            for lo, hi in ((a - w, a + .004), (b - .004, b + w)):
+                box("sillar", (x0 - .030, lo, z + .003), (x1, hi, z + (HEAD - max(low, 0)) / 8 - .003), "sillar", .010)
+        if low > 0:
+            box("sillar", (x0 - .075, a - .22, SILL - .09), (x1, b + .22, SILL + .002), "sillar", .010)
+    for a, b in fake:
+        window(a, b, real=False)
+        box("oscuro", (X0 + .9, a - .6, 0), (X0 + 1.0, b + .6, H), "oscuro")
+        for y0, y1 in ((a - .6, a - .55), (b + .55, b + .6)):
+            box("oscuro", (EX, y0, 0), (X0 + 1.0, y1, H), "oscuro")
+        curtain(a - .02, a + .34, 2.88, 5)
+        curtain(b - .34, b + .02, 2.88, 6)
+    # Los otros tres lados y los hastiales.
+    box("muro", (x1, HY0, GROUND - .3), (HX, HY0 + t, EAVE), "piedra")
+    box("muro", (x1, HY1 - t, GROUND - .3), (HX, HY1, EAVE), "piedra")
+    box("muro", (HX - t, HY0, GROUND - .3), (HX, HY1, EAVE), "piedra")
+    for y0, y1 in ((HY0, HY0 + t), (HY1 - t, HY1)):
+        v = [(x, y, z) for y in (y0, y1) for x, z in ((x0, EAVE), (HX, EAVE), (RIDGE_X, RIDGE_Z - .06))]
+        mesh("hastial", v, [(0, 1, 2), (3, 5, 4)], "piedra")
+    # Tejado: dos aguas con su grosor, el alero blanco, caballete, canalón y bajante.
+    over = .42
+    slope = (RIDGE_Z - EAVE) / (RIDGE_X - x0)
+    for side in (-1, 1):
+        ex = (x0 - over) if side < 0 else (HX + over)
+        ez = EAVE - over * slope
+        for dz, mat in ((.10, "teja"), (0.0, "blanco")):
+            v = [(ex, HY0 - over, ez + dz), (ex, HY1 + over, ez + dz), (RIDGE_X, HY1 + over, RIDGE_Z + dz), (RIDGE_X, HY0 - over, RIDGE_Z + dz)]
+            length = math.hypot(RIDGE_X - ex, RIDGE_Z - ez)
+            uv = [(HY0 / TILE["teja"], 0), (HY1 / TILE["teja"], 0), (HY1 / TILE["teja"], length / TILE["teja"]), (HY0 / TILE["teja"], length / TILE["teja"])]
+            mesh("tejado", v, [(0, 1, 2, 3)], mat, uv)
+        box("alero", (min(ex, ex + .02 * side), HY0 - over, ez - .13), (max(ex, ex + .02 * side), HY1 + over, ez + .11), "blanco", .006)
+        for y in (HY0 - over, HY1 + over):  # la tabla que remata cada hastial
+            v = [(ex, y, ez - .06), (ex, y, ez + .12), (RIDGE_X, y, RIDGE_Z + .12), (RIDGE_X, y, RIDGE_Z - .06)]
+            v += [(p[0], y + (.03 if y > 0 else -.03), p[2]) for p in v]
+            mesh("cabio", v, [(0, 1, 2, 3), (4, 7, 6, 5), (1, 5, 6, 2), (0, 3, 7, 4)], "blanco")
+        # Canalón de media caña.
+        n, r = 14, .065
+        v = [(ex + side * r + r * math.cos(math.pi * q / n) * -side, y, ez - .02 - r * math.sin(math.pi * q / n)) for y in (HY0 - over, HY1 + over) for q in range(n + 1)]
+        mesh("canalon", v, [(q, q + 1, n + 2 + q, n + 1 + q) for q in range(n)], "zinc", None, True)
+    cylinder("caballete", (RIDGE_X, HY0 - over, RIDGE_Z + .08), (RIDGE_X, HY1 + over, RIDGE_Z + .08), .11, "sillar", 20)
+    ex, ez = x0 - over - .065, EAVE - over * slope - .08
+    cylinder("bajante", (ex, HY1 - .25, ez), (x0 - .06, HY1 - .25, ez - .45), .038, "zinc")
+    cylinder("bajante", (x0 - .06, HY1 - .25, ez - .45), (x0 - .06, HY1 - .25, GROUND), .038, "zinc")
+    cx, cy = RIDGE_X + .55, 3.4
+    box("chimenea", (cx - .42, cy - .55, 4.6), (cx + .42, cy + .55, 7.35), "piedra")
+    box("chimenea", (cx - .50, cy - .63, 7.33), (cx + .50, cy + .63, 7.47), "sillar", .015)
+    for d in (-.26, .26):
+        cylinder("sombrerete", (cx, cy + d, 7.45), (cx, cy + d, 7.85), .13, "barro")
+    # El techo del estudio y los huecos del desván, para que no se cuele la luz.
+    box("desvan", (EX, HY0 + t, EAVE - .05), (HX - t, HY1 - t, EAVE - .01), "oscuro")
+
+
+# ------------------------------------------------------------------ el jardín
+
+def height(x, y):
+    """El terreno: llano junto a la casa, ondulado y algo más alto al alejarse."""
+    d = max(0.0, max(-10.5 - x, x - 7.5, abs(y) - 8.5))
+    far = max(0.0, d - 40)
+    k = min(1.0, d / 16.0)
+    k = k * k * (3 - 2 * k)
+    return GROUND + k * (0.55 + 0.35 * math.sin(x * .21 + 1.3) * math.cos(y * .17) + 0.02 * min(d, 40)) + min(9.0, .0022 * far * far) * (.75 + .35 * math.sin(x * .023 + 2) * math.cos(y * .019)) + .012 * math.sin(x * 1.7) * math.sin(y * 1.9 + .5)
+
+
+PATH = [(-9.2, -1.35), (-11.2, -1.6), (-13.4, -2.8), (-15.8, -4.9), (-18.6, -6.6), (-22.0, -7.4), (-27.0, -7.2)]
+
+
+def path_distance(x, y):
+    p, best = Vector((x, y)), 99.0
+    for a, b in zip(PATH, PATH[1:]):
+        a, b = Vector(a), Vector(b)
+        t = max(0.0, min(1.0, (p - a).dot(b - a) / (b - a).length_squared))
+        best = min(best, (a + (b - a) * t - p).length)
+    return best
+
+
+def bed(x, y):
+    """¿Es parterre? Cuánto se mete dentro (metros); negativo fuera."""
+    around = min(x + 10.6, -8.45 - x, y + 7.0, 6.2 - y)         # la franja delante de la terraza
+    side1 = min(x + 10.6, EX - x, y - 4.55, 6.6 - y)            # a la izquierda y a la derecha
+    side2 = min(x + 10.6, EX - x, -5.55 - y, y + 7.6)
+    island = 2.1 - math.hypot((x + 15.6) / 1.25, y - 3.4)       # y una isla en el césped, con un árbol
+    wave = .22 * math.sin(1.7 * x + .6) * math.sin(1.3 * y) + .12 * math.sin(3.1 * y + x)
+    return min(max(around, side1, side2, island) + wave, path_distance(x, y) - .95)
+
+
+def ground():
+    # Una malla más fina cerca de la casa.
+    def axis(lo, hi, mid0, mid1, fine, coarse):
+        a = list(np.arange(mid0, mid1, fine))
+        left, x, st = [], mid0, fine
+        while x > lo:
+            st = min(st * 1.12, coarse)
+            x -= st
+            left.append(x)
+        right, x, st = [], a[-1], fine
+        while x < hi:
+            st = min(st * 1.12, coarse)
+            x += st
+            right.append(x)
+        return left[::-1] + a + right
+    xs, ys = axis(-230, 210, -19, 7, .20, 12), axis(-220, 220, -10, 10, .20, 12)
+    v = [(x, y, height(x, y) - .02) for y in ys for x in xs]
+    uv = [(x / TILE["cesped"], y / TILE["cesped"]) for y in ys for x in xs]
+    n = len(xs)
+    f = [(j * n + i, j * n + i + 1, (j + 1) * n + i + 1, (j + 1) * n + i) for j in range(len(ys) - 1) for i in range(n - 1)]
+    o = mesh("terreno", v, f, "cesped", uv, True)
+    o.data.materials.append(M["tierra"])
+    for p in o.data.polygons:
+        c = p.center
+        if bed(c.x, c.y) > 0 or (EX - .8 < c.x < HX + .8 and HY0 - .8 < c.y < HY1 + .8):
+            p.material_index = 1
+    # La tierra de los parterres, algo abombada, tapa la costura.
+    st = .12
+    gx, gy = np.arange(-19, EX, st), np.arange(-8.2, 7.4, st)
+    idx, vv, uu, ff = {}, [], [], []
+
+    def vert(i, j):
+        if (i, j) not in idx:
+            x, y = float(gx[i]), float(gy[j])
+            b = bed(x, y)
+            idx[i, j] = len(vv)
+            vv.append((x, y, height(x, y) + min(.10, max(b, -.12) * .30) + (.012 * math.sin(9 * x) * math.sin(11 * y) if b > 0 else 0)))
+            uu.append((x / TILE["tierra"], y / TILE["tierra"]))
+        return idx[i, j]
+    for j in range(len(gy) - 1):
+        for i in range(len(gx) - 1):
+            if bed(float(gx[i]) + st / 2, float(gy[j]) + st / 2) > -.10:
+                ff.append((vert(i, j), vert(i + 1, j), vert(i + 1, j + 1), vert(i, j + 1)))
+    mesh("parterre", vv, ff, "tierra", uu, True)
+    # La terraza, con su borde de sillería, y el camino.
+    box("terraza", (-8.45, -5.55, -.4), (EX + .02, 4.55, -.045), "losas")
+    for lo, hi in (((-8.62, -5.72, -.4), (-8.42, 4.72, -.030)), ((-8.62, -5.72, -.4), (EX, -5.52, -.030)), ((-8.62, 4.52, -.4), (EX, 4.72, -.030))):
+        box("bordillo", lo, hi, "sillar", .012)
+    pts = [Vector((-8.55, -1.32))] + [Vector(p) for p in PATH]
+    dense = []
+    for a, b in zip(pts, pts[1:]):
+        dense += [a.lerp(b, k / 14) for k in range(14)]
+    for _ in range(10):
+        dense = [dense[0]] + [(dense[k - 1] + dense[k] * 2 + dense[k + 1]) / 4 for k in range(1, len(dense) - 1)] + [dense[-1]]
+    vv, uu, ff, along = [], [], [], 0.0
+    for k, p in enumerate(dense):
+        d = (dense[min(k + 1, len(dense) - 1)] - dense[max(k - 1, 0)]).normalized()
+        s = Vector((-d.y, d.x))
+        along += (p - dense[k - 1]).length if k else 0
+        for q in range(5):
+            e = (q / 4 - .5) * 1.5
+            c = p + s * e
+            vv.append((c.x, c.y, height(c.x, c.y) + .012 - (.05 if q in (0, 4) else 0)))
+            uu.append((c.x / TILE["losas"], c.y / TILE["losas"]))
+    for k in range(len(dense) - 1):
+        ff += [(5 * k + q, 5 * k + q + 1, 5 * k + q + 6, 5 * k + q + 5) for q in range(4)]
+    mesh("camino", vv, ff, "losas", uu, True)
+
+
+PROTOS = {}
+
+
+def proto(name, objs):
+    """Un molde: sus mallas juntas en una, en el origen. No se ve: sólo sus copias (instance)."""
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in objs:
+        o.data = o.data.copy()
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = objs[0]
+    if len(objs) > 1:
+        bpy.ops.object.join()
+    o = bpy.context.view_layer.objects.active
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    o.name = "molde_" + name
+    o["rt_proto"] = name
+    o.hide_render = True
+    PROTOS[name] = o
+    return o
+
+
+def cutout(img):
+    """Hay texturas de hojas sobre fondo negro y sin transparencia: el recorte se saca de ese negro, y el
+    color de las hojas se extiende por el fondo para que los bordes no queden oscuros. None si no lo es."""
+    w, h = img.size
+    px = np.empty(w * h * 4, np.float32)
+    img.pixels.foreach_get(px)
+    px = px.reshape(h, w, 4)
+    top = px[..., :3].max(-1)
+    if px[..., 3].min() < .9 or (top < .02).mean() < .25:
+        return None
+    path = f"{os.path.dirname(OUT)}/recorte_{img.name.split('.')[0]}.png"
+    if not os.path.exists(path):
+        alpha = np.clip((top - .045) / .06, 0, 1)
+        solid = (top > .13).astype(np.float32)
+        # Media de lo opaco a cada escala, y al volver se rellena lo vacío con la escala de encima.
+        levels = [(px[..., :3] * solid[..., None], solid)]
+        while levels[-1][1].shape[0] > 2:
+            c, a = levels[-1]
+            levels.append((sum(c[i::2, j::2] for i in (0, 1) for j in (0, 1)), sum(a[i::2, j::2] for i in (0, 1) for j in (0, 1))))
+        fill = levels[-1][0] / np.maximum(levels[-1][1], 1e-6)[..., None]
+        for c, a in reversed(levels[:-1]):
+            fill = fill.repeat(2, 0).repeat(2, 1)
+            k = np.minimum(a, 1)[..., None]
+            fill = k * c / np.maximum(a, 1e-6)[..., None] + (1 - k) * fill
+        out = np.concatenate([fill, alpha[..., None]], -1).astype(np.float32)
+        i = bpy.data.images.new("recorte", w, h, alpha=True)
+        i.alpha_mode = "CHANNEL_PACKED"
+        i.pixels.foreach_set(out.ravel())
+        i.filepath_raw, i.file_format = path, "PNG"
+        i.save()
+        bpy.data.images.remove(i)
+    return bpy.data.images.load(path, check_existing=True)
+
+
+def plants(asset, pick=None, tint=None):
+    """Las variantes de una planta, cada una con el pie en el origen."""
+    out = []
+    for o in load(asset, pick):
+        lo, hi = bounds([o])
+        c = o.matrix_world.translation
+        # El origen de cada variante está en su tallo; en vertical, su punto más bajo.
+        o.matrix_world = Matrix.Translation((-c.x, -c.y, -lo.z)) @ o.matrix_world
+        for m in o.data.materials:
+            if not m or m.get("rt_leaf"):
+                continue
+            m["rt_leaf"] = 1
+            nt = m.node_tree
+            b = nt.nodes.get("Principled BSDF")
+            for l in list(b.inputs["Metallic"].links):  # algunas traen ahí otra cosa y salían negras
+                nt.links.remove(l)
+            b.inputs["Metallic"].default_value = 0
+            links = b.inputs["Base Color"].links
+            if links and links[0].from_node.type == "TEX_IMAGE":
+                tex = links[0].from_node
+                cut = cutout(tex.image)
+                if cut:
+                    tex.image = cut
+                    nt.links.new(tex.outputs["Alpha"], b.inputs["Alpha"])
+                    m.blend_method = "CLIP"
+            if tint and links:
+                mx = nt.nodes.new("ShaderNodeMix")
+                mx.data_type, mx.blend_type = "RGBA", "MULTIPLY"
+                mx.inputs[0].default_value = 1.0
+                src = links[0].from_socket
+                nt.links.new(src, mx.inputs[6])
+                mx.inputs[7].default_value = (*tint, 1)
+                nt.links.new(mx.outputs[2], b.inputs["Base Color"])
+            if m.blend_method != "OPAQUE" or "leaves" in m.name:
+                m["rt_leaf"] = 2  # una hoja: la luz la atraviesa (en Cycles, no: es sólo una comparación)
+        out.append(o)
+    bpy.context.view_layer.update()
+    return out
+
+
+def instance(name, x, y, yaw=0.0, scale=1.0, z=None, tilt=0.0):
+    src = PROTOS[name]
+    o = bpy.data.objects.new("copia_" + name, src.data)
+    o["rt_of"] = name
+    o.matrix_world = Matrix.Translation((x, y, height(x, y) if z is None else z)) @ Matrix.Rotation(yaw, 4, "Z") @ \
+        Matrix.Rotation(tilt, 4, "X") @ Matrix.Scale(scale, 4)
+    sc.collection.objects.link(o)
+    return o
+
+
+def lawn_patch(name, tufts, seed, n, wild):
+    """Un metro cuadrado de césped: matas de varias clases, giradas y encogidas a su aire."""
+    r = random.Random(seed)
+    parts = []
+    for k in range(n):
+        src = r.choice(tufts)
+        o = src.copy()
+        s = r.uniform(.65, 1.05) * (1.35 if wild else 1.15)
+        o.matrix_world = Matrix.Translation(((k % 12 + r.random()) / 12 - .5, (k // 12 + r.random()) / (n / 12) - .5, -.012)) @ \
+            Matrix.Rotation(r.uniform(0, 6.28), 4, "Z") @ Matrix.Diagonal((s, s, s * r.uniform(.50, .80) * (1.4 if wild else .85), 1)) @ src.matrix_world
+        sc.collection.objects.link(o)
+        parts.append(o)
+    proto(name, parts)
+
+
+def garden():
+    r = random.Random(21)
+    M["barro"] = material("barro", (0.42, 0.17, 0.09), 0.8)
+    ground()
+
+    # Moldes.
+    tufts = plants("grass_medium_02", None, (0.62, 0.92, 0.45))
+    low = plants("grass_bermuda_01", lambda n: any(k in n for k in ("medium", "seedling")), (0.80, 1.0, 0.62))
+    for k in range(4):
+        lawn_patch("cesped%d" % k, tufts[:4] + low, k, 240, False)
+    lawn_patch("prado0", tufts, 9, 108, True)
+    lawn_patch("prado1", tufts, 10, 108, True)
+    kinds = {}
+    for name, asset, pick in (("laurel", "searsia_burchellii", None), ("lucida", "searsia_lucida", lambda n: any(k in n for k in ("_a_", "_b_", "_c_", "_d_", "_e_"))),
+                              ("mata", "shrub_04", None), ("espiga", "shrub_03", None), ("helecho", "fern_02", None), ("vinca", "periwinkle_plant", None),
+                              ("gazania", "flower_gazania", lambda n: any(k in n for k in ("_d_", "_e_", "_f_", "_g_", "_h_"))), ("lirio", "flower_empodium", None),
+                              ("rooibos", "wild_rooibos_bush", None), ("diente", "dandelion_01", lambda n: "_a_" not in n and "_b_" not in n), ("celidonia", "celandine_01", None),
+                              ("arbol", "island_tree_02", None), ("acacia", "tree_small_02", None)):
+        kinds[name] = [proto(f"{name}{k}", [o])["rt_proto"] for k, o in enumerate(plants(asset, pick))]
+    for name, asset in (("roca", "namaqualand_boulder_06"), ("musgo", "rock_moss_set_01"), ("penasco", "boulder_01")):
+        ob = load(asset)
+        for o in ob:
+            lo, hi = bounds([o])
+            o.matrix_world = Matrix.Translation((-(lo.x + hi.x) / 2, -(lo.y + hi.y) / 2, -lo.z)) @ o.matrix_world
+        bpy.context.view_layer.update()
+        kinds[name] = [proto(f"{name}{k}", [o])["rt_proto"] for k, o in enumerate(ob)]
+    for o in tufts + low:
+        bpy.data.objects.remove(o)
+
+    house = lambda x, y, m: HX + m > x > EX - m and HY1 + m > y > HY0 - m
+    terrace = lambda x, y, m: -8.6 - m < x < EX + m and -5.7 - m < y < 4.7 + m
+    # Césped: un parche por metro cuadrado, y donde ya no se distingue, más grandes y separados.
+    for i in range(-34, 22):
+        for j in range(-26, 27):
+            x, y = i + .5 + r.uniform(-.1, .1), j + .5 + r.uniform(-.1, .1)
+            d = math.hypot(x + 6, y)
+            if house(x, y, .5) or terrace(x, y, .5) or bed(x, y) > -.22 or path_distance(x, y) < 1.02 or d > 28:
+                continue
+            wild = d > 14 + 2 * math.sin(3 * math.atan2(y, x + 6))
+            instance(("prado%d" % r.randint(0, 1)) if wild else ("cesped%d" % r.randint(0, 3)), x, y, r.randint(0, 3) * math.pi / 2, r.uniform(1.0, 1.1))
+            if not wild and r.random() < .10:
+                instance(r.choice(kinds["diente"]), x + r.uniform(-.4, .4), y + r.uniform(-.4, .4), r.uniform(0, 6.28), r.uniform(.7, 1.0))
+    # Parterres: de fuera a dentro, de las matas bajas a los arbustos.
+    placed = []
+
+    def try_place(names, x, y, room, lo, hi, sink=.0):
+        if any(math.hypot(x - a, y - b) < (room + c) for a, b, c in placed):
+            return False
+        placed.append((x, y, room))
+        instance(r.choice(names), x, y, r.uniform(0, 6.28), r.uniform(lo, hi), height(x, y) + .05 - sink)
+        return True
+    spots = lambda n: ((r.uniform(-18.6, EX - .3), r.uniform(-7.9, 7.0)) for _ in range(n))
+    instance(kinds["arbol"][0], -15.6, 3.4, .6, 1.25)
+    placed.append((-15.6, 3.4, .75))
+    for x, y, s, a in ((-10.0, 1.9, .8, .4), (-9.6, -4.4, .7, 2.0), (-13.9, 4.6, .9, 1.0), (-10.1, 5.6, .6, 3.0), (-17.2, 2.2, .7, 5.0)):
+        instance(r.choice(kinds["roca"] + kinds["musgo"][:3]) if s < .85 else kinds["penasco"][0], x, y, a, s * .55, height(x, y) - .08)
+        placed.append((x, y, .5 * s))
+    for x, y in spots(500):
+        if bed(x, y) > .55:
+            try_place(kinds["lucida"] + kinds["rooibos"][:3], x, y, .52, .62, .95)
+    for x, y in spots(2200):
+        if bed(x, y) > .30:
+            try_place(kinds["helecho"][1:3] + kinds["rooibos"] + kinds["lucida"][3:], x, y, .20, .85, 1.3)
+    for x, y in spots(12000):
+        b = bed(x, y)
+        if b > .04:
+            patch = math.sin(1.1 * x + 2) * math.sin(1.4 * y)
+            low_ones = kinds["gazania"] if patch > .25 else kinds["vinca"] if patch > -.25 else kinds["lirio"] + kinds["espiga"]
+            try_place(low_ones if r.random() < .8 else kinds["mata"] + kinds["celidonia"], x, y, .060, 1.0, 1.6)
+    # Seto y árboles alrededor, que cierran la vista hasta el fondo.
+    for k in range(120):
+        a = 2 * math.pi * k / 120 + r.uniform(-.02, .02)
+        d = 23.5 + r.uniform(-1.6, 4.0)
+        x, y = -4 + d * math.cos(a) * 1.12, d * math.sin(a)
+        if path_distance(x, y) < 2.2:
+            continue
+        instance(r.choice(kinds["laurel"][:2] + kinds["lucida"][:2]), x, y, r.uniform(0, 6.28), r.uniform(.9, 1.45))
+    for x, y, s in ((-19.5, 11.5, 1.6), (-13.0, 15.5, 1.5), (-21.5, -12.0, 1.7), (-12.5, -14.0, 1.45), (-27, 3.0, 1.8), (-4, 17.5, 1.6), (-3, -17, 1.6), (9.5, 12, 1.7), (11, -10, 1.7),
+                    (-25, -3.0, 1.5), (-24, 14.0, 1.9), (3, 20, 1.8), (13, 1, 1.8)):
+        instance(kinds["acacia"][0], x, y, r.uniform(0, 6.28), s)
+    for x, y, s in ((-22.5, 8.0, 1.5), (-18.0, -13.0, 1.4), (7.5, 16.0, 1.6), (6, -16, 1.5)):
+        instance(kinds["arbol"][0], x, y, r.uniform(0, 6.28), s)
+
+    # Y a lo lejos, un bosque que tapa el horizonte.
+    for k in range(420):
+        a, d = r.uniform(0, 2 * math.pi), 31 + 75 * r.random() ** 1.3
+        x, y = -4 + d * math.cos(a), d * math.sin(a)
+        if path_distance(x, y) < 3:
+            continue
+        big = r.random() < .45
+        instance(r.choice(kinds["acacia"] + kinds["arbol"]) if big else r.choice(kinds["laurel"][:2]), x, y, r.uniform(0, 6.28),
+                 r.uniform(1.5, 2.4) if big else r.uniform(1.0, 1.9))
+
+    # La terraza.
+    z = -.045
+    tset = load("outdoor_table_chair_set_01")
+    place(tset, -6.35, 2.45, 24, z=z)
+    top = surface_below(-6.35, 2.45, 1.2)
+    place(load("wooden_lantern_01"), -6.42, 2.40, 30, z=z + .73 if top < .4 else top)
+    place(load("painted_wooden_bench"), EX - .36, -.02, 90, z=z)
+    place(load("watering_can_metal_01"), EX - .42, -3.0, 60, z=z)
+    place(load("stone_fire_pit"), -6.4, -3.7, 20, z=z - .02)
+    for x, y, yaw, a in ((EX - .34, 3.05, 90, "planter_box_02"), (EX - .38, -3.55, 90, "planter_box_02")):
+        place(load(a), x, y, yaw, z=z)
+        for k in range(13):
+            instance(r.choice(kinds["vinca"][:3] + kinds["gazania"][2:] + kinds["lirio"][:2]), x + r.uniform(-.12, .12), y - .46 + .92 * k / 12, r.uniform(0, 6.28), r.uniform(.8, 1.1), z + .30)
+    place(load("planter_box_03"), -8.05, 4.0, 0, z=z)
+    for k in range(9):
+        instance(r.choice(kinds["mata"] + kinds["vinca"]), -8.35 + .6 * k / 8, 4.0 + r.uniform(-.15, .15), r.uniform(0, 6.28), 1.1, z + .68)
+    for asset, x, y, yaw, s in (("potted_plant_01", EX - .42, -.50 - 2.1, 40, 1.0), ("potted_plant_02", EX - .48, 2.32, 120, 1.05), ("potted_plant_02", -8.0, -5.0, 20, 1.2)):
+        place(load(asset), x, y, yaw, z=z, scale=s)
+
+
 def outdoors():
     """El jardín: un trozo de esfera lejos con la foto HDR, que además es lo que ilumina (en Cycles)."""
     img = bpy.data.images.load(f"{SRC}/symmetrical_garden_02_4k.hdr")
@@ -656,11 +1132,14 @@ def outdoors():
     img.pixels.foreach_get(px)
     px = px.reshape(h, w, 4)[..., :3]
     bpy.data.images.remove(img)
-    px = np.roll(px, int(SKY_TURN * w), axis=1)[:, w // 4:3 * w // 4]  # 180 grados en torno a la ventana
-    lo, hi = int(h * .28), int(h * .86)
+    px = np.roll(px, int(SKY_TURN * w), axis=1)
+    half = px[:, w // 4:3 * w // 4]  # la otra mitad de la foto tiene una pérgola: se repite ésta en espejo
+    px = np.concatenate([half[:, :w // 4][:, ::-1], half, half[:, w // 4:][:, ::-1]], 1)
+    lo, hi = int(h * .46), h  # de un poco bajo el horizonte al cenit: lo demás lo tapa el jardín
     px = px[lo:hi]
     clipped = np.minimum(px, SKY_CLIP)
     sc["rt_ambient"] = AMBIENT
+    sc["rt_room"] = [X0 - .20, Y0, 0.0, X1, Y1, H]
     x = clipped / SKY_CLIP
     enc = np.where(x <= .0031308, x * 12.92, 1.055 * np.maximum(x, 1e-6) ** (1 / 2.4) - .055)
     out = np.ones((*enc.shape[:2], 4), np.float32)
@@ -683,12 +1162,12 @@ def outdoors():
     m["rt_backdrop"] = 1
     m.cycles.emission_sampling = "NONE"
     M["jardin"] = m
-    nu, nv, R = 64, 32, 40.0
+    nu, nv, R = 128, 40, 75.0
     v, uv, f = [], [], []
     for j in range(nv + 1):
         e = (lo + (hi - lo) * j / nv) / h * math.pi - math.pi / 2
         for k in range(nu + 1):
-            a = math.pi / 2 + math.pi * k / nu  # del +y al -y pasando por -x
+            a = 2 * math.pi * k / nu  # la vuelta entera; el centro de la foto queda en -x
             v.append((R * math.cos(e) * math.cos(a), R * math.cos(e) * math.sin(a), 1.4 + R * math.sin(e)))
             uv.append((1 - k / nu, j / nv))
     for j in range(nv):
@@ -696,7 +1175,8 @@ def outdoors():
             a = j * (nu + 1) + k
             f.append((a, a + 1, a + nu + 2, a + nu + 1))
     o = mesh("jardin", v, f, "jardin", uv, True)
-    o.visible_shadow = o.visible_diffuse = False  # su luz ya la dan los paneles
+    o["rt_group"] = "fondo"
+    o.visible_shadow = False
     s = bpy.data.lights.new("sol", "SUN")
     s.color, s.energy, s.angle = SUN, SUN_POWER, math.radians(0.6)
     so = bpy.data.objects.new("sol", s)
@@ -716,8 +1196,11 @@ def camera():
 
 
 M["alfombra"] = rug_material()
+M["oscuro"] = material("oscuro", (0.015, 0.014, 0.013), 0.9)
 room()
 furnish()
+garden()
+facade()
 outdoors()
 camera()
 bpy.ops.outliner.orphans_purge(do_recursive=True)

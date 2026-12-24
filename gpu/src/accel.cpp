@@ -9,7 +9,8 @@ static VkDeviceSize alignUp(VkDeviceSize v, VkDeviceSize a) { return (v + a - 1)
 static AccelStruct buildBlas(VkContext& vk, const VkAccelerationStructureGeometryKHR& geom, uint32_t primitiveCount) {
     VkAccelerationStructureBuildGeometryInfoKHR info{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
     info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-    info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR; // se construye una vez: que trace rápido
+    info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR | // se construye una vez: que trace rápido
+                 VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR;
     info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
     info.geometryCount = 1;
     info.pGeometries = &geom;
@@ -34,10 +35,43 @@ static AccelStruct buildBlas(VkContext& vk, const VkAccelerationStructureGeometr
 
     VkAccelerationStructureBuildRangeInfoKHR range{primitiveCount, 0, 0, 0};
     const VkAccelerationStructureBuildRangeInfoKHR* ranges = &range;
+    // Se reserva para el peor caso; construido, se pregunta cuánto ocupa de verdad (la mitad o menos) y se
+    // copia a uno a su medida.
+    VkQueryPool query;
+    VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+    qi.queryType = VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR;
+    qi.queryCount = 1;
+    VK_CHECK(vkCreateQueryPool(vk.device, &qi, nullptr, &query));
     VkCommandBuffer cmd = vk.beginOneShot();
+    vkCmdResetQueryPool(cmd, query, 0, 1);
     vk.vkCmdBuildAccelerationStructuresKHR(cmd, 1, &info, &ranges);
+    VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    mb.srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+    mb.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0,
+                         1, &mb, 0, nullptr, 0, nullptr);
+    vk.vkCmdWriteAccelerationStructuresPropertiesKHR(cmd, 1, &as.handle, VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR, query, 0);
     vk.endOneShot(cmd);
     vk.destroyBuffer(scratch);
+    VkDeviceSize compact = 0;
+    vkGetQueryPoolResults(vk.device, query, 0, 1, sizeof compact, &compact, sizeof compact, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
+    vkDestroyQueryPool(vk.device, query, nullptr);
+    if (compact > 0 && compact < sizes.accelerationStructureSize) {
+        AccelStruct small;
+        small.buffer = vk.createBuffer(compact, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, false);
+        ci.buffer = small.buffer.buffer;
+        ci.size = compact;
+        VK_CHECK(vk.vkCreateAccelerationStructureKHR(vk.device, &ci, nullptr, &small.handle));
+        VkCopyAccelerationStructureInfoKHR cp{VK_STRUCTURE_TYPE_COPY_ACCELERATION_STRUCTURE_INFO_KHR};
+        cp.src = as.handle;
+        cp.dst = small.handle;
+        cp.mode = VK_COPY_ACCELERATION_STRUCTURE_MODE_COMPACT_KHR;
+        cmd = vk.beginOneShot();
+        vk.vkCmdCopyAccelerationStructureKHR(cmd, &cp);
+        vk.endOneShot(cmd);
+        destroyAccel(vk, as);
+        as = small;
+    }
 
     VkAccelerationStructureDeviceAddressInfoKHR ai{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};
     ai.accelerationStructure = as.handle;

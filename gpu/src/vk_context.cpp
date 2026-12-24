@@ -153,6 +153,8 @@ bool VkContext::init(const char* title, int width, int height, bool vsync, std::
     LOAD(vkDestroyAccelerationStructureKHR);
     LOAD(vkGetAccelerationStructureBuildSizesKHR);
     LOAD(vkCmdBuildAccelerationStructuresKHR);
+    LOAD(vkCmdWriteAccelerationStructuresPropertiesKHR);
+    LOAD(vkCmdCopyAccelerationStructureKHR);
     LOAD(vkGetAccelerationStructureDeviceAddressKHR);
 #undef LOAD
 

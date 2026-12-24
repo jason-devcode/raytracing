@@ -26,12 +26,12 @@ public:
     // Los escenarios con modelos grandes no caben juntos en la tarjeta: al entrar en uno se suelta el
     // anterior. fits: ¿cabe esta malla ahora mismo? (una estimación, algo por encima).
     void releaseScenes();
-    bool fits(const Mesh& mesh, std::string& error) const;
+    bool fits(size_t triangles, std::string& error) const;
     // El edificio del pabellón (escenario 3); de paso crea sus vidrios, los árboles y los arbustos.
     bool setPavilion(const Mesh& mesh, std::string& error);
     // Una escena de interior: which = 0 el garaje (escenario 2), 1 el estudio (escenario 4). Sus luces
     // se activan aparte, al entrar en ella.
-    bool setInterior(int which, const Mesh& mesh, std::string& error);
+    bool setInterior(int which, const Mesh& mesh, const std::vector<Mesh>& moulds, std::string& error);
     void useInteriorLights(const SceneLights& lights);
     Vec3 currentSun() const { return shownSun; } // hacia dónde está el sol (o la luna) en el último fotograma
     MeshLibrary& meshes() { return meshLib; }
@@ -88,6 +88,8 @@ private:
     std::unique_ptr<Scenario> scenarios[kScenarioCount];
     int teapotMesh = -1, centerMesh = -1, crystalMesh = -1, interiorMesh[2] = {-1, -1}, pavilionMesh = -1, windowsMesh = -1, grassMesh[3] = {-1, -1, -1};
     int baseMeshes = 0; // las que están siempre (tetera, coche, pasto, cristal)
+    std::vector<int> mouldMesh;
+    const SceneLights* room = nullptr;
     int treeMesh[3] = {-1, -1, -1}, bushMesh[3] = {-1, -1, -1}, tuftMesh = -1, rockMesh = -1;
 
     // Reservorios de ReSTIR y luz indirecta acumulada (48 bytes por píxel), uno por fotograma

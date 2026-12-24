@@ -53,7 +53,12 @@ int App::runBenchmark() {
                           {"pabellon_terraza", Vec3(-1.5f, 3.0f, 24.0f), -0.75f, -0.08f, false, 0, 3},
                           {"pabellon_dentro", Vec3(-2.6f, 3.1f, 13.6f), -0.55f, -0.05f, false, 0, 3},
                           // El estudio: la cámara de Blender.
-                          {"estudio", Vec3(2.62f, 1.38f, 2.30f), 0, 0, false, 0, 4}};
+                          {"estudio", Vec3(2.62f, 1.38f, 2.30f), 0, 0, false, 0, 4},
+                          // El jardín: la casa, la terraza, desde la puerta y desde el aire.
+                          {"jardin_casa", Vec3(-14.2f, 1.65f, 8.6f), -0.69f, 0.02f, false, 0, 4, 47.0f},
+                          {"jardin_terraza", Vec3(-8.9f, 1.6f, -3.9f), 0.89f, -0.05f, false, 0, 4, 47.0f},
+                          {"jardin_puerta", Vec3(-3.9f, 1.6f, 1.2f), 3.36f, -0.03f, false, 0, 4, 47.0f},
+                          {"jardin_aire", Vec3(-24.0f, 13.0f, 14.0f), -0.61f, -0.46f, false, 0, 4, 38.0f}};
     const AaMode modes[] = {AaMode::Dlss, AaMode::Native};
     const int warm = 150, measured = 300; // 150: que ya haya entrado el cielo definitivo
     if (!cfg.benchDir.empty()) {
@@ -116,6 +121,7 @@ int App::runBenchmark() {
                 in.gi = cfg.gi;
                 in.lanterns = v.lanterns;
                 in.scenario = v.scenario;
+                if (v.scenario == 4 && !interiorLights[1].inside(cam.pos)) in.look.exposure = kOutdoorExposure;
                 in.resetHistory = f == 0;
                 in.frameIndex = f;
                 overlay.setContent("", {});

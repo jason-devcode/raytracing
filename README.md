@@ -272,7 +272,7 @@ cmake -S . -B build && cmake --build build -j8
 
 Teclas: las mismas que la versión CPU (WASD, Q/E, flechas, ratón, 1–5, −/+, M, T, V, P), y además:
 **Espacio** recorre los modos de suavizado (DLSS / nativo / nativo + TAA / nativo + SSAA ×4),
-**F1** abre el panel de controles (luz, imagen, calidad, materiales, rendimiento y foto; ver `panel.cpp`), hecho con Dear ImGui. **Tab** cambia de escenario (mar / valle / interior / pabellón), **N** cambia entre día y noche, **G** la iluminación global, **O** la oclusión ambiental (sin G), **B** los mapas de normales del coche, **L** la red de DLSS (K / M / E), **R** ReSTIR para las sombras, **F** 300 farolillos en el mar (muchas luces) y **H** despliega un panel flotante con todos los atajos y el
+**F1** abre el panel de controles (luz, imagen, calidad, materiales, rendimiento y foto; ver `panel.cpp`), hecho con Dear ImGui. **Tab** cambia de escenario (mar / valle / interior / pabellón / estudio), **N** cambia entre día y noche, **G** la iluminación global, **O** la oclusión ambiental (sin G), **B** los mapas de normales del coche, **L** la red de DLSS (K / M / E), **R** ReSTIR para las sombras, **F** 300 farolillos en el mar (muchas luces) y **H** despliega un panel flotante con todos los atajos y el
 estado actual de cada opción. El título de la
 ventana muestra los tiempos de la GPU (TLAS, rayos, DLSS) medidos con timestamp queries.
 
@@ -300,6 +300,7 @@ gpu/src/compute_pipeline.*  cargar un .spv y crear su pipeline de cómputo
 gpu/src/vk_context.*        Vulkan: dispositivo con ray tracing, ventana y swapchain
 gpu/src/accel.*             estructuras de aceleración: BLAS y TLAS
 gpu/src/dlss_gpu.*, taa.*, overlay.*   DLSS, TAA y el panel, sobre imágenes de la GPU
+gpu/src/bc7.*               compresión de texturas, con caché en disco
 gpu/src/tga.*, image_io.*   texturas (.tga, PNG y JPG de los .glb) y capturas .ppm
 gpu/shaders/raytrace.comp   el raytracer: main() e includes de shaders/rt/
 gpu/shaders/rt/*.glsl       sus módulos (cámara, escena, valle, óptica, cielo, luces, ReSTIR, GI...)
@@ -465,7 +466,7 @@ Izquierda exacto, derecha ReSTIR:
 
 Un número de escenario va de la CPU al shader (en el uniform) y cambia el suelo, los objetos,
 las luces y la plataforma del coche. `--escenario valle` arranca en el segundo `--escenario garaje` en el tercero y
-`--escenario pabellon` en el cuarto.
+`--escenario pabellon` en el cuarto y `--escenario estudio` en el quinto.
 
 - **0, el mar**: lo de siempre, la plataforma de mosaico con pérgolas y caseta entre las
   esferas y teteras del mundo infinito.
@@ -604,6 +605,27 @@ Lo demás se pone por código (`scenario_pavilion.cpp`), colocado a medida de es
   y no un punto, para que la luz entre las hojas no tenga bordes duros. Con **N**, de noche.
 
 Tiempo (`--bench --vista pabellon`, 1080p DLSS Performance, RTX 3060 Laptop): de 9,7 a 10,8 ms de GPU.
+
+### El estudio y su jardín: objetos escaneados
+
+El quinto escenario busca el mayor realismo posible con objetos de verdad, escaneados a partir de fotos por
+[Poly Haven](https://polyhaven.com) (CC0). No se incluyen; se descargan y se montan con tres órdenes (unos
+900 MB, y hace falta Blender 4.0):
+
+```
+python3 gpu/tools/estudio_descarga.py assets/estudio/fuente
+blender -b --python gpu/tools/estudio_monta.py -- assets/estudio/fuente assets/estudio/estudio.blend
+blender -b assets/estudio/estudio.blend --python gpu/tools/export_blend.py -- assets/estudio/estudio.glb --max-tex 2048
+```
+
+- *Lo modelado por código* (`estudio_monta.py`): la habitación con sus molduras, la puerta, las cortinas, la
+  librería, la alfombra, la casa por fuera, el terreno y dónde va cada planta.
+- *Dentro y fuera* (`interior.glsl`): en la habitación ilumina el sol que entra y la luz de cielo de las
+  ventanas, como paneles; fuera, nuestro cielo con nubes. La exposición se adapta al salir, como el ojo.
+- *Copias*: cada planta o parche de césped es un molde con miles de instancias (el fichero `.copias`). Hay cientos
+  de millones de triángulos a la vista y unos 8 en la memoria.
+- *Memoria*: texturas en BC7 (`bc7.h`; la primera carga las comprime y las guarda en `~/.cache/raytracer-dlss`),
+  normales en 32 bits y BLAS compactados. Sólo hay un escenario grande a la vez en la tarjeta.
 
 ### Óptica: cristales de cuarzo y burbujas de jabón
 
@@ -1048,7 +1070,7 @@ dependencias (cada uno usa sólo lo de los anteriores):
 Se compila dos veces: al aire libre y, con `RT_INTERIOR`, para interiores; ahí `interior.glsl`
 sustituye al cielo, el valle, ReSTIR, los materiales, la GI y el camino. Así ninguno paga lo del otro.
 
-Las texturas de las mallas son un array de descriptores (`textures[256]`), cada una con su
+Las texturas de las mallas son un array de descriptores (`textures[512]`, comprimidas en BC7), cada una con su
 tamaño; antes eran capas de una sola imagen, reescaladas a la mayor.
 
 CMake recompila los shaders si cambia cualquier `.glsl`.

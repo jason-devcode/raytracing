@@ -43,6 +43,7 @@ public:
         std::vector<uint8_t> roughTextureData;    // PNG: G = rugosidad, B = metal (multiplican)
         std::vector<uint8_t> emissiveTextureData; // PNG: multiplica a emission
         bool decal = false;                       // calcomanía: tinta sobre otra superficie
+        bool leaf = false;                        // una hoja: la luz la atraviesa
         bool backdrop = false;                    // el paisaje de una ventana: se ve, pero no ilumina
         bool alphaTest = false;                   // recortado por el alfa de la textura de color
     };

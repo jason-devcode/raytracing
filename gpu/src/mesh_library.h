@@ -20,7 +20,6 @@
 
 struct MeshGPU {
     AccelStruct blas, glassBlas, cutoutBlas;
-    Buffer vertices, indices, glassIndices, cutoutIndices;
     uint32_t firstTriangle = 0;      // primero los opacos...
     uint32_t firstCutoutTriangle = 0; // ... luego los recortados por alfa (el shader los acepta o no)
     uint32_t firstGlassTriangle = 0;  // ... y al final los de cristal
@@ -48,7 +47,7 @@ public:
     // Prepara las texturas de la malla en varios hilos (las comprime a BC7 o las saca de la caché, ver
     // bc7.h), para que add() sólo tenga que subirlas. No
     // toca la tarjeta: se puede llamar desde un hilo de carga. done / total: por dónde va.
-    void decodeTextures(const Mesh& mesh, std::atomic<int>& done, std::atomic<int>& total);
+    void decodeTextures(const std::vector<const Mesh*>& meshes, std::atomic<int>& done, std::atomic<int>& total);
     // Entre estas dos, add() no vuelve a subir los arrays globales cada vez, sólo al final.
     void beginBatch() { batch = true; }
     void endBatch();
@@ -85,7 +84,8 @@ private:
     std::vector<MeshGPU> meshes;
     // Por esquina: normal (xyz, 0) y UV. Por triángulo: material y base del nivel de mip.
     // Por material: ver "struct Material" del shader.
-    std::vector<float> allNormals, allTangents, allUVs, allTriLod, allMaterials;
+    std::vector<uint32_t> allNormals, allTangents; // empaquetadas (unpackDirection en el shader)
+    std::vector<float> allUVs, allTriLod, allMaterials;
     std::vector<int32_t> allTriMat;
     std::vector<std::string> names; // de cada material
     std::vector<Texture> textures; // la 0 es blanca de 1x1 (rellena los huecos del array)

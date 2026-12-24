@@ -313,7 +313,8 @@ def describe(mat, opts):
     emisión, cristal y alfa."""
     d = {"color": (0.8, 0.8, 0.8), "tex": None, "metal": 0.0, "rough": 0.5, "rough_tex": None,
          "normal_tex": None, "emit": (0.0, 0.0, 0.0), "glass": False, "alpha": None,
-         "coat": 0.0, "object_coords": None, "emit_tex": None, "backdrop": bool(mat.get("rt_backdrop"))}
+         "coat": 0.0, "object_coords": None, "emit_tex": None, "backdrop": bool(mat.get("rt_backdrop")), "leaf": mat.get("rt_leaf") == 2,
+         "max_tex": int(mat.get("rt_max_tex", 0)) or opts["max_tex"]}
     n = surface_node(mat)
     if n is None:
         return d
@@ -408,7 +409,7 @@ def describe(mat, opts):
         ref = d["tex"] if d["tex"] is not None else upstream_image(a)[0]
         ref = ref.image if hasattr(ref, "image") else ref
         if ref is not None:
-            s = min(1.0, opts["max_tex"] / max(ref.size))
+            s = min(1.0, min(d["max_tex"], opts["max_tex"]) / max(ref.size))
             w, h = max(1, int(round(ref.size[0] * s))), max(1, int(round(ref.size[1] * s)))
             A = eval_socket(a, w, h)
             if A is not None:
@@ -611,7 +612,7 @@ def rebuild(mat, d, opts):
     bsdf.inputs["Base Color"].default_value = (*d["color"], 1.0)
     bsdf.inputs["Metallic"].default_value = min(1.0, max(0.0, d["metal"]))
     bsdf.inputs["Roughness"].default_value = min(1.0, max(0.0, d["rough"]))
-    max_tex = opts["max_tex"]
+    max_tex = min(d["max_tex"], opts["max_tex"])
 
     def tex_node(img, colorspace, scale=None):
         t = nt.nodes.new("ShaderNodeTexImage")
@@ -697,6 +698,10 @@ def rebuild(mat, d, opts):
     mat["rt_pbr"] = 1
     if d.get("decal"):
         mat["rt_decal"] = 1
+    if d.get("leaf"):
+        mat["rt_leaf"] = 1
+    elif "rt_leaf" in mat:
+        del mat["rt_leaf"]
     if d.get("backdrop"):
         mat["rt_backdrop"] = 1
     mat["rt_specular"] = d.get("specular", 1.0)
@@ -706,6 +711,27 @@ def rebuild(mat, d, opts):
 
 
 # ------------------------------------------------------------------ geometría
+
+def take_instances():
+    """Copias (plantas, césped): objetos con la propiedad rt_of = nombre de su molde, un objeto con rt_proto. De cada
+    copia sólo se guarda la matriz, y se borra: aplicarles los modificadores una a una llenaría la memoria. Devuelve
+    las líneas del .copias, en los ejes del motor, y los moldes."""
+    protos = [o for o in bpy.data.objects if "rt_proto" in o]
+    lines = ["# molde nombre (en escena_nombre.glb)", "# copia molde  matriz de 3x4, por filas"]
+    index = {}
+    for o in protos:
+        index[o["rt_proto"]] = len(index)
+        lines.append("molde " + o["rt_proto"])
+        o.hide_render = False
+    for o in [o for o in bpy.data.objects if "rt_of" in o]:
+        m = o.matrix_world
+        # Cambio de ejes a los dos lados: el molde también se exporta con la y hacia arriba.
+        rows = [m[0], m[2], [-v for v in m[1]]]
+        rows = [[r[0], r[2], -r[1], r[3]] for r in rows]
+        lines.append("copia %d " % index[o["rt_of"]] + " ".join("%.5g" % v for r in rows for v in r))
+        bpy.data.objects.remove(o)
+    return lines if protos else [], protos
+
 
 def realize_objects():
     """Aplica los modificadores (arrays, espejos, biseles) de todos los objetos visibles y quita
@@ -866,6 +892,9 @@ def lights_and_camera(objs, emissive):
         lines.append("emisor " + " ".join("%.5g" % x for x in v) + " # " + name)
 
     if "rt_ambient" in bpy.context.scene:
+        lo, hi = (list(bpy.context.scene["rt_room"][k:k + 3]) for k in (0, 3)) if "rt_room" in bpy.context.scene else (None, None)
+        if lo:  # la habitación: fuera de ella ilumina el cielo, y dentro, los paneles de las ventanas
+            lines.append("habitacion " + " ".join("%.5g" % x for x in (lo[0], lo[2], -hi[1], hi[0], hi[2], -lo[1])))
         lines.append("ambiente " + " ".join("%.5g" % x for x in bpy.context.scene["rt_ambient"]))
     for o in bpy.context.scene.objects:
         if o.type != "LIGHT" or not o.visible_get() or o.hide_render:
@@ -963,6 +992,10 @@ def mark_decals(objs, descs):
 def main():
     opts = parse_args()
     find_missing_images(opts["textures"])
+    # Grupos que no van al motor (el paisaje de fondo que usa Cycles: aquí el cielo es de verdad).
+    for o in [o for o in bpy.data.objects if o.get("rt_group") == "fondo"]:
+        bpy.data.objects.remove(o)
+    copies, protos = take_instances()
     objs = realize_objects()
     paso("modificadores aplicados: %d objetos" % len(objs))
     used = {}
@@ -1005,20 +1038,32 @@ def main():
     with open(lights_path, "w") as f:
         f.write("# emisor ax ay az bx by bz radio r g b dx dy dz foco (d = 0: emite en todas direcciones;\n"
                 "# foco = 1: una luz de Blender, sin malla; 2: además, no sale en los reflejos)\n"
-                "# sol dx dy dz r g b radio\n# ambiente r g b (los rebotes que el motor no traza)\n"
+                "# sol dx dy dz r g b radio\n# ambiente r g b (los rebotes que el motor no traza)\n# habitacion x0 y0 z0 x1 y1 z1 (fuera de esta caja hay cielo)\n"
                 "# camara px py pz dx dy dz fov_vertical\n" + "\n".join(lines) + "\n")
     paso("%d luces -> %s" % (len(lines) - 1, lights_path))
 
+    base = os.path.splitext(opts["out"])[0]
+    if copies:
+        with open(base + ".copias", "w") as f:
+            f.write("\n".join(copies) + "\n")
+    moulds = {o.name for o in protos}
+    export([o for o in objs if o.name not in moulds], opts["out"])
+    for o in protos:
+        export([o], "%s_%s.glb" % (base, o["rt_proto"]))
+    paso("%d moldes, %d copias" % (len(protos), len([l for l in copies if l.startswith("copia ")])))
+
+
+def export(objs, path):
     bpy.ops.object.select_all(action="DESELECT")
     for o in objs:
         o.select_set(True)
     bpy.ops.export_scene.gltf(
-        filepath=opts["out"], export_format="GLB", use_selection=True, export_apply=True,
+        filepath=path, export_format="GLB", use_selection=True, export_apply=True,
         export_yup=True, export_texcoords=True, export_normals=True, export_tangents=False,
         export_materials="EXPORT", export_image_format="AUTO", export_cameras=False,
         export_lights=False, export_extras=True, export_animations=False, export_skins=False,
         export_morph=False)
-    paso("escrito " + opts["out"])
+    paso("escrito " + path)
 
 
 main()
