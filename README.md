@@ -668,6 +668,10 @@ Sin (izquierda) y con (derecha) iluminación global:
   - Base plana (la altura a la que el vapor condensa), con jirones de Perlin en vez de bultos; y
     la altura de la cima según la fuerza de la corriente que sube, de nubes bajas a torres.
   - Los pliegues reciben menos luz del cielo: se marca el relieve también en la parte iluminada.
+  - La base se sombrea aparte: gris donde la nube es gruesa, clara hacia los bordes y con
+    ondulaciones blandas de un ruido que no se repite. Con los pliegues salían manchas, y vista de
+    refilón se notaba que la textura 3D se repite cada 890 m; por eso el relieve mediano mezcla
+    dos lecturas giradas, con periodos que no encajan.
   - Un velo muy tenue de cirros a 8 km.
   - Luz: pasos de 10 a 40 m dentro de la nube (y cuatro veces más largos por el aire vacío) y, cada
     dos, 7 hacia el sol sumando cuánta nube hay por medio (se sombrea a sí misma: base gris, cima
