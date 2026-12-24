@@ -13,11 +13,13 @@
 
 struct Emitter {
     vec4 a;     // un extremo del eje, w = radio
-    vec4 b;     // el otro, w = 1: panel, sólo emite hacia dir
+    vec4 b;     // el otro, w = 0: tubo, 1: panel que sólo emite hacia dir (sin malla), 2: bombilla sin malla
     vec4 color; // radiancia, w = 2 · radio · largo · luminancia (cuánta luz da en total)
     vec4 dir;   // w = (largo / 2)^2
 };
 layout(std430, set = 0, binding = 12) readonly buffer Emitters { Emitter emitters[]; };
+
+bool isPanel(Emitter e) { return abs(e.b.w - 1.0) < 0.5; }
 
 const float PI = 3.14159265;
 const float kMirrorRoughness = 0.08; // por debajo, espejo: un rayo ve las luces mejor que la fórmula
@@ -66,20 +68,29 @@ Surface surfaceAt(Hit h, vec3 rd, float coneWidth) {
         s.emitter = m.flags.x > 0.5;
         s.glass = m.emission.w > 0.5;
         float coneTerm = ti.lodBase + log2(max(coneWidth, 1e-7) / h.scale) - log2(max(abs(dot(ng, rd)), 0.05));
+        Footprint foot = footprintOf(rd, ng, h.tangent, ti.lodBase, max(coneWidth, 1e-7), h.scale);
         vec3 uv1 = vec3(h.uv, 1.0);
         vec2 uv = vec2(dot(m.baseU.xyz, uv1), dot(m.baseV.xyz, uv1));
         // La rugosidad y la emisión usan las mismas UV que el color.
-        if (m.kdLayer.w >= 0.0) base *= sampleTexture(m.kdLayer.w, uv, coneTerm, m.baseU, m.baseV).rgb;
+        if (m.kdLayer.w >= 0.0) base *= sampleGrazing(m.kdLayer.w, uv, foot, m.baseU, m.baseV).rgb;
         if (m.pbr.z >= 0.0) {
-            vec3 t = sampleTexture(m.pbr.z, uv, coneTerm, m.baseU, m.baseV).rgb;
+            vec3 t = sampleGrazing(m.pbr.z, uv, foot, m.baseU, m.baseV).rgb;
             s.rough *= t.g;
             metal *= t.b;
         }
-        if (m.pbr.w >= 0.0) s.emission *= sampleTexture(m.pbr.w, uv, coneTerm, m.baseU, m.baseV).rgb;
+        if (m.pbr.w >= 0.0) s.emission *= sampleGrazing(m.pbr.w, uv, foot, m.baseU, m.baseV).rgb;
         if (m.params.y >= 0.0 && F.lightInfo.y != 0) {
             vec3 n;
             if (normalFromMap(m, uv1, coneTerm, ng, h.tangent, n) && dot(n, rd) < -0.02) s.n = n;
         }
+    }
+    // Lo que haya pintado encima (el rayo acaba de atravesarlo).
+    for (int i = 0; i < decalCount; ++i) {
+        float gap = (h.t - decalT[i]) * abs(dot(ng, rd));
+        if (gap < -0.01 || gap > 0.06) continue;
+        base = mix(base, decals[i].rgb, decals[i].a);
+        metal *= 1.0 - decals[i].a;
+        specular = mix(specular, 0.1, decals[i].a);
     }
     s.rough = clamp(s.rough, 0.0, 1.0);
     s.diffuse = base * (1.0 - metal);
@@ -108,7 +119,7 @@ float tubeDiffuse(Emitter e, vec3 p, vec3 n) {
     float na = dot(n, a), nb = dot(n, b);
     if (na <= 0.0 && nb <= 0.0) return 0.0;
     float side = 1.0;
-    if (e.b.w > 0.5) {
+    if (isPanel(e)) {
         side = dot(normalize(a + b), -e.dir.xyz);
         if (side <= 0.0) return 0.0;
     }
@@ -131,9 +142,9 @@ float tubeDiffuse(Emitter e, vec3 p, vec3 n) {
 // propia superficie; los paneles (que no son una malla) se muestrean también a lo ancho.
 bool emitterVisible(Emitter e, vec3 p, float k, float across) {
     vec3 x = mix(e.a.xyz, e.b.xyz, k);
-    if (e.b.w > 0.5) x += e.a.w * (2.0 * across - 1.0) * normalize(cross(e.b.xyz - e.a.xyz, e.dir.xyz));
+    if (isPanel(e)) x += e.a.w * (2.0 * across - 1.0) * normalize(cross(e.b.xyz - e.a.xyz, e.dir.xyz));
     vec3 L = x - p;
-    float d = length(L), tMax = d - (e.b.w > 0.5 ? 0.02 : 1.8 * e.a.w);
+    float d = length(L), tMax = d - (isPanel(e) ? 0.02 : 1.8 * e.a.w);
     return tMax <= kEps || !inShadow(p, L / d, tMax);
 }
 
@@ -148,7 +159,7 @@ vec3 directDiffuse(vec3 p, vec3 n, inout uint seed) {
         vec3 a = emitters[i].a.xyz - p, b = emitters[i].b.xyz - p, m = 0.5 * (a + b);
         float c = max(dot(n, a), dot(n, b)); // el extremo que más asoma: si asoma algo, cuenta
         if (c <= 0.0) continue;
-        if (emitters[i].b.w > 0.5 && dot(m, emitters[i].dir.xyz) >= 0.0) continue; // un panel, de espaldas
+        if (isPanel(emitters[i]) && dot(m, emitters[i].dir.xyz) >= 0.0) continue; // un panel, de espaldas
         float d2 = dot(m, m) + emitters[i].dir.w;
         float w = emitters[i].color.w * c / (d2 * sqrt(d2));
         sum += w;
@@ -180,7 +191,7 @@ float ggxAlong(float z) { return (atan(z) + z / (1.0 + z * z)) / PI; }
 float tubeCoverage(Emitter e, vec3 p, vec3 r, vec3 u, vec3 v, vec2 sigma, float rnd, out float k) {
     k = 0.5;
     vec3 a = e.a.xyz - p, b = e.b.xyz - p;
-    float side = e.b.w > 0.5 ? -dot(normalize(a + b), e.dir.xyz) : 1.0; // un panel, visto de canto, es más estrecho
+    float side = isPanel(e) ? -dot(normalize(a + b), e.dir.xyz) : 1.0; // un panel, visto de canto, es más estrecho
     if (side <= 0.0) return 0.0;
     float za = dot(a, r), zb = dot(b, r), ka = 0.0, kb = 1.0;
     const float zMin = 0.05;
@@ -225,20 +236,44 @@ vec3 roughHighlights(Surface s, vec3 rd, inout uint seed) {
     return emitterVisible(e, s.p, ky, 0.5) ? e.color.rgb * (sum / luma(e.color.rgb)) : vec3(0);
 }
 
+// Las luces que no son una malla (las de Blender: paneles y focos), vistas en un espejo. Un rayo no
+// choca con ellas, y sin su reflejo la pintura del coche se quedaba apagada.
+vec3 lampsSeen(vec3 ro, vec3 rd, float tMax) {
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < int(F.skyInfo.y); ++i) {
+        Emitter e = emitters[i];
+        if (e.b.w < 0.5) continue;
+        vec3 c = 0.5 * (e.a.xyz + e.b.xyz);
+        if (isPanel(e)) {
+            float dn = dot(rd, e.dir.xyz);
+            if (dn >= -1e-4) continue;
+            float t = dot(c - ro, e.dir.xyz) / dn;
+            if (t <= kEps || t >= tMax) continue;
+            vec3 q = ro + rd * t - c, u = 0.5 * (e.b.xyz - e.a.xyz), v = normalize(cross(u, e.dir.xyz));
+            if (abs(dot(q, u)) <= dot(u, u) && abs(dot(q, v)) <= e.a.w) sum += e.color.rgb;
+        } else {
+            float t = dot(c - ro, rd);
+            if (t > kEps && t < tMax && length(ro + rd * t - c) < e.a.w) sum += e.color.rgb;
+        }
+    }
+    return sum;
+}
+
 // ---------------------------------------------------------------- rayos secundarios
 
 // Lo que se ve por un rayo de luz indirecta o de reflejo, sin más rebotes. seeLights: si choca
 // con una luz, contarla (en un espejo) o no (si ya la contó una fórmula). Atraviesa el cristal.
 vec3 secondaryLight(vec3 ro, vec3 rd, float coneWidth, bool seeLights, inout uint seed) {
     Hit g = intersectMasked(ro, rd, 0.0, kMaskNoGlass);
-    if (g.kind == -3) return vec3(0);
+    vec3 lamps = seeLights ? lampsSeen(ro, rd, g.kind == -3 ? INF : g.t) : vec3(0);
+    if (g.kind == -3) return lamps;
     Surface s = surfaceAt(g, rd, coneWidth + F.p0.z * g.t);
-    if (s.emitter) return seeLights ? s.emission : vec3(0);
+    if (s.emitter) return seeLights ? s.emission + lamps : vec3(0);
     // Un rayo entre miles que choca con un faro no debe encender un píxel suelto.
     vec3 e = seeLights ? s.emission : min(s.emission, vec3(2.0));
     // De segunda mano, un metal rugoso se ve como si fuera mate.
     vec3 albedo = s.diffuse + s.f0 * s.rough;
-    return e + albedo * (directDiffuse(s.p, s.n, seed) + kBounceAmbient);
+    return lamps + e + albedo * (directDiffuse(s.p, s.n, seed) + kBounceAmbient);
 }
 
 // La historia de este punto en el fotograma anterior: luz difusa (gi) y reflejo (a), del píxel
@@ -283,6 +318,7 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
     for (int step = 0; step < kInteriorBounces + 6; ++step) {
         Hit h = intersectMasked(ro, rd, 0.0, bounce == 0 ? 0xFFu : kMaskNoGlass);
         if (step == 0) primary = h;
+        if (bounce > 0) result += T * lampsSeen(ro, rd, h.kind == -3 ? INF : h.t);
         if (h.kind == -3) break; // fuera del edificio, negro
         coneWidth += F.p0.z * h.t;
         Surface s = surfaceAt(h, rd, coneWidth);

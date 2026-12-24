@@ -120,7 +120,7 @@ int App::runBenchmark() {
                 saveImagePpm(vk, bloom.output(), cfg.benchDir + "/" + v.name + "_dlss.ppm");
             // Imagen de referencia: nativo, último fotograma (t y número de fotograma fijos).
             if (m == AaMode::Native && !cfg.benchDir.empty() &&
-                !saveImagePpm(vk, renderer.color(), cfg.benchDir + "/" + v.name + ".ppm"))
+                !saveImagePpm(vk, bloom.output(), cfg.benchDir + "/" + v.name + ".ppm"))
                 std::fprintf(stderr, "Aviso: no se pudo guardar %s/%s.ppm\n", cfg.benchDir.c_str(), v.name);
         }
     }

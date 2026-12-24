@@ -42,6 +42,7 @@ public:
         float roughness = 1.0f, metallic = 0.0f, specular = 1.0f;
         std::vector<uint8_t> roughTextureData;    // PNG: G = rugosidad, B = metal (multiplican)
         std::vector<uint8_t> emissiveTextureData; // PNG: multiplica a emission
+        bool decal = false;                       // calcomanía: tinta sobre otra superficie
         bool alphaTest = false;                   // recortado por el alfa de la textura de color
     };
 

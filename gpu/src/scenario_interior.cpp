@@ -38,14 +38,15 @@ bool SceneLights::load(const std::string& path, std::string& error) {
         if (!(in >> kind)) continue;
         if (kind == "emisor" && emitters.size() < size_t(kMaxEmitters)) {
             Vec3 a, b, c, d;
-            float r;
+            float r, lamp = 0;
             if (!(in >> a.x >> a.y >> a.z >> b.x >> b.y >> b.z >> r >> c.x >> c.y >> c.z >> d.x >> d.y >> d.z)) {
                 error = "Línea mal formada en " + path + ": " + line;
                 return false;
             }
+            in >> lamp; // (los ficheros antiguos no lo traen)
             EmitterGPU e;
             put(e.a, a, r);
-            put(e.b, b, dot(d, d) > 0 ? 1.0f : 0.0f);
+            put(e.b, b, dot(d, d) > 0 ? 1.0f : lamp > 0 ? 2.0f : 0.0f);
             const float len = length(b - a);
             put(e.color, c, 2.0f * r * len * dot(c, Vec3(0.2126f, 0.7152f, 0.0722f)));
             put(e.dir, d, 0.25f * len * len);

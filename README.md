@@ -304,7 +304,7 @@ gpu/shaders/cloud_noise.comp  ruido 3D del que salen sus formas
 gpu/shaders/cloud_map.comp    dónde hay nubes y cuánto crecen
 gpu/shaders/sea_sky.comp      el reflejo medio del cielo en el mar lejano
 gpu/shaders/ocean_waves.comp  el oleaje fino, por FFT
-gpu/shaders/bloom.comp        el resplandor de las luces
+gpu/shaders/bloom.comp        el resplandor de las luces y la curva de color (tonemap.glsl)
 gpu/shaders/common.glsl, textures.glsl   mar, tablero y texturas (traducidos de la versión CPU)
 ```
 
@@ -566,10 +566,22 @@ de verdad; una bombilla, uno muy corto; un panel, uno que sólo emite hacia un l
 - *Recorte por alfa* (grafitis, rejillas): esos triángulos van en un BLAS no opaco y el shader
   decide en cada impacto, también en las sombras.
 
-Tiempos (`--bench --vista garaje`, 1080p DLSS Performance, RTX 3060 Laptop): 6,9–7,7 ms de GPU por
-fotograma, y ~15–17 ms en nativo. Repartir el reflejo rugoso entre dos fotogramas ahorró ~1 ms, y
-elegir luz con el peso barato, otro tanto. Frente al render de Cycles desde la misma cámara
-(48 muestras, 24 s) el suelo sale algo más oscuro y la lámpara naranja, más amarilla.
+**Comparado con Cycles.** Para afinarlo se renderizaron las mismas vistas en Blender (64 muestras, unos
+30 s cada una) y se fue igualando lo que no coincidía:
+
+- *La curva de color* es la de Blender (Filmic, contraste alto), medida renderizando una rampa
+  (`tonemap.glsl`). La ACES de los otros escenarios levantaba los negros y teñía las luces de cian.
+- *Las luces sin malla* (el panel de 3×3 m y el foco) se ven en los espejos (`lampsSeen`): sin su reflejo
+  la pintura del coche parecía plástico gris.
+- *Grafitis*: tinta más o menos transparente mezclada con la pared que hay detrás. El rayo los atraviesa y
+  los apunta por el camino; recortados al 50 % salían a mordiscos.
+- *Suelo*: filtro anisótropo (de refilón se veía borroso), y la rugosidad horneada como emisión: el
+  horneado "ROUGHNESS" de Cycles la mezcla con la del difuso y se queda corto.
+
+Quedan diferencias: los asientos rojos no se ven tras el cristal, algunas pegatinas tienen un borde claro
+y la lámpara naranja es más plana.
+
+Tiempo (`--bench`, 1080p DLSS Performance, RTX 3060 Laptop): unos 8,5 ms de GPU por fotograma.
 
 ### Óptica: cristales de cuarzo y burbujas de jabón
 
@@ -836,12 +848,13 @@ Una bombilla es cientos de veces más brillante que lo que ilumina, y la pantall
 "blanco": pintada de blanco parece una pelota. Lo que la hace verse encendida es la luz que se
 derrama alrededor, dispersada en la lente o en el ojo (`gpu/shaders/bloom.comp`):
 
-- El raytracer da a las bombillas una intensidad alta y guarda aparte la luz que pasa del blanco (las
-  luces, el sol, la luna en el agua), antes de la curva de color. Una pared blanca al sol no cuenta.
-- Esa luz se reduce a la mitad seis veces y se vuelve a sumar de menor a mayor, cada nivel con algo
-  menos de peso: un núcleo intenso pegado a la luz y una cola larga y tenue.
-- Se mezcla con el fotograma anterior para que las luces pequeñas y lejanas no parpadeen, y se suma a
-  la imagen final como luz (deshaciendo antes la curva), a la resolución de salida.
+- Las bombillas tienen una intensidad alta, y **toda la cadena trabaja con luz (HDR)**: el raytracer,
+  DLSS (con su modo HDR) y el TAA. La curva de color se aplica al final. Antes iba al principio, y las
+  luces más finas que un píxel (los LED de un faro, un tubo reflejado en una carrocería) se promediaban
+  ya recortadas al blanco: salían grises.
+- Lo que brilla de verdad (luces, el sol, la luna en el agua; no una pared blanca al sol) se reduce a la
+  mitad ocho veces y se vuelve a sumar de menor a mayor, cada nivel con algo menos de peso: un núcleo
+  intenso pegado a la luz y una cola larga y tenue.
 - Se probó una estrella de difracción y se quitó: parecía un filtro de cámara.
 
 Las farolas tienen dos brazos con una tira de LED cada uno. Coste: 0,2–0,3 ms.
@@ -1008,7 +1021,7 @@ dependencias (cada uno usa sólo lo de los anteriores):
 | `gi.glsl` | un rebote difuso con acumulación temporal |
 | `path.glsl` | el camino de un píxel: rebotes, cristal, refracción, burbujas |
 | `interior.glsl` | interiores: luces de área, materiales físicos y su `tracePath()` |
-| `post.glsl` | exposición, visión nocturna y tonemap |
+| `post.glsl` | exposición y visión nocturna (la curva de color va al final, en `bloom.comp`) |
 
 Se compila dos veces: al aire libre y, con `RT_INTERIOR`, para interiores; ahí `interior.glsl`
 sustituye al cielo, el valle, ReSTIR, los materiales, la GI y el camino. Así ninguno paga lo del otro.

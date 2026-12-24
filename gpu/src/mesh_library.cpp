@@ -15,6 +15,8 @@ void MeshLibrary::init(VkContext& ctx) {
     sci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
     sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
     sci.maxLod = VK_LOD_CLAMP_NONE;
+    sci.anisotropyEnable = VK_TRUE; // sólo cuenta con textureGrad (sampleGrazing en el shader)
+    sci.maxAnisotropy = 8.0f;
     VK_CHECK(vkCreateSampler(vk->device, &sci, nullptr, &sampler));
     addTexture(RgbaImage{1, 1, {255, 255, 255, 255}}, true);
     upload(); // buffers vacíos: el set ya es válido aunque no haya ninguna malla
@@ -160,7 +162,7 @@ int MeshLibrary::add(const Mesh& mesh, std::string& error) {
                                             nu[0], nu[1], nu[2], 0,
                                             nu[3], nu[4], nu[5], 0,
                                             m.roughness, m.metallic, float(rough), float(emissive),
-                                            emitter ? 1.0f : 0.0f, m.alphaTest ? 1.0f : 0.0f, m.specular, 0};
+                                            emitter ? 1.0f : 0.0f, m.alphaTest ? 1.0f : 0.0f, m.specular, m.decal ? 1.0f : 0.0f};
         allMaterials.insert(allMaterials.end(), mat, mat + kMaterialFloats);
     }
     // Por esquina: normal y UV. Por triángulo: material, y cuánto mide su textura respecto a

@@ -7,8 +7,6 @@ layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D outColor;
 layout(set = 0, binding = 2, r32f) uniform writeonly image2D outDepth;
 layout(set = 0, binding = 3, rg16f) uniform writeonly image2D outMotion;
 
-layout(set = 0, binding = 24, rgba16f) uniform writeonly image2D outGlow; // la luz que pasa del blanco (bloom.comp)
-
 // Datos de cada instancia (el índice es el "custom index" de la instancia en el TLAS).
 struct Obj {
     vec4 albedoRefl;  // rgb + reflectividad
@@ -38,7 +36,7 @@ struct Material {
     vec4 normalU, normalV; // UV del mapa de normales (cada textura se repite a su manera)
     // Sólo en las escenas de interior (rt/interior.glsl):
     vec4 pbr;   // x = rugosidad, y = metal, z = textura de los dos (G, B) o -1, w = de emisión o -1
-    vec4 flags; // x = es un emisor de la lista de luces, y = recortado por alfa, z = brillo (1 = el 4 % normal)
+    vec4 flags; // x = es un emisor de la lista de luces, y = recortado por alfa, z = brillo (1 = el 4 % normal), w = calcomanía
 };
 layout(std430, set = 0, binding = 9) readonly buffer Materials { Material materials[]; };
 layout(set = 0, binding = 10) uniform sampler2D textures[256]; // kMaxTextures: color (sRGB) y datos

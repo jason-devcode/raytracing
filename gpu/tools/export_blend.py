@@ -172,6 +172,16 @@ def base_image(sock, depth=0):
     return base_image(nxt[0], depth + 1) if nxt else None
 
 
+def value_adjust(sock, depth=0):
+    """Cuánto oscurecen los nodos Hue/Saturation/Value que hay de camino a la textura."""
+    if depth > 12 or not sock.is_linked:
+        return 1.0
+    n = sock.links[0].from_node
+    k = n.inputs["Value"].default_value if n.type == "HUE_SAT" and not n.inputs["Value"].is_linked else 1.0
+    nxt = [i for i in n.inputs if i.name in ("Color", "Input")]
+    return k * (value_adjust(nxt[0], depth + 1) if nxt else 1.0)
+
+
 def color_estimate(sock, depth=0):
     """Color medio aproximado de una red de mezclas."""
     if not sock.is_linked:
@@ -288,6 +298,14 @@ def describe(mat, opts):
         if pr and pr[0].inputs["Alpha"].is_linked:
             n = pr[0]  # calco con alfa: se trata como un Principled normal
         else:
+            frosted = [p for p in parts if p.type == "BSDF_GLASS" and not p.inputs["Roughness"].is_linked
+                       and p.inputs["Roughness"].default_value > 0.3]
+            if frosted:
+                # Vidrio esmerilado: no se ve a través, difunde lo que tiene dentro (ver frosted_covers).
+                d["frosted"] = True
+                d["color"] = tuple(frosted[0].inputs["Color"].default_value[:3])
+                d["rough"] = 0.4
+                return d
             d["glass"] = True
             tint = [1.0, 1.0, 1.0]
             for p in parts:
@@ -335,7 +353,8 @@ def describe(mat, opts):
         img = base_image(bc)
         if img is not None:
             d["tex"] = img.image  # la imagen, no el nodo: los nodos se borran al reconstruir
-            d["color"] = group_tint(bc, img.image)
+            k = value_adjust(bc)
+            d["color"] = tuple(k * c for c in group_tint(bc, img.image))
             scale, coord = mapping_of(img)
             if coord in ("Object", "Generated"):
                 d["object_coords"] = (scale, img.projection)
@@ -636,6 +655,8 @@ def rebuild(mat, d, opts):
             nt.links.new(t.outputs["Color"], bsdf.inputs["Emission Color"])
     # Marca para el lector del motor: usar metal y rugosidad de verdad (ver Mesh::Material::pbr).
     mat["rt_pbr"] = 1
+    if d.get("decal"):
+        mat["rt_decal"] = 1
     mat["rt_specular"] = d.get("specular", 1.0)
     has_alpha = d["alpha"] is not None
     mat.blend_method = "CLIP" if has_alpha else "OPAQUE"
@@ -744,10 +765,23 @@ def bake_floor(objs, mat_name, res, cache):
     hidden = [o for o in sc.objects if o not in targets and not o.hide_render]
     for o in hidden:
         o.hide_render = True
+    # La rugosidad se hornea como si fuera luz (un shader de emisión con ese valor): el horneado
+    # "ROUGHNESS" de Cycles la mezcla con la del difuso y devuelve poco más de la mitad.
+    nt = mat.node_tree
+    out_node = [n for n in nt.nodes if n.type == "OUTPUT_MATERIAL" and n.is_active_output][0]
+    bsdf = surface_node(mat)
+    emit = nt.nodes.new("ShaderNodeEmission")
+    r = bsdf.inputs["Roughness"]
+    if r.is_linked:
+        nt.links.new(r.links[0].from_socket, emit.inputs["Color"])
+    else:
+        emit.inputs["Color"].default_value = (r.default_value,) * 3 + (1.0,)
     result = []
     for kind in ("color", "rugosidad"):
         tile.colorspace_settings.name = "sRGB" if kind == "color" else "Non-Color"
         full = np.ones((res, res, 4), np.float32)
+        if kind == "rugosidad":
+            nt.links.new(emit.outputs["Emission"], out_node.inputs["Surface"])
         for ty in range(tiles):
             for tx in range(tiles):
                 # La baldosa (tx, ty) ocupa todo [0, 1]; lo que cae fuera no se hornea.
@@ -758,7 +792,7 @@ def bake_floor(objs, mat_name, res, cache):
                 if kind == "color":
                     bpy.ops.object.bake(type="DIFFUSE", pass_filter={"COLOR"}, use_clear=True)
                 else:
-                    bpy.ops.object.bake(type="ROUGHNESS", use_clear=True)
+                    bpy.ops.object.bake(type="EMIT", use_clear=True)
                 full[ty * ts:(ty + 1) * ts, tx * ts:(tx + 1) * ts] = pixels(tile)
         img = bpy.data.images.new("rt_suelo_" + kind, res, res, alpha=False)
         img.colorspace_settings.name = tile.colorspace_settings.name
@@ -785,8 +819,8 @@ def lights_and_camera(objs, emissive):
     Los segmentos cortos miden pi*r/2: con esa longitud tapan lo mismo que una esfera."""
     lines = []
 
-    def emitter(name, a, b, r, rad, d=None):
-        v = yup(a) + yup(b) + [r] + list(rad) + (yup(d) if d else [0, 0, 0])
+    def emitter(name, a, b, r, rad, d=None, lamp=0):
+        v = yup(a) + yup(b) + [r] + list(rad) + (yup(d) if d else [0, 0, 0]) + [lamp]
         lines.append("emisor " + " ".join("%.5g" % x for x in v) + " # " + name)
 
     for o in bpy.context.scene.objects:
@@ -800,11 +834,11 @@ def lights_and_camera(objs, emissive):
             h = l.size_y * M.to_scale().y if l.shape in ("RECTANGLE", "ELLIPSE") else s
             half = R @ Vector((s / 2, 0, 0))
             # La potencia de Cycles repartida por el panel.
-            emitter(o.name, c - half, c + half, h / 2, col * l.energy / (4 * s * h), R @ Vector((0, 0, -1)))
+            emitter(o.name, c - half, c + half, h / 2, col * l.energy / (4 * s * h), R @ Vector((0, 0, -1)), lamp=1)
         elif l.type in ("POINT", "SPOT"):
             r = max(l.shadow_soft_size, 0.05)
             half = Vector((math.pi * r / 4, 0, 0))
-            emitter(o.name, c - half, c + half, r, col * l.energy / (4 * math.pi ** 2 * r * r))
+            emitter(o.name, c - half, c + half, r, col * l.energy / (4 * math.pi ** 2 * r * r), lamp=1)
     for o in objs:
         me, M = o.data, o.matrix_world
         for mi, slot in enumerate(o.material_slots):
@@ -846,6 +880,36 @@ def lights_and_camera(objs, emissive):
     return lines
 
 
+def frosted_covers(objs, descs):
+    """Las tapas esmeriladas de una lámpara brillan con la luz de dentro: pasa a ellas la emisión de la
+    bombilla de su mismo objeto, algo aclarada, y la bombilla (que ya no se ve) se apaga."""
+    for o in objs:
+        ds = [descs[s.material.name] for s in o.material_slots if s.material]
+        lit = [d for d in ds if max(d["emit"]) >= 1.0]
+        for d in ds:
+            if d.get("frosted") and lit:
+                e, m = lit[0]["emit"], max(lit[0]["emit"])
+                d["emit"] = tuple(c + 0.10 * m for c in e)
+                d["color"] = (0.0, 0.0, 0.0)
+                for x in lit:
+                    x["emit"] = (0.0, 0.0, 0.0)
+
+
+def mark_decals(objs, descs):
+    """Calcomanías: materiales con alfa que sólo están en mallas planas (un grafiti sobre la pared)."""
+    flat = {}
+    for o in objs:
+        co = np.array([list(o.matrix_world @ v.co) for v in o.data.vertices])
+        c = co - co.mean(axis=0)
+        n = np.linalg.eigh(c.T @ c)[1][:, 0]
+        thin = float(np.ptp(c @ n)) < 0.02
+        for s in o.material_slots:
+            if s.material:
+                flat[s.material.name] = flat.get(s.material.name, True) and thin
+    for name, d in descs.items():
+        d["decal"] = d["alpha"] is not None and flat.get(name, False)
+
+
 # ------------------------------------------------------------------ principal
 
 def main():
@@ -860,6 +924,8 @@ def main():
                 used[s.material.name] = s.material
     descs = {name: describe(m, opts) for name, m in used.items()}
 
+    frosted_covers(objs, descs)
+    mark_decals(objs, descs)
     paso("materiales analizados")
     if opts["floor"]:
         col, rough = bake_floor(objs, opts["floor"], opts["floor_res"],
@@ -878,7 +944,7 @@ def main():
             emissive[name] = d["emit"]
         print("material %-34s color=%s tex=%s metal=%.2f rough=%.2f%s%s%s%s" % (
             name, tuple(round(c, 3) for c in d["color"]), d["tex"].name if d["tex"] else "-",
-            d["metal"], d["rough"], " cristal" if d["glass"] else "", " alfa" if d["alpha"] is not None else "",
+            d["metal"], d["rough"], " cristal" if d["glass"] else "", " calcomanía" if d.get("decal") else " alfa" if d["alpha"] is not None else "",
             " emite=%s" % (tuple(round(c, 2) for c in d["emit"]),) if max(d["emit"]) > 0 else "",
             " coords-objeto" if d["object_coords"] else ""))
 
@@ -889,7 +955,8 @@ def main():
     lines = lights_and_camera(objs, emissive)
     lights_path = os.path.splitext(opts["out"])[0] + ".luces"
     with open(lights_path, "w") as f:
-        f.write("# emisor ax ay az bx by bz radio r g b dx dy dz (d = 0: emite en todas direcciones)\n"
+        f.write("# emisor ax ay az bx by bz radio r g b dx dy dz foco (d = 0: emite en todas direcciones;\n"
+                "# foco = 1: una luz de Blender, sin malla)\n"
                 "# camara px py pz dx dy dz fov_vertical\n" + "\n".join(lines) + "\n")
     paso("%d luces -> %s" % (len(lines) - 1, lights_path))
 

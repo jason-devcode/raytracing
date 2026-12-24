@@ -1,5 +1,5 @@
-// El resplandor de las luces (ver gpu/shaders/bloom.comp): extiende en un halo la luz que pasa del
-// blanco y la suma a la imagen final, a la resolución de salida.
+// El último paso de la imagen (gpu/shaders/bloom.comp): suma el resplandor de las luces y aplica la curva de
+// color. Todo lo anterior (raytracer, DLSS, TAA) trabaja con luz lineal sin recortar.
 #pragma once
 #include "compute_pipeline.h"
 #include "vk_context.h"
@@ -8,26 +8,23 @@ class BloomPass {
 public:
     bool init(VkContext& vk, std::string& error);
     void destroy();
-    // glow: la luz que se sale del blanco (GpuRenderer::glow()), a resolución de render. Llamar cuando
-    // cambie de tamaño.
-    void setInputs(const Image& glow, const Image& motion);
-    // scene: la imagen ya suavizada, en GENERAL. Devuelve la imagen con el resplandor (en GENERAL).
-    const Image& record(VkCommandBuffer cmd, int slot, const Image& scene, bool reset);
+    // scene: la imagen ya suavizada, en GENERAL. interior: qué curva de color usar. Devuelve la imagen
+    // final en sRGB (en GENERAL).
+    const Image& record(VkCommandBuffer cmd, int slot, const Image& scene, bool interior);
     const Image& output() const { return out; }
 
 private:
-    static constexpr int kLevels = 7; // el nivel 0 está a la mitad de resolución
-    VkDescriptorSet makeSet();
-    void write(VkDescriptorSet set, const Image& dst, const Image& a, const Image& b, const Image& c);
+    static constexpr int kLevels = 8; // el nivel 0, a la mitad de la resolución de salida
+    void resize(uint32_t w, uint32_t h);
+    void write(VkDescriptorSet set, const Image& dst, const Image& a, const Image& b);
 
     VkContext* vk = nullptr;
-    Image history[2], level[kLevels], out; // level[0] no se usa: es history[current]
-    int current = 0;
-    bool historyValid = false;
+    Image level[kLevels], out;
     VkSampler samp = VK_NULL_HANDLE;
     VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
     VkDescriptorPool pool = VK_NULL_HANDLE;
-    VkDescriptorSet first[2] = {}, second[2] = {}, downSet[kLevels] = {}, upSet[kLevels] = {};
-    VkDescriptorSet finalSet[VkContext::kFramesInFlight] = {}; // la escena puede cambiar de imagen cada fotograma
+    VkDescriptorSet downSet[kLevels] = {}, upSet[kLevels] = {}; // downSet[0] no se usa: es brightSet
+    // Los que leen la escena, que puede cambiar de imagen cada fotograma: uno por fotograma en vuelo.
+    VkDescriptorSet brightSet[VkContext::kFramesInFlight] = {}, finalSet[VkContext::kFramesInFlight] = {};
     ComputePipeline pipe;
 };

@@ -20,6 +20,26 @@ vec4 sampleTexture(float layer, vec2 uv, float coneTerm, vec4 tu, vec4 tv) {
     return textureLod(textures[nonuniformEXT(i)], uv, lod);
 }
 
+#ifdef RT_INTERIOR
+// Lo mismo, con filtro anisótropo. De refilón, la huella del píxel sobre un suelo es estrecha y muy larga;
+// con un solo nivel de mip hay que elegir el de su lado largo, y el suelo se ve borroso. Aquí se le dan a la
+// GPU los dos lados y ella toma varias muestras a lo largo.
+struct Footprint { vec2 across, along; }; // en UV de la malla
+Footprint footprintOf(vec3 rd, vec3 n, vec4 tangent, float lodBase, float cone, float scale) {
+    vec3 T = tangent.xyz - n * dot(n, tangent.xyz), flat_ = rd - n * dot(rd, n);
+    float c = max(abs(dot(rd, n)), 0.05), uvPerMeter = exp2(lodBase) / scale;
+    if (dot(T, T) < 1e-12 || dot(flat_, flat_) < 1e-6) return Footprint(vec2(cone * uvPerMeter, 0.0), vec2(0.0, cone * uvPerMeter));
+    T = normalize(T);
+    vec3 B = cross(n, T) * tangent.w, d = normalize(flat_), e = cross(n, d);
+    return Footprint(vec2(dot(e, T), dot(e, B)) * (cone * uvPerMeter), vec2(dot(d, T), dot(d, B)) * (cone * uvPerMeter / c));
+}
+vec4 sampleGrazing(float layer, vec2 uv, Footprint f, vec4 tu, vec4 tv) {
+    int i = int(layer);
+    mat2 m = mat2(tu.x, tv.x, tu.y, tv.y);
+    return textureGrad(textures[nonuniformEXT(i)], uv, m * f.across, m * f.along);
+}
+#endif
+
 // Mapa de normales: cada texel es una normal en el "espacio tangente" de la superficie
 // (x hacia donde crece u, y hacia donde crece v, z hacia fuera). Con la tangente T, la
 // bitangente B y la normal N se pasa al mundo: n = x·T + y·B + z·N. Devuelve false si la
@@ -45,6 +65,15 @@ bool normalFromMap(Material m, vec3 uv1, float coneTerm, vec3 N, vec4 tangent, o
 #ifdef RT_INTERIOR
 // Triángulos recortados por alfa (grafitis, rejillas): no son opacos para el hardware, que
 // pregunta al shader en cada uno. ¿Hay material en ese punto de la textura?
+//
+// Las calcomanías (grafitis, pintura en la pared) no son superficies sino tinta, más o menos
+// transparente: el rayo las atraviesa, se apuntan aquí y surfaceAt() las mezcla con el color de la pared
+// que hay justo detrás. Recortadas al 50 % salían a mordiscos.
+const int kMaxDecals = 4;
+vec4 decals[kMaxDecals]; // color y opacidad
+float decalT[kMaxDecals];
+int decalCount = 0;
+bool collectDecals = false;
 bool cutoutHit(rayQueryEXT q) {
     int tri = int(objs[rayQueryGetIntersectionInstanceCustomIndexEXT(q, false)].info.w) +
               rayQueryGetIntersectionPrimitiveIndexEXT(q, false);
@@ -56,6 +85,19 @@ bool cutoutHit(rayQueryEXT q) {
                         cornerUVs[3 * tri + 2] * bc.y, 1.0);
     vec2 uv = vec2(dot(m.baseU.xyz, uv1), dot(m.baseV.xyz, uv1));
     float cone = F.p0.z * rayQueryGetIntersectionTEXT(q, false);
-    return sampleTexture(m.kdLayer.w, uv, ti.lodBase + log2(max(cone, 1e-7)), m.baseU, m.baseV).a >= 0.5;
+    if (m.flags.w > 0.5) {
+        if (collectDecals && decalCount < kMaxDecals) {
+            vec4 ink = sampleTexture(m.kdLayer.w, uv, ti.lodBase + log2(max(cone, 1e-7)), m.baseU, m.baseV);
+            if (ink.a > 0.01) {
+                decals[decalCount] = vec4(ink.rgb * m.kdLayer.rgb, ink.a);
+                decalT[decalCount++] = rayQueryGetIntersectionTEXT(q, false);
+            }
+        }
+        return false;
+    }
+    // Casi sin reducir: en un nivel de mip pequeño el alfa se promedia, y una pieza hecha de trozos (los
+    // asientos del coche) desaparecía entera de lejos.
+    float lod = textureLodFor(ti.lodBase + log2(max(cone, 1e-7)), vec2(textureSize(textures[nonuniformEXT(int(m.kdLayer.w))], 0)), m.baseU, m.baseV);
+    return textureLod(textures[nonuniformEXT(int(m.kdLayer.w))], uv, min(lod, 1.0)).a >= 0.5;
 }
 #endif

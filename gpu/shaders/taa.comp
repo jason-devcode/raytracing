@@ -32,8 +32,12 @@ vec3 toYCoCg(vec3 c) {
 }
 vec3 fromYCoCg(vec3 c) { return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
 
-vec3 loadColor(ivec2 p) { return imageLoad(curColor, clamp(p, ivec2(0), P.size - 1)).rgb; }
-vec3 loadHistory(ivec2 p) { return imageLoad(historyIn, clamp(p, ivec2(0), P.size - 1)).rgb; }
+// Los colores son luz (sin límite por arriba). Para mezclarlos se comprimen a [0, 1): si no, un solo píxel de
+// una bombilla dominaría a todos sus vecinos y los bordes de las luces saldrían dentados.
+vec3 compress(vec3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }
+vec3 expand(vec3 c) { return c / max(1.0 - max(c.r, max(c.g, c.b)), 1e-2); }
+vec3 loadColor(ivec2 p) { return compress(imageLoad(curColor, clamp(p, ivec2(0), P.size - 1)).rgb); }
+vec3 loadHistory(ivec2 p) { return compress(imageLoad(historyIn, clamp(p, ivec2(0), P.size - 1)).rgb); }
 
 // Historial en una posición no entera, con un filtro Catmull-Rom (4x4 muestras). Uno
 // bilineal emborronaría la imagen un poco en cada fotograma, y eso se acumula.
@@ -58,7 +62,7 @@ void main() {
 
     vec3 cur = loadColor(pix);
     if (P.reset != 0) {
-        imageStore(historyOut, pix, vec4(cur, 1.0));
+        imageStore(historyOut, pix, vec4(expand(cur), 1.0));
         return;
     }
 
@@ -91,5 +95,5 @@ void main() {
         // 4) Mezcla: un poco del color nuevo y mucho del historial.
         result = fromYCoCg(mix(hist, toYCoCg(cur), P.blend));
     }
-    imageStore(historyOut, pix, vec4(max(result, vec3(0)), 1.0));
+    imageStore(historyOut, pix, vec4(expand(max(result, vec3(0))), 1.0));
 }

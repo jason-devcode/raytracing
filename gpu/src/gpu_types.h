@@ -42,7 +42,7 @@ struct LightGPU {
 // "struct Emitter" del shader: una luz de área con forma de cilindro (ver rt/interior.glsl).
 struct EmitterGPU {
     float a[4];     // un extremo del eje, w = radio
-    float b[4];     // el otro, w = 1 si sólo emite hacia dir
+    float b[4];     // el otro, w = 0 tubo (con malla), 1 panel que sólo emite hacia dir, 2 bombilla sin malla
     float color[4]; // rgb = radiancia, w = 2 · radio · largo · luminancia
     float dir[4];   // w = (largo / 2)^2
 };

@@ -82,6 +82,7 @@ Mesh::Material translateMaterial(const cgltf_material& m) {
     // Escenas exportadas con export_blend.py: todo lo que trae el material, sin traducir.
     if (m.extras.data && std::strstr(m.extras.data, "\"rt_pbr\"")) {
         out.pbr = true;
+        out.decal = std::strstr(m.extras.data, "\"rt_decal\"") != nullptr;
         if (const char* s = std::strstr(m.extras.data, "\"rt_specular\":")) out.specular = float(std::atof(s + 14));
         out.metallic = metallic;
         out.roughness = roughness;

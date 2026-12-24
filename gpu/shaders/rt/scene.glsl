@@ -31,6 +31,10 @@ Hit intersectMasked(vec3 ro, vec3 rd, float travelled, uint mask) {
 
     // Ray query: el hardware recorre el TLAS y los BLAS. Las cajas de las esferas son
     // "candidatas": el shader decide si de verdad hay impacto y en qué t.
+#ifdef RT_INTERIOR
+    collectDecals = true;
+    decalCount = 0;
+#endif
     rayQueryEXT q;
     rayQueryInitializeEXT(q, tlas, gl_RayFlagsNoneEXT, mask, ro, kEps, rd, tMax);
     float best = tMax;
@@ -46,6 +50,9 @@ Hit intersectMasked(vec3 ro, vec3 rd, float travelled, uint mask) {
         else if (cutoutHit(q)) rayQueryConfirmIntersectionEXT(q);
 #endif
     }
+#ifdef RT_INTERIOR
+    collectDecals = false;
+#endif
     bool object = rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
     float tObj = object ? rayQueryGetIntersectionTEXT(q, true) : INF;
     float tw;

@@ -42,10 +42,10 @@ std::vector<PlatformBox> platformStructures() {
                 B.push_back({Vec3(cx + ox, top + 1.31f, cz + oz), Vec3(0.09f, 1.31f, 0.09f), column, 0.05f});
     }
     // Caseta: x de -3.2 a 3.2, z de 4.2 a 7.6, abierta hacia -z (el centro).
-    B.push_back({Vec3(0.0f, top + 1.4f, 7.5f), Vec3(3.2f, 1.4f, 0.1f), plaster, 0.03f});  // fondo
-    B.push_back({Vec3(-3.1f, top + 1.4f, 5.9f), Vec3(0.1f, 1.4f, 1.7f), plaster, 0.03f}); // lados
-    B.push_back({Vec3(3.1f, top + 1.4f, 5.9f), Vec3(0.1f, 1.4f, 1.7f), plaster, 0.03f});
-    B.push_back({Vec3(0.0f, top + 2.9f, 5.9f), Vec3(3.4f, 0.1f, 1.9f), concrete, 0.03f}); // techo
+    B.push_back({Vec3(0.0f, top + 1.4f, 7.5f), Vec3(3.2f, 1.4f, 0.1f), plaster, 0.0f});  // fondo
+    B.push_back({Vec3(-3.1f, top + 1.4f, 5.9f), Vec3(0.1f, 1.4f, 1.7f), plaster, 0.0f}); // lados
+    B.push_back({Vec3(3.1f, top + 1.4f, 5.9f), Vec3(0.1f, 1.4f, 1.7f), plaster, 0.0f});
+    B.push_back({Vec3(0.0f, top + 2.9f, 5.9f), Vec3(3.4f, 0.1f, 1.9f), concrete, 0.0f}); // techo
     return B;
 }
 

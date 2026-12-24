@@ -97,15 +97,15 @@ bool DlssGpu::configure(uint32_t outW, uint32_t outH, DlssMode mode, std::string
     out = vk->createImage(outW, outH, VK_FORMAT_R16G16B16A16_SFLOAT,
                           VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
 
-    // Mismos flags que la versión CPU: motion vectors a resolución de render y sin jitter,
-    // color LDR (ya tonemapeado).
+    // Motion vectors a resolución de render y sin jitter. El color es luz (HDR): la curva de color se
+    // aplica después, en BloomPass.
     NVSDK_NGX_DLSS_Create_Params cp{};
     cp.Feature.InWidth = renderW;
     cp.Feature.InHeight = renderH;
     cp.Feature.InTargetWidth = outW;
     cp.Feature.InTargetHeight = outH;
     cp.Feature.InPerfQualityValue = toNgx(mode);
-    cp.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_MVLowRes;
+    cp.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_MVLowRes | NVSDK_NGX_DLSS_Feature_Flags_IsHDR;
     {
         const unsigned v = preset == DlssPreset::K   ? NVSDK_NGX_DLSS_Hint_Render_Preset_K
                            : preset == DlssPreset::M ? NVSDK_NGX_DLSS_Hint_Render_Preset_M
