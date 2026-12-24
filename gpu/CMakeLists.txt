@@ -25,6 +25,7 @@ endfunction()
 compile_shader(raytrace "de rayos")
 compile_shader(raytrace_interior "de rayos (interiores)" raytrace -DRT_INTERIOR)
 compile_shader(raytrace_city "de rayos (la ciudad)" raytrace -DRT_INTERIOR -DRT_CITY)
+compile_shader(pick "de señalar objetos" pick -DRT_INTERIOR -DRT_CITY)
 compile_shader(taa "de TAA")
 compile_shader(overlay "del panel")
 compile_shader(clouds "de las nubes")
@@ -42,57 +43,69 @@ find_package(PNG REQUIRED)
 find_package(JPEG REQUIRED)
 
 add_executable(raytracer_gpu
-  src/main.cpp
-  src/app.cpp
-  src/benchmark.cpp
-  src/hud.cpp
-  src/image_io.cpp
-  src/vk_context.cpp
-  src/accel.cpp
-  src/compute_pipeline.cpp
-  src/renderer.cpp
-  src/instance_builder.cpp
-  src/scenario_sea.cpp
-  src/scenario_valley.cpp
-  src/scenario_interior.cpp
-  src/scenario_pavilion.cpp
-  src/grass_field.cpp
-  src/foliage.cpp
-  src/mesh_builder.cpp
-  src/city_moulds.cpp
-  src/city_layout.cpp
-  src/city_stream.cpp
-  src/city_traffic.cpp
-  src/city_lights.cpp
-  src/scenario_city.cpp
-  src/mesh_library.cpp
-  src/sky_baker.cpp
-  src/atmosphere.cpp
-  src/ocean_waves.cpp
-  src/bloom.cpp
-  src/camera_pass.cpp
-  src/light_grid.cpp
-  src/dlss_gpu.cpp
-  src/taa.cpp
-  src/overlay.cpp
-  src/ui.cpp
-  src/panel.cpp
+  src/app/app.cpp
+  src/app/benchmark.cpp
+  src/app/hud.cpp
+  src/app/main.cpp
+  src/app/overlay.cpp
+  src/app/panel.cpp
+  src/app/ui.cpp
+  src/edit/scene_document.cpp
+  src/edit/scene_file.cpp
+  src/edit/scene_layer.cpp
+  src/edit/transform.cpp
+  src/scenes/common_meshes.cpp
+  src/scenes/grass_field.cpp
+  src/scenes/scenario.cpp
+  src/scenes/scenario_city.cpp
+  src/scenes/scenario_interior.cpp
+  src/scenes/scenario_pavilion.cpp
+  src/scenes/scenario_sea.cpp
+  src/scenes/scenario_valley.cpp
+  src/city/city_layout.cpp
+  src/city/city_lights.cpp
+  src/city/city_moulds.cpp
+  src/city/city_stream.cpp
+  src/city/city_traffic.cpp
+  src/render/atmosphere.cpp
+  src/render/bloom.cpp
+  src/render/camera_pass.cpp
+  src/render/culling.cpp
+  src/render/dlss_gpu.cpp
+  src/render/frame_uniform.cpp
+  src/render/instances.cpp
+  src/render/light_grid.cpp
+  src/render/ocean_waves.cpp
+  src/render/renderer.cpp
+  src/render/sky_baker.cpp
+  src/render/taa.cpp
+  src/assets/bc7.cpp
+  src/assets/foliage.cpp
+  src/assets/mesh_builder.cpp
+  src/assets/mesh_library.cpp
+  src/assets/opacity.cpp
+  src/assets/scene_loader.cpp
+  src/assets/tga.cpp
+  src/gpu/accel.cpp
+  src/gpu/compute_pipeline.cpp
+  src/gpu/image_io.cpp
+  src/gpu/vk_context.cpp
   ${CMAKE_SOURCE_DIR}/third_party/imgui/imgui.cpp
   ${CMAKE_SOURCE_DIR}/third_party/imgui/imgui_draw.cpp
   ${CMAKE_SOURCE_DIR}/third_party/imgui/imgui_tables.cpp
   ${CMAKE_SOURCE_DIR}/third_party/imgui/imgui_widgets.cpp
   ${CMAKE_SOURCE_DIR}/third_party/imgui/backends/imgui_impl_sdl2.cpp
   ${CMAKE_SOURCE_DIR}/third_party/imgui/backends/imgui_impl_vulkan.cpp
-  src/tga.cpp
-  src/bc7.cpp
-  src/opacity.cpp
   # El mundo (escena, cámara, olas, mallas) es el mismo que el de la versión CPU.
   ${CMAKE_SOURCE_DIR}/src/raytracer.cpp
   ${CMAKE_SOURCE_DIR}/src/mesh.cpp
   ${CMAKE_SOURCE_DIR}/src/mesh_gltf.cpp)
 add_dependencies(raytracer_gpu gpu_shaders)
 
-target_include_directories(raytracer_gpu PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/third_party/cgltf ${CMAKE_SOURCE_DIR}/third_party/imgui ${VULKAN_INCLUDE} ${DLSS_SDK_DIR}/include
+# Las carpetas de src/, de arriba abajo: cada una sólo usa las de debajo (app: ventana y panel; edit: la escena editable; scenes y city:
+# lo que hay en cada escenario; render: el fotograma; assets: mallas y texturas; gpu: Vulkan).
+set(RT_SOURCE_DIRS src/app src/edit src/scenes src/city src/render src/assets src/gpu)
+target_include_directories(raytracer_gpu PRIVATE ${RT_SOURCE_DIRS} ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/third_party/cgltf ${CMAKE_SOURCE_DIR}/third_party/imgui ${VULKAN_INCLUDE} ${DLSS_SDK_DIR}/include
                            ${SDL2_INCLUDE_DIRS})
 target_compile_definitions(raytracer_gpu PRIVATE RT_SHADER_DIR="${CMAKE_CURRENT_BINARY_DIR}"
                            RT_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets" DLSS_SNIPPET_DIR=L"${DLSS_SNIPPET_DIR}")
@@ -103,3 +116,11 @@ target_link_libraries(raytracer_gpu PRIVATE
 # NGX busca el "snippet" de DLSS junto al ejecutable.
 add_custom_command(TARGET raytracer_gpu POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy ${DLSS_SNIPPET} $<TARGET_FILE_DIR:raytracer_gpu>)
+
+# Pruebas de lo que no necesita la tarjeta (tests/tests.cpp).
+add_executable(gpu_tests tests/tests.cpp src/edit/transform.cpp src/edit/scene_document.cpp src/edit/scene_file.cpp src/render/culling.cpp
+  src/assets/bc7.cpp src/assets/opacity.cpp
+  ${CMAKE_SOURCE_DIR}/src/raytracer.cpp ${CMAKE_SOURCE_DIR}/src/mesh.cpp ${CMAKE_SOURCE_DIR}/src/mesh_gltf.cpp)
+target_include_directories(gpu_tests PRIVATE ${RT_SOURCE_DIRS} ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/third_party/cgltf)
+target_link_libraries(gpu_tests PRIVATE OpenMP::OpenMP_CXX)
+add_test(NAME gpu_tests COMMAND gpu_tests)

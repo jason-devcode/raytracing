@@ -51,5 +51,7 @@ endif()
 add_custom_command(TARGET raytracer POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy ${DLSS_SNIPPET} $<TARGET_FILE_DIR:raytracer>)
 
+enable_testing()
+
 # Versión 2: todo el render en la GPU (ver gpu/).
 add_subdirectory(gpu)

@@ -1,0 +1,42 @@
+#version 460
+// Qué objeto hay en un punto de la imagen: un solo rayo, desde la misma cámara que el fotograma. Lo pide el editor (edit/).
+#extension GL_EXT_ray_query : require
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_nonuniform_qualifier : require
+
+#include "common.glsl"
+#include "rt/bindings.glsl"
+#include "rt/camera.glsl"
+#include "rt/geometry.glsl"
+#include "rt/mesh_textures.glsl"
+
+layout(local_size_x = 1, local_size_y = 1) in;
+layout(push_constant) uniform Where { vec2 at; } P; // 0..1 desde la esquina de arriba a la izquierda
+layout(std430, set = 0, binding = 7) writeonly buffer Picked {
+    vec4 point; // dónde, y a qué distancia (-1: nada)
+    uint object; // su número en objs[]
+} result;
+
+void main() {
+    vec3 rd = rayDir(P.at * vec2(F.size.xy)), ro = F.camPos.xyz;
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q, tlas, gl_RayFlagsNoneEXT, 0xFFu, ro, kEps, rd, INF);
+    float best = INF;
+    while (rayQueryProceedEXT(q)) {
+        if (rayQueryGetIntersectionTypeEXT(q, false) == gl_RayQueryCandidateIntersectionAABBEXT) {
+            float t;
+            if (proceduralHit(q, t) && t < best) {
+                best = t;
+                rayQueryGenerateIntersectionEXT(q, t);
+            }
+        } else if (cutoutHit(q)) rayQueryConfirmIntersectionEXT(q);
+    }
+    if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
+        result.point = vec4(0.0, 0.0, 0.0, -1.0);
+        result.object = 0xFFFFFFFFu;
+        return;
+    }
+    float t = rayQueryGetIntersectionTEXT(q, true);
+    result.point = vec4(ro + rd * t, t);
+    result.object = rayQueryGetIntersectionInstanceCustomIndexEXT(q, true);
+}

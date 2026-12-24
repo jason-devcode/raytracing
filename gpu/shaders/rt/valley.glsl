@@ -10,7 +10,7 @@
 bool isValley() { return F.camRight.w > 0.5; } // también el parque: suelo de hierba y no mar
 bool isPark() { return F.camRight.w > 2.5; }
 
-// Escenario 3: el parque del pabellón. Llano, con los parterres que rodean el edificio algo más altos,
+// El parque del pabellón. Llano, con los parterres que rodean el edificio algo más altos,
 // colinas al fondo y una carretera que pasa por delante. Las mismas fórmulas que en
 // scenario_pavilion.cpp.
 const float kRoadHalf = 3.2, kPathX = -9.6, kPathHalf = 3.3;

@@ -279,32 +279,17 @@ ventana muestra los tiempos de la GPU (TLAS, rayos, DLSS) medidos con timestamp 
 Arquitectura (ver [Arquitectura del motor GPU](#arquitectura-del-motor-gpu) más abajo):
 
 ```
-gpu/src/main.cpp            arranque: App::init / run / destroy
-gpu/src/app.*               opciones (teclas y línea de órdenes) y bucle de fotogramas
-gpu/src/benchmark.cpp       --bench: vistas fijas, tiempos e imágenes de referencia
-gpu/src/hud.cpp             la lista de atajos (tecla H)
-gpu/src/ui.*, panel.cpp     el panel de controles (F1), con Dear ImGui (third_party/imgui)
-gpu/src/look.h              los retoques de luz e imagen del panel
-gpu/src/renderer.*          un fotograma: escenario -> instancias -> TLAS -> shader de rayos
-gpu/src/scenario*.{h,cpp}   lo que hay en cada escenario (el mar, el valle), tras una interfaz común
-gpu/src/grass_field.*       el pasto de cerca (valle y pabellón)
-gpu/src/foliage.*           árboles, arbustos, gramíneas y rocas hechos por código
-gpu/src/instance_builder.*  instancias del TLAS + datos de cada objeto para el shader
-gpu/src/mesh_library.*      mallas, BLAS, materiales y texturas en la GPU
-gpu/src/sky_baker.*         el cielo con nubes volumétricas, horneado poco a poco
-gpu/src/atmosphere.*        el color del cielo, del sol y de la luna a cada hora
-gpu/src/ocean_waves.*       el oleaje fino del mar (FFT)
-gpu/src/bloom.*             el resplandor de las luces
-gpu/src/light_grid.*        qué luces puntuales llegan a cada zona del suelo
-gpu/src/gpu_types.h         estructuras que comparten la CPU y el shader (byte a byte)
-gpu/src/compute_pipeline.*  cargar un .spv y crear su pipeline de cómputo
-gpu/src/vk_context.*        Vulkan: dispositivo con ray tracing, ventana y swapchain
-gpu/src/accel.*             estructuras de aceleración: BLAS y TLAS
-gpu/src/dlss_gpu.*, taa.*, overlay.*   DLSS, TAA y el panel, sobre imágenes de la GPU
-gpu/src/bc7.*               compresión de texturas, con caché en disco
-gpu/src/tga.*, image_io.*   texturas (.tga, PNG y JPG de los .glb) y capturas .ppm
+gpu/src/app/       la ventana: opciones, bucle de fotogramas, panel (F1), atajos (H) y benchmark
+gpu/src/edit/      la escena editable: documento con deshacer, archivo .escena y la capa que la dibuja
+gpu/src/scenes/    un archivo por escenario, tras una interfaz común (scenario.h), y su registro (scenario.cpp)
+gpu/src/city/      la ciudad: plano, moldes, streaming, tráfico y farolas
+gpu/src/render/    un fotograma: instancias, descarte, luces, cielo, mar, DLSS, TAA, cámara y resplandor
+gpu/src/assets/    mallas, texturas (BC7 con caché), plantas por código y la carga con barra de progreso
+gpu/src/gpu/       Vulkan: dispositivo, estructuras de aceleración, pipelines y descriptores
+gpu/tests/         pruebas de lo que no necesita la tarjeta (ctest --test-dir build)
 gpu/shaders/raytrace.comp   el raytracer: main() e includes de shaders/rt/
 gpu/shaders/rt/*.glsl       sus módulos (cámara, escena, valle, óptica, cielo, luces, ReSTIR, GI...)
+gpu/shaders/pick.comp       qué objeto hay en un punto de la imagen (un solo rayo)
 gpu/shaders/clouds.comp     horneado de las nubes
 gpu/shaders/cloud_noise.comp  ruido 3D del que salen sus formas
 gpu/shaders/cloud_map.comp    dónde hay nubes y cuánto crecen
@@ -677,11 +662,11 @@ trazar rayos, un modelo repetido cuesta casi lo mismo lejos que cerca, así que 
 
 | Vista (DLSS Performance, 1080p) | rayos | total |
 |---|---|---|
-| Paseo marítimo | 10,6 ms | 14,7 ms |
-| Calle de casas | 10,1 ms | 15,2 ms |
-| Barrio desde el aire | 13,6 ms | 19,4 ms |
-| Calle con coches de cerca | 13,8 ms | 18,3 ms |
-| Calle de noche | 19,0 ms | 23,2 ms |
+| Paseo marítimo | 10,4 ms | 13,9 ms |
+| Calle de casas | 10,6 ms | 14,2 ms |
+| Barrio desde el aire | 14,6 ms | 18,0 ms |
+| Calle con coches de cerca | 14,0 ms | 17,3 ms |
+| Calle de noche | 17,7 ms | 20,9 ms |
 
 La primera vez que se entra, el controlador tarda más de medio minuto en compilar el shader; el resultado se guarda en
 `~/.cache/raytracer-dlss` y las siguientes son unos 20 s de carga.
@@ -1084,36 +1069,68 @@ Cuesta menos de 0.5 ms a 1080p (`capturas/gpu_oclusion_ambiental.png`).
 El motor está repartido en piezas pequeñas con una responsabilidad cada una, para que se
 pueda añadir un escenario, un material o un efecto sin tocar el resto.
 
+Las carpetas de `gpu/src/` van por capas, y cada una sólo usa las de debajo: `app` → `edit` → `scenes`, `city` → `render` → `assets` → `gpu`.
+
 ### Un fotograma
 
 ```
-App::run (app.cpp)                  teclas, cámara -> FrameInput
-  GpuRenderer::record (renderer.cpp)
+App::run (app/app.cpp)              teclas, cámara -> FrameInput
+  GpuRenderer::record               (render/renderer.cpp)
     Scenario::build                 el escenario activo pone objetos y luces
-      InstanceBuilder::add          instancia del TLAS + objs[] del shader
-    lightgrid::write                qué luces tocan cada celda del suelo
-    SkyBaker::update / bakeRows     qué cielo se ve, y unas filas más del siguiente
+    SceneLayer::build               y encima, las entidades de la escena editable
+      InstanceBuilder               instancias del TLAS + objs[] del shader
+    writeLights                     qué luces tocan cada celda del suelo
+    fillFrameUniform                cámara, sol, cielo (render/frame_uniform.cpp)
     Tlas::build                     el TLAS del fotograma (los BLAS ya están hechos)
     raytrace.comp                   un hilo por píxel: color, profundidad, motion vectors
-  DLSS / TAA (dlss_gpu, taa)        suavizado y escalado
-  Overlay::present                  panel de atajos y a pantalla
+  DLSS / TAA                        suavizado y escalado
+  CameraPass, BloomPass             exposición, nitidez, resplandor y curva de color
+  Overlay::present                  panel y a pantalla
 ```
 
 ### Añadir un escenario
 
-1. Una clase que herede de `Scenario` (`scenario.h`) con su `build()`: añade objetos con
-   `InstanceBuilder::add(transformación, la del fotograma anterior, tipo, color, reflejo,
-   semilla, radio, material, malla)` y deja sus luces en `lights`. Si quiere otra distancia
-   de bruma, `fogDistance()`.
-2. Su `make…Scenario()` en `scenarios[]` de `GpuRenderer::init`.
-3. Si es un interior sin sol ni cielo, `interior()` devuelve `true` y se traza con la otra
-   variante del shader (`raytrace_interior`).
-4. Si cambia el suelo o el cielo, el shader lo sabe por `F.camRight.w` (el número de
-   escenario): `isValley()` en `shaders/rt/valley.glsl` es el ejemplo.
+1. Un archivo en `scenes/` con una clase que herede de `Scenario`. `info()` dice cómo es (nombre, programa de rayos, si tiene cielo, mar,
+   bruma...) y `build()` pone lo que hay en cada fotograma.
+2. Una línea en `makeScenarios()` (`scenes/scenario.cpp`). Con eso ya sale en Tab, en el panel, en `--escenario` y en el benchmark.
+3. Sólo si le hace falta: `load()` para sus modelos, `start()` para la cámara, `grade()` para su acabado, `panel()` para sus controles y
+   `describe()` para decir qué es cada objeto suyo.
 
-Los tipos de objeto y de material (`ObjKind`, `ObjMaterial` en `gpu_types.h`) son los que
-entiende el shader (`Obj.info.x` y `.z`); un material nuevo es un valor más ahí y su rama en
-`shadeSurface()` (`shaders/rt/materials.glsl`).
+Nadie más pregunta qué escenario está puesto. El shader sabe qué suelo y qué cielo poner por `F.camRight.w` (`ScenarioInfo::shader`).
+Los tipos de objeto y de material (`ObjKind`, `ObjMaterial` en `gpu_types.h`) son los que entiende el shader; un material nuevo es un
+valor más ahí y su rama en `shadeSurface()` (`shaders/rt/materials.glsl`).
+
+### Lo quieto y lo que se mueve
+
+- `InstanceBuilder::add` escribe un objeto entero en cada fotograma, con su sitio anterior: es para lo que se mueve.
+- `InstanceBatch` es un lote de objetos quietos. Se prepara una vez, sus datos se quedan en la tarjeta y en cada fotograma sólo se elige
+  cuáles entran. `cull()` (`render/culling.cpp`) mira 16 esferas a la vez con AVX-512 (u 8 con AVX2) y deja una máscara de bits por cada 64
+  objetos; el lote recorre los bits encendidos y copia sus instancias, de 64 bytes, directamente a la memoria de la tarjeta.
+
+En la ciudad cada manzana son tres lotes. Hay unos 100 000 objetos cargados y se eligen 34 000 en medio milisegundo.
+
+### Preparado para un editor de escenas (`edit/`)
+
+Todavía no hay editor, pero sí todo lo que necesita debajo:
+
+- *`SceneDocument`*: las entidades (mallas de la biblioteca, cajas, esferas, luces y grupos, con padres e hijos) y lo que se ha escondido del
+  escenario. Todo cambio pasa por él, así que se deshace y se rehace; arrastrar un control cuenta como un solo paso. No sabe nada de
+  Vulkan ni de la ventana.
+- *`scene_file`*: el archivo `.escena`, de texto. Lo que una versión no entiende lo conserva al guardar.
+- *`SceneLayer`*: dibuja el documento encima de cualquier escenario. Quieto no cuesta nada (es un lote); lo que se mueve lleva sus motion
+  vectors.
+- *`ObjectId`*: cada objeto sabe quién es. `pick.comp` lanza un rayo donde se pulsa y dice qué hay. Los de la ciudad, que genera sola, tienen un
+  número que sale de qué son y dónde están: vale de una sesión a otra, y por eso se puede esconder una palmera o convertir un coche
+  aparcado en una entidad (`SceneDocument::adopt`).
+- *`MeshLibrary::find`*: las mallas se piden por su nombre, como `ciudad/mercedes_a45` o `coche`.
+
+En el panel (F1 → Escena) hay lo mínimo para comprobarlo: con el botón derecho se señala un objeto, y se puede esconder, hacerlo editable,
+moverlo, duplicarlo, deshacer, guardar y abrir. También con `--escena archivo.escena`, y en el benchmark `--senalar x y` dice qué hay en ese
+punto (de 0 a 1).
+
+Lo que falta para un editor: tiradores para mover y girar con el ratón, resaltar lo señalado, y listas de entidades y de mallas. Límites
+conocidos: esconder una farola de la ciudad no apaga su luz; las luces añadidas a la ciudad sólo alumbran de noche; y una malla sólo está
+disponible mientras está cargado el escenario que la trae.
 
 ### El shader, por módulos
 
@@ -1149,7 +1166,37 @@ tamaño; antes eran capas de una sola imagen, reescaladas a la mayor.
 
 CMake recompila los shaders si cambia cualquier `.glsl`.
 
-### Refactorización y optimización (valle, DLSS Performance, RTX 3060 Laptop)
+### Rendimiento: qué se probó y qué dio
+
+Medido intercalando el programa de antes y el de después, con la tarjeta fría (en un portátil la temperatura mueve los tiempos hasta un
+15 %; el coste del DLSS, que es fijo, delata a qué frecuencia va). Ciudad, DLSS Performance a 1080p, tiempo real por fotograma:
+
+| Vista | antes | después | CPU de instancias |
+|---|---|---|---|
+| Calle de casas | 15,8 ms | 14,2 ms | 1,5 → 0,8 ms |
+| Barrio desde el aire | 20,5 ms | 18,0 ms | 1,6 → 0,8 ms |
+| Calle con coches de cerca | 19,4 ms | 17,3 ms | 1,3 → 0,7 ms |
+| Paseo marítimo | 15,6 ms | 13,9 ms | 1,4 → 0,6 ms |
+| Calle de noche | 23,2 ms | 20,9 ms | 2,1 → 0,7 ms |
+
+Lo que sirvió:
+
+- *Los datos del fotograma, en la memoria de la tarjeta* (`Memory::Shared`, con Resizable BAR): las instancias se leían por PCIe al construir el
+  TLAS, que baja de 2,3 a 0,8 ms.
+- *Lotes quietos y descarte con SIMD y máscaras de bits*: la mitad de CPU.
+- *Las farolas, repartidas una sola vez*: sólo se añaden los faros de los coches.
+- *Todo lo de un triángulo en un registro de 56 bytes*, en vez de en cuatro tablas: un rayo que rebota toca una o dos líneas de caché.
+- *Una pregunta al sol por píxel y no tres*, y lo que ya ha convergido se recalcula menos veces.
+
+Lo que no, y por qué:
+
+- *Micromapas de opacidad* (`VK_EXT_opacity_micromap`): 0 %. En las RTX 30 los emula el controlador; el hardware llega con las 40.
+- *Partir las hojas en trozos macizos y huecos*: 2 % a cambio de triplicar la geometría. Preguntar al shader no era lo caro; lo caro es
+  atravesar capas de hojas. Se queda la versión gratis: los triángulos enteros que están vacíos se tiran (`assets/opacity.h`).
+- *Unir la parte maciza y la recortada en una estructura*: 3 % más lento.
+- *TLAS optimizado para trazar* en vez de para construir: igual.
+
+#### La primera optimización (valle, DLSS Performance)
 
 | | Antes | Después |
 |---|---|---|
