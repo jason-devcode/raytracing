@@ -8,3 +8,6 @@ third_party/DLSS/
 # Salidas del modo --headless y logs de NGX
 *.ppm
 ngx_logs/
+
+# La escena del garaje: no es nuestra ni se redistribuye (ver el README para exportarla)
+assets/garaje/

@@ -185,7 +185,7 @@ void addCenterModel(const FrameInput& in, const SceneAssets& assets, InstanceBui
         meshTransform(mi, m);
         meshTransform(centerPose(cm.bmin, cm.bmax, in.prevScene.ocean.time, top), pm);
         out.add(m, pm, kKindMesh, Vec3(1, 1, 1), 0.25f, 0, mi.boundRadius, kMatMesh, &cm);
-        out.add(m, pm, kKindMesh, Vec3(1, 1, 1), 0.25f, 0, mi.boundRadius, kMatMesh, &cm, true); // sus cristales
+        out.add(m, pm, kKindMesh, Vec3(1, 1, 1), 0.25f, 0, mi.boundRadius, kMatMesh, &cm, MeshPart::Glass); // sus cristales
     } else if (in.scene.meshInst.mesh && assets.teapot) {
         MeshInstance mi = in.scene.meshInst, pmi = in.prevScene.meshInst.mesh ? in.prevScene.meshInst : mi;
         mi.pos = Vec3(0, top, 0);

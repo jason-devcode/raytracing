@@ -116,9 +116,12 @@ bool VkContext::init(const char* title, int width, int height, bool vsync, std::
     VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
     f12.bufferDeviceAddress = VK_TRUE; // las estructuras de aceleración se direccionan por puntero
     f12.timelineSemaphore = VK_TRUE;
+    f12.descriptorIndexing = VK_TRUE; // textures[]: elegir la textura con un número...
+    f12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE; // ... distinto en cada píxel
     f12.pNext = &asf;
     VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     f2.features.shaderInt64 = VK_TRUE;
+    f2.features.shaderSampledImageArrayDynamicIndexing = VK_TRUE;
     f2.pNext = &f12;
 
     float prio = 1.0f;

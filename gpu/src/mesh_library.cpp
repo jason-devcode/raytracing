@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <string_view>
 
 void MeshLibrary::init(VkContext& ctx) {
     vk = &ctx;
@@ -15,6 +16,7 @@ void MeshLibrary::init(VkContext& ctx) {
     sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
     sci.maxLod = VK_LOD_CLAMP_NONE;
     VK_CHECK(vkCreateSampler(vk->device, &sci, nullptr, &sampler));
+    addTexture(RgbaImage{1, 1, {255, 255, 255, 255}}, true);
     upload(); // buffers vacíos: el set ya es válido aunque no haya ninguna malla
 }
 
@@ -23,45 +25,50 @@ void MeshLibrary::destroy() {
     for (MeshGPU& g : meshes) {
         destroyAccel(*vk, g.blas);
         destroyAccel(*vk, g.glassBlas);
+        destroyAccel(*vk, g.cutoutBlas);
         vk->destroyBuffer(g.vertices);
         vk->destroyBuffer(g.indices);
         vk->destroyBuffer(g.glassIndices);
+        vk->destroyBuffer(g.cutoutIndices);
     }
     meshes.clear();
     for (Buffer* b : {&cornerNormalBuf, &cornerUVBuf, &triInfoBuf, &materialBuf, &cornerTangentBuf})
         vk->destroyBuffer(*b);
-    destroyTextureArray(colorTex);
-    destroyTextureArray(normalTex);
+    for (Texture& t : textures) {
+        vkDestroyImageView(vk->device, t.view, nullptr);
+        vkDestroyImage(vk->device, t.image, nullptr);
+        vkFreeMemory(vk->device, t.memory, nullptr);
+    }
+    textures.clear();
+    pngIndex.clear();
     vkDestroySampler(vk->device, sampler, nullptr);
     vk = nullptr;
 }
 
 void MeshLibrary::writeDescriptors(VkDescriptorSet set) const {
-    {
-        VkDescriptorBufferInfo bi[4] = {{cornerNormalBuf.buffer, 0, VK_WHOLE_SIZE},
-                                        {cornerUVBuf.buffer, 0, VK_WHOLE_SIZE},
-                                        {triInfoBuf.buffer, 0, VK_WHOLE_SIZE},
-                                        {materialBuf.buffer, 0, VK_WHOLE_SIZE}};
-        VkDescriptorBufferInfo ti{cornerTangentBuf.buffer, 0, VK_WHOLE_SIZE};
-        VkDescriptorImageInfo ii[2] = {{sampler, colorTex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-                                       {sampler, normalTex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
-        // Bindings 6..12: normales, UVs, info de triángulos, materiales, texturas de color,
-        // tangentes, mapas de normales.
-        VkWriteDescriptorSet wr[7]{};
-        for (int i = 0; i < 7; ++i) {
-            wr[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            wr[i].dstSet = set;
-            wr[i].dstBinding = uint32_t(6 + i);
-            wr[i].descriptorCount = 1;
-            const bool image = i == 4 || i == 6;
-            wr[i].descriptorType = image ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        }
-        for (int i = 0; i < 4; ++i) wr[i].pBufferInfo = &bi[i];
-        wr[4].pImageInfo = &ii[0];
-        wr[5].pBufferInfo = &ti;
-        wr[6].pImageInfo = &ii[1];
-        vkUpdateDescriptorSets(vk->device, 7, wr, 0, nullptr);
+    const VkDescriptorBufferInfo bi[5] = {{cornerNormalBuf.buffer, 0, VK_WHOLE_SIZE},
+                                          {cornerUVBuf.buffer, 0, VK_WHOLE_SIZE},
+                                          {triInfoBuf.buffer, 0, VK_WHOLE_SIZE},
+                                          {materialBuf.buffer, 0, VK_WHOLE_SIZE},
+                                          {cornerTangentBuf.buffer, 0, VK_WHOLE_SIZE}};
+    // Los huecos del array de texturas sin usar apuntan a la blanca.
+    std::vector<VkDescriptorImageInfo> ii(kMaxTextures);
+    for (uint32_t i = 0; i < kMaxTextures; ++i)
+        ii[i] = {sampler, textures[i < textures.size() ? i : 0].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkWriteDescriptorSet wr[6]{};
+    for (int i = 0; i < 6; ++i) {
+        wr[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        wr[i].dstSet = set;
+        wr[i].dstBinding = uint32_t(6 + i);
+        wr[i].descriptorCount = 1;
+        wr[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     }
+    for (int i = 0; i < 4; ++i) wr[i].pBufferInfo = &bi[i];
+    wr[4].descriptorCount = kMaxTextures;
+    wr[4].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    wr[4].pImageInfo = ii.data();
+    wr[5].pBufferInfo = &bi[4];
+    vkUpdateDescriptorSets(vk->device, 6, wr, 0, nullptr);
 }
 
 int MeshLibrary::add(const Mesh& mesh, std::string& error) {
@@ -69,17 +76,23 @@ int MeshLibrary::add(const Mesh& mesh, std::string& error) {
     MeshGPU g;
     // Posiciones e índices: sólo para construir el BLAS (el hardware los recorre solo).
     const auto& P = mesh.positions();
-    // Reordenar los triángulos: primero los opacos y al final los de cristal, con todos sus
-    // datos por esquina y por triángulo.
+    // Reordenar los triángulos: primero los opacos, luego los recortados por alfa y al final los
+    // de cristal, con todos sus datos por esquina y por triángulo.
     const auto& mats = mesh.materials();
-    auto isGlass = [&](int m) { return m >= 0 && mats[size_t(m)].transmission > 0.0f; };
+    auto part = [&](int m) {
+        if (m < 0) return 0;
+        const Mesh::Material& mt = mats[size_t(m)];
+        return mt.transmission > 0.0f ? 2 : mt.alphaTest ? 1 : 0;
+    };
     const auto& TM0 = mesh.triangleMaterials();
     std::vector<uint32_t> order;
-    for (int pass = 0; pass < 2; ++pass)
+    uint32_t partCount[3];
+    for (int p = 0; p < 3; ++p) {
+        const size_t before = order.size();
         for (uint32_t t = 0; t < TM0.size(); ++t)
-            if (isGlass(TM0[t]) == (pass == 1)) order.push_back(t);
-    uint32_t solidCount = 0;
-    while (solidCount < order.size() && !isGlass(TM0[order[solidCount]])) ++solidCount;
+            if (part(TM0[t]) == p) order.push_back(t);
+        partCount[p] = uint32_t(order.size() - before);
+    }
     std::vector<uint32_t> I(order.size() * 3);
     std::vector<Vec3> N(order.size() * 3);
     std::vector<float> UV(order.size() * 6), TG(order.size() * 12);
@@ -102,58 +115,52 @@ int MeshLibrary::add(const Mesh& mesh, std::string& error) {
         VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     g.vertices = vk->createBuffer(pos.size() * 4, asInput, false);
     vk->upload(g.vertices, pos.data(), pos.size() * 4);
-    const uint32_t glassCount = uint32_t(order.size()) - solidCount;
-    if (solidCount) {
-        g.indices = vk->createBuffer(size_t(solidCount) * 12, asInput, false);
-        vk->upload(g.indices, I.data(), size_t(solidCount) * 12);
-        g.blas = buildBlasTriangles(*vk, g.vertices, uint32_t(P.size()), g.indices, solidCount);
-    }
-    if (glassCount) {
-        g.glassIndices = vk->createBuffer(size_t(glassCount) * 12, asInput, false);
-        vk->upload(g.glassIndices, I.data() + size_t(solidCount) * 3, size_t(glassCount) * 12);
-        g.glassBlas = buildBlasTriangles(*vk, g.vertices, uint32_t(P.size()), g.glassIndices, glassCount);
+    uint32_t partFirst = 0;
+    Buffer* indexBufs[3] = {&g.indices, &g.cutoutIndices, &g.glassIndices};
+    AccelStruct* blases[3] = {&g.blas, &g.cutoutBlas, &g.glassBlas};
+    for (int p = 0; p < 3; ++p) {
+        if (partCount[p]) {
+            *indexBufs[p] = vk->createBuffer(size_t(partCount[p]) * 12, asInput, false);
+            vk->upload(*indexBufs[p], I.data() + size_t(partFirst) * 3, size_t(partCount[p]) * 12);
+            *blases[p] = buildBlasTriangles(*vk, g.vertices, uint32_t(P.size()), *indexBufs[p], partCount[p], p != 1);
+        }
+        partFirst += partCount[p];
     }
     g.bmin = mesh.boundsMin();
     g.bmax = mesh.boundsMax();
     g.firstTriangle = uint32_t(allTriMat.size());
-    g.firstGlassTriangle = g.firstTriangle + solidCount;
+    g.firstCutoutTriangle = g.firstTriangle + partCount[0];
+    g.firstGlassTriangle = g.firstCutoutTriangle + partCount[1];
 
-    // Materiales: sus texturas pasan a ser capas del array de texturas.
+    // Materiales: sus texturas pasan a ser números en el array de texturas.
     const int firstMat = int(allMaterials.size() / kMaterialFloats);
     for (const Mesh::Material& m : mesh.materials()) {
-        float layer = -1.0f;
-        if (!m.texture.empty() || !m.textureData.empty()) {
+        int color = -1;
+        if (!m.textureData.empty()) {
+            color = addPng(m.textureData, true, m.name, error);
+        } else if (!m.texture.empty()) {
             RgbaImage img;
             std::string e;
-            const bool ok = m.textureData.empty() ? loadTga(m.texture, img, e)
-                                                  : decodePng(m.textureData.data(), m.textureData.size(), img, e);
-            if (ok) {
-                layer = float(textures.size());
-                textures.push_back(std::move(img));
-            } else {
-                error += m.name + ": " + e + "\n"; // sin textura: se queda con su color difuso
-            }
+            if (loadTga(m.texture, img, e)) color = addTexture(img, true);
+            else error += m.name + ": " + e + "\n"; // sin textura: se queda con su color difuso
         }
-        float normalLayer = -1.0f;
-        if (!m.normalTextureData.empty() && m.normalScale != 0.0f) {
-            RgbaImage img;
-            std::string e;
-            if (decodePng(m.normalTextureData.data(), m.normalTextureData.size(), img, e)) {
-                normalLayer = float(normalMaps.size());
-                normalMaps.push_back(std::move(img));
-            } else {
-                error += m.name + " (normales): " + e + "\n";
-            }
-        }
+        const int normalMap = m.normalScale != 0.0f ? addPng(m.normalTextureData, false, m.name + " (normales)", error) : -1;
+        const int rough = addPng(m.roughTextureData, false, m.name + " (rugosidad)", error);
+        const int emissive = addPng(m.emissiveTextureData, true, m.name + " (emisión)", error);
+        // Emisor: ilumina como luz de área (está en la lista de emisores de la escena), así que
+        // los rayos de luz indirecta no lo cuentan otra vez. Mismo criterio que export_blend.py.
+        const bool emitter = m.pbr && emissive < 0 && std::max({m.emission.x, m.emission.y, m.emission.z}) >= 1.0f;
         const float* bu = m.baseUV;
         const float* nu = m.normalUV;
-        const float mat[kMaterialFloats] = {m.kd.x, m.kd.y, m.kd.z, layer,
-                                            m.reflectivity, normalLayer, m.normalScale, m.clearcoat ? 1.0f : 0.0f,
+        const float mat[kMaterialFloats] = {m.kd.x, m.kd.y, m.kd.z, float(color),
+                                            m.reflectivity, float(normalMap), m.normalScale, m.clearcoat ? 1.0f : 0.0f,
                                             m.emission.x, m.emission.y, m.emission.z, m.transmission > 0 ? 1.0f : 0.0f,
                                             bu[0], bu[1], bu[2], 0,
                                             bu[3], bu[4], bu[5], 0,
                                             nu[0], nu[1], nu[2], 0,
-                                            nu[3], nu[4], nu[5], 0};
+                                            nu[3], nu[4], nu[5], 0,
+                                            m.roughness, m.metallic, float(rough), float(emissive),
+                                            emitter ? 1.0f : 0.0f, m.alphaTest ? 1.0f : 0.0f, m.specular, 0};
         allMaterials.insert(allMaterials.end(), mat, mat + kMaterialFloats);
     }
     // Por esquina: normal y UV. Por triángulo: material, y cuánto mide su textura respecto a
@@ -197,115 +204,41 @@ void MeshLibrary::upload() {
     make(triInfoBuf, tri.data(), tri.size() * 4);
     make(materialBuf, allMaterials.data(), allMaterials.size() * 4);
     make(cornerTangentBuf, allTangents.data(), allTangents.size() * 4);
-    uploadTextureArray(textures, true, colorTex);
-    uploadTextureArray(normalMaps, false, normalTex);
 }
 
-// sRGB <-> lineal, para hacer las medias de los mips en el espacio correcto (si se promedian
-// los valores sRGB tal cual, los mips salen más oscuros de lo que deberían).
-static float srgbToLinear(uint8_t c) {
-    float x = c / 255.0f;
-    return x <= 0.04045f ? x / 12.92f : std::pow((x + 0.055f) / 1.055f, 2.4f);
-}
-static uint8_t linearToSrgb(float x) {
-    x = std::clamp(x, 0.0f, 1.0f);
-    float y = x <= 0.0031308f ? x * 12.92f : 1.055f * std::pow(x, 1.0f / 2.4f) - 0.055f;
-    return uint8_t(std::lround(y * 255.0f));
-}
-
-// Todas las texturas en una sola imagen con varias capas (un "array de texturas"): así el
-// shader elige la textura con un número, sin tener que cambiar de descriptor. Todas las capas
-// tienen que medir lo mismo, así que las más pequeñas se reescalan a la mayor. Cada capa lleva
-// su cadena de mipmaps, calculada aquí en la CPU.
-void MeshLibrary::destroyTextureArray(TexArray& t) {
-    if (t.view) vkDestroyImageView(vk->device, t.view, nullptr);
-    if (t.image) vkDestroyImage(vk->device, t.image, nullptr);
-    if (t.memory) vkFreeMemory(vk->device, t.memory, nullptr);
-    t = TexArray{};
-}
-
-void MeshLibrary::uploadTextureArray(const std::vector<RgbaImage>& textures, bool srgb, TexArray& out) {
-    destroyTextureArray(out);
-    // Sin texturas, una capa de 1x1: blanca (color) o "normal sin tocar" (0.5, 0.5, 1).
-    const float empty[4] = {srgb ? 1.0f : 0.5f, srgb ? 1.0f : 0.5f, 1.0f, 1.0f};
-
-    uint32_t W = 1, H = 1;
-    for (const RgbaImage& t : textures) {
-        W = std::max(W, t.width);
-        H = std::max(H, t.height);
+int MeshLibrary::addPng(const std::vector<uint8_t>& png, bool srgb, const std::string& what, std::string& error) {
+    if (png.empty()) return -1;
+    const size_t hash = std::hash<std::string_view>{}({reinterpret_cast<const char*>(png.data()), png.size()});
+    const auto key = std::make_pair(hash, srgb);
+    if (auto it = pngIndex.find(key); it != pngIndex.end()) return it->second;
+    RgbaImage img;
+    std::string e;
+    if (!decodePng(png.data(), png.size(), img, e)) {
+        error += what + ": " + e + "\n";
+        return -1;
     }
-    const uint32_t layers = std::max<uint32_t>(1, uint32_t(textures.size()));
+    return pngIndex[key] = addTexture(img, srgb);
+}
+
+// Cada textura es una imagen aparte, con su tamaño. (Antes iban todas como capas de una sola
+// imagen, reescaladas a la mayor: con un suelo de 4096x4096 habrían ocupado varios GB.) El
+// shader las ve como un array de descriptores y elige con un número.
+int MeshLibrary::addTexture(const RgbaImage& img, bool srgb) {
+    if (textures.size() >= kMaxTextures) return 0; // no cabe: blanca
+    const uint32_t W = img.width, H = img.height;
     uint32_t mips = 1;
     while ((std::max(W, H) >> mips) > 0) ++mips;
 
-    std::vector<uint8_t> data;
-    std::vector<VkBufferImageCopy> regions;
-    for (uint32_t l = 0; l < layers; ++l) {
-        // Nivel 0, en lineal (si no hay texturas, una capa blanca de 1x1).
-        std::vector<float> lin(size_t(W) * H * 4);
-        for (size_t i = 0; i < size_t(W) * H; ++i)
-            for (int c = 0; c < 4; ++c) lin[4 * i + c] = empty[c];
-        if (l < textures.size()) {
-            // Reescalar a W x H con interpolación bilineal, repitiendo la textura en los bordes
-            // (casi todas se usan en mosaico).
-            const RgbaImage& t = textures[l];
-            auto texel = [&](int x, int y, int c) {
-                x = ((x % int(t.width)) + int(t.width)) % int(t.width);
-                y = ((y % int(t.height)) + int(t.height)) % int(t.height);
-                uint8_t v = t.pixels[4 * (size_t(y) * t.width + size_t(x)) + size_t(c)];
-                return (srgb && c < 3) ? srgbToLinear(v) : v / 255.0f;
-            };
-            for (uint32_t y = 0; y < H; ++y)
-                for (uint32_t x = 0; x < W; ++x) {
-                    const float fx = (x + 0.5f) * float(t.width) / float(W) - 0.5f;
-                    const float fy = (y + 0.5f) * float(t.height) / float(H) - 0.5f;
-                    const int x0 = int(std::floor(fx)), y0 = int(std::floor(fy));
-                    const float ax = fx - float(x0), ay = fy - float(y0);
-                    float* q = &lin[4 * (size_t(y) * W + x)];
-                    for (int c = 0; c < 4; ++c)
-                        q[c] = (texel(x0, y0, c) * (1 - ax) + texel(x0 + 1, y0, c) * ax) * (1 - ay) +
-                               (texel(x0, y0 + 1, c) * (1 - ax) + texel(x0 + 1, y0 + 1, c) * ax) * ay;
-                }
-        }
-        uint32_t w = W, h = H;
-        for (uint32_t m = 0; m < mips; ++m) {
-            VkBufferImageCopy r{};
-            r.bufferOffset = data.size();
-            r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, m, l, 1};
-            r.imageExtent = {w, h, 1};
-            regions.push_back(r);
-            for (size_t i = 0; i < size_t(w) * h; ++i) {
-                for (int c = 0; c < 3; ++c)
-                    data.push_back(srgb ? linearToSrgb(lin[4 * i + c])
-                                        : uint8_t(std::lround(std::clamp(lin[4 * i + c], 0.0f, 1.0f) * 255.0f)));
-                data.push_back(uint8_t(std::lround(std::clamp(lin[4 * i + 3], 0.0f, 1.0f) * 255.0f)));
-            }
-            // Siguiente nivel: media de cada bloque de 2x2.
-            const uint32_t nw = std::max(1u, w / 2), nh = std::max(1u, h / 2);
-            std::vector<float> next(size_t(nw) * nh * 4, 0.0f);
-            for (uint32_t y = 0; y < nh; ++y)
-                for (uint32_t x = 0; x < nw; ++x)
-                    for (uint32_t dy = 0; dy < 2; ++dy)
-                        for (uint32_t dx = 0; dx < 2; ++dx) {
-                            const uint32_t sx = std::min(w - 1, 2 * x + dx), sy = std::min(h - 1, 2 * y + dy);
-                            for (int c = 0; c < 4; ++c)
-                                next[4 * (size_t(y) * nw + x) + c] += 0.25f * lin[4 * (size_t(sy) * w + sx) + c];
-                        }
-            lin.swap(next);
-            w = nw;
-            h = nh;
-        }
-    }
-
+    Texture out;
     VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ci.imageType = VK_IMAGE_TYPE_2D;
     ci.format = srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
     ci.extent = {W, H, 1};
     ci.mipLevels = mips;
-    ci.arrayLayers = layers;
+    ci.arrayLayers = 1;
     ci.samples = VK_SAMPLE_COUNT_1_BIT;
     ci.tiling = VK_IMAGE_TILING_OPTIMAL;
-    ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     VK_CHECK(vkCreateImage(vk->device, &ci, nullptr, &out.image));
     VkMemoryRequirements req;
     vkGetImageMemoryRequirements(vk->device, out.image, &req);
@@ -316,32 +249,55 @@ void MeshLibrary::uploadTextureArray(const std::vector<RgbaImage>& textures, boo
     VK_CHECK(vkBindImageMemory(vk->device, out.image, out.memory, 0));
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image = out.image;
-    vi.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+    vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
     vi.format = ci.format;
-    vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, mips, 0, layers};
+    vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, mips, 0, 1};
     VK_CHECK(vkCreateImageView(vk->device, &vi, nullptr, &out.view));
 
-    // Copiar desde un buffer intermedio visible por la CPU.
-    Buffer staging = vk->createBuffer(data.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
-    std::memcpy(staging.mapped, data.data(), data.size());
+    // Nivel 0 desde un buffer visible por la CPU; cada nivel siguiente, reduciendo el anterior a
+    // la mitad en la GPU (que en las texturas sRGB promedia en lineal, como debe ser).
+    Buffer staging = vk->createBuffer(img.pixels.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
+    std::memcpy(staging.mapped, img.pixels.data(), img.pixels.size());
     VkCommandBuffer cmd = vk->beginOneShot();
-    VkImageMemoryBarrier ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-    ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    ib.image = out.image;
-    ib.subresourceRange = vi.subresourceRange;
-    ib.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    ib.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    ib.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
-                         nullptr, 1, &ib);
-    vkCmdCopyBufferToImage(cmd, staging.buffer, out.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                           uint32_t(regions.size()), regions.data());
-    ib.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    ib.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    ib.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    ib.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0,
-                         nullptr, 1, &ib);
+    auto barrier = [&](uint32_t mip, uint32_t count, VkImageLayout from, VkImageLayout to, VkAccessFlags src,
+                       VkAccessFlags dst) {
+        VkImageMemoryBarrier ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        ib.image = out.image;
+        ib.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, mip, count, 0, 1};
+        ib.oldLayout = from;
+        ib.newLayout = to;
+        ib.srcAccessMask = src;
+        ib.dstAccessMask = dst;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr,
+                             0, nullptr, 1, &ib);
+    };
+    barrier(0, mips, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
+    VkBufferImageCopy r{};
+    r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    r.imageExtent = {W, H, 1};
+    vkCmdCopyBufferToImage(cmd, staging.buffer, out.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
+    auto extent = [&](uint32_t m) {
+        return VkOffset3D{int32_t(std::max(1u, W >> m)), int32_t(std::max(1u, H >> m)), 1};
+    };
+    for (uint32_t m = 1; m < mips; ++m) {
+        barrier(m - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+        VkImageBlit b{};
+        b.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, m - 1, 0, 1};
+        b.srcOffsets[1] = extent(m - 1);
+        b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, m, 0, 1};
+        b.dstOffsets[1] = extent(m);
+        vkCmdBlitImage(cmd, out.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, out.image,
+                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_LINEAR);
+    }
+    if (mips > 1)
+        barrier(0, mips - 1, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT);
+    barrier(mips - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
     vk->endOneShot(cmd);
     vk->destroyBuffer(staging);
+    textures.push_back(out);
+    return int(textures.size()) - 1;
 }

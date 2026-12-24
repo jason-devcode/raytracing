@@ -32,18 +32,6 @@ const float kRestirMaxM = 20.0;
 const int kRestirNeighbors = 2;
 const float kRestirRadius = 4.0;
 
-// Píxel (continuo) donde se veía este punto en el fotograma anterior.
-bool previousPixel(Hit h, out vec2 prevPx) {
-    vec3 prevWorld = h.pos;
-    if (h.kind >= 0) { // objeto que se mueve: el mismo punto con la transformación anterior
-        Obj o = objs[h.obj];
-        vec4 op = vec4(h.objPos, 1.0);
-        prevWorld = vec3(dot(o.prev0, op), dot(o.prev1, op), dot(o.prev2, op));
-    }
-    return projectDir(prevWorld - F.prevPos.xyz, F.prevFwd.xyz, F.prevRight.xyz, F.prevUp.xyz, F.prevPos.w,
-                      F.prevFwd.w, prevPx);
-}
-
 // reuse = false (reflejos): sólo el paso 1 y el rayo, sin reuso ni reservorio guardado; salt
 // distingue los números al azar de cada rebote.
 void restirLights(Hit h, vec3 p, vec3 rd, float weight, ivec2 pix, bool reuse, uint salt, inout vec3 diffuse,

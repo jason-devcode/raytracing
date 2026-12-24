@@ -12,11 +12,13 @@ struct FlyCamera {
     Vec3 pos{7.0f, 2.2f, 0.0f};
     float yaw = 3.14159265f; // mirando hacia -x, al centro de la plaza
     float pitch = -0.2f;
+    float fov = 50.0f; // campo de visión vertical, en grados
+    float minY = 1.0f; // no meterse bajo las olas
 
     Vec3 forward() const {
         return {std::cos(pitch) * std::cos(yaw), std::sin(pitch), std::cos(pitch) * std::sin(yaw)};
     }
-    Camera toCamera(float aspect) const { return Camera::lookAt(pos, pos + forward(), 50.0f, aspect); }
+    Camera toCamera(float aspect) const { return Camera::lookAt(pos, pos + forward(), fov, aspect); }
 
     // Mueve la cámara según las teclas pulsadas ahora mismo. dt en segundos.
     void update(const Uint8* keys, float dt) {
@@ -32,7 +34,7 @@ struct FlyCamera {
         if (keys[SDL_SCANCODE_E]) move += Vec3(0, 1, 0);
         if (keys[SDL_SCANCODE_Q]) move += Vec3(0, -1, 0);
         if (length(move) > 0) pos += normalize(move) * (speed * dt);
-        pos.y = std::clamp(pos.y, 1.0f, 60.0f); // no meterse bajo las olas
+        pos.y = std::clamp(pos.y, minY, 60.0f);
 
         const float turn = 1.8f * dt; // radianes por segundo con las flechas
         if (keys[SDL_SCANCODE_LEFT]) yaw -= turn;
@@ -45,6 +47,11 @@ struct FlyCamera {
         yaw += dx * 0.0035f;
         pitch -= dy * 0.0035f;
         clampPitch();
+    }
+    void zoom(float steps) { fov = std::clamp(fov * std::pow(0.9f, steps), 8.0f, 90.0f); }
+    void lookToward(const Vec3& d) {
+        yaw = std::atan2(d.z, d.x);
+        pitch = std::asin(std::clamp(d.y / length(d), -1.0f, 1.0f));
     }
     void clampPitch() { pitch = std::clamp(pitch, -1.45f, 1.45f); }
 };

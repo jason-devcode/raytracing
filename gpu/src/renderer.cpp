@@ -38,14 +38,14 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER};
     for (uint32_t i = 0; i < kBindings; ++i) {
         b[i].binding = i;
         b[i].descriptorType = types[i];
-        b[i].descriptorCount = 1;
+        b[i].descriptorCount = i == 10 ? kMaxTextures : 1; // 10: todas las texturas de las mallas
         b[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
     }
     VkDescriptorSetLayoutCreateInfo lci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
@@ -57,7 +57,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
                                      {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 12},
                                      {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 32},
                                      {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4},
-                                     {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 8}};
+                                     {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, (kMaxTextures + 2) * VkContext::kFramesInFlight}};
     VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pci.maxSets = VkContext::kFramesInFlight;
     pci.poolSizeCount = 5;
@@ -67,6 +67,9 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
 
     // Pipeline de cómputo con el shader compilado a SPIR-V.
     if (!pipe.create(vk->device, "raytrace", setLayout, 0, error)) return false;
+
+    if (!interiorPipe.create(vk->device, "raytrace_interior", setLayout, 0, error)) return false;
+    emitterBuf = vk->createBuffer(sizeof(EmitterGPU) * kMaxEmitters, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
 
     // Recursos por fotograma en vuelo: el TLAS y los buffers del fotograma N no se pueden
     // tocar mientras la GPU aún está trazando el N-1.
@@ -117,6 +120,10 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
         lw.dstBinding = 16;
         lw.pBufferInfo = &gi;
         vkUpdateDescriptorSets(vk->device, 1, &lw, 0, nullptr);
+        VkDescriptorBufferInfo ei{emitterBuf.buffer, 0, VK_WHOLE_SIZE};
+        lw.dstBinding = 12;
+        lw.pBufferInfo = &ei;
+        vkUpdateDescriptorSets(vk->device, 1, &lw, 0, nullptr);
     }
     createImages();
     // Cronómetros de la GPU: 4 marcas por fotograma en vuelo.
@@ -134,6 +141,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
     createProceduralMeshes();
     scenarios[0] = makeSeaScenario();
     scenarios[1] = makeValleyScenario();
+    scenarios[2] = makeInteriorScenario();
     return true;
 }
 
@@ -151,6 +159,13 @@ void GpuRenderer::setMesh(const Mesh& mesh) {
 bool GpuRenderer::setCenterModel(const Mesh& mesh, std::string& error) {
     centerMesh = addMesh(mesh, error);
     return centerMesh >= 0;
+}
+
+bool GpuRenderer::setInterior(const Mesh& mesh, const std::vector<EmitterGPU>& emitters, std::string& error) {
+    interiorMesh = addMesh(mesh, error); // espera a que la GPU esté libre
+    emitterCount = int(std::min<size_t>(emitters.size(), size_t(kMaxEmitters)));
+    std::memcpy(emitterBuf.mapped, emitters.data(), size_t(emitterCount) * sizeof(EmitterGPU));
+    return interiorMesh >= 0;
 }
 
 void GpuRenderer::createProceduralMeshes() {
@@ -309,8 +324,9 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     assets.center = meshLib.get(centerMesh);
     for (int i = 0; i < 3; ++i) assets.grass[i] = meshLib.get(grassMesh[i]);
     assets.crystal = meshLib.get(crystalMesh);
+    assets.interior = meshLib.get(interiorMesh);
     InstanceBuilder builder(instances, static_cast<ObjGPU*>(s.objs.mapped), sphereBlas, boxBlas);
-    Scenario& scenario = *scenarios[std::clamp(in.scenario, 0, 1)];
+    Scenario& scenario = *scenarios[std::clamp(in.scenario, 0, 2)];
     scenario.build(in, assets, builder, lights);
     lastInstances = instances.size();
 
@@ -351,8 +367,9 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
                                 VK_ACCESS_SHADER_WRITE_BIT);
 
     // 6) Un hilo por píxel, en grupos de 8x8.
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe.pipeline);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe.layout, 0, 1, &s.set, 0, nullptr);
+    const ComputePipeline& rays = scenario.interior() ? interiorPipe : pipe;
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, rays.pipeline);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, rays.layout, 0, 1, &s.set, 0, nullptr);
     vkCmdDispatch(cmd, (renderW + 7) / 8, (renderH + 7) / 8, 1);
     vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, queries, uint32_t(slotIndex * 4 + 2));
 }
@@ -361,6 +378,7 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
 // Parámetros del fotograma (el uniform "Frame" del shader) y el horneado del cielo.
 void GpuRenderer::fillFrameUniform(VkCommandBuffer cmd, const FrameInput& in, Slot& s) {
     FrameUBO u{};
+    const Scenario& scenario = *scenarios[std::clamp(in.scenario, 0, 2)];
     const Camera &c = in.camera, &p = in.prevCamera;
     put(u.camPos, c.pos, c.tanHalfFovY);
     put(u.camFwd, c.forward, c.aspect);
@@ -376,7 +394,8 @@ void GpuRenderer::fillFrameUniform(VkCommandBuffer cmd, const FrameInput& in, Sl
     // de él (como a mediodía), y el interior de la caseta, abierta al norte, queda a la sombra.
     const Vec3 sunDir = normalize(Vec3(0.45f, 1.2f, 0.55f));
     put(u.sunTime, in.night ? moonDir : sunDir, in.scene.ocean.time);
-    {
+    u.skyInfo[1] = float(emitterCount);
+    if (!scenario.interior()) { // dentro no se ve el cielo: no se hornea
         const Vec3 skySun = in.night ? moonDir : sunDir;
         const Vec3 skyLight = in.night ? Vec3(0.10f, 0.12f, 0.20f) * 0.8f : Vec3(1.0f, 0.93f, 0.82f) * 2.0f;
         sky.bake(cmd, skySun, skyLight, in.night, in.scene.ocean.time);
@@ -403,7 +422,7 @@ void GpuRenderer::fillFrameUniform(VkCommandBuffer cmd, const FrameInput& in, Sl
     u.p0[1] = in.jitterY;
     u.p0[2] = 2.0f * c.tanHalfFovY / float(renderH) * in.footprint; // ángulo del ray cone por píxel
     // Distancia de la bruma (en el valle, lejos, para que el prado llegue hasta el horizonte).
-    u.p0[3] = scenarios[std::clamp(in.scenario, 0, 1)]->fogDistance(in);
+    u.p0[3] = scenario.fogDistance(in);
     u.p1[0] = in.scene.ocean.amp;
     u.p1[1] = c.nearZ;
     u.p1[2] = c.farZ;
@@ -446,6 +465,8 @@ void GpuRenderer::destroy() {
     sky.destroy();
     vkDestroyQueryPool(vk->device, queries, nullptr);
     pipe.destroy(vk->device);
+    interiorPipe.destroy(vk->device);
+    vk->destroyBuffer(emitterBuf);
     vkDestroyDescriptorPool(vk->device, pool, nullptr);
     vkDestroyDescriptorSetLayout(vk->device, setLayout, nullptr);
     vk = nullptr;

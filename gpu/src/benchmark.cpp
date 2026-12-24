@@ -1,4 +1,4 @@
-// Benchmark (--bench [carpeta] [--vista nombre]): vistas fijas con la animación a 60 Hz desde
+// Benchmark (--bench [carpeta] [--vista nombre], las que empiecen así): vistas fijas con la animación a 60 Hz desde
 // t = 10 s, sin vsync. Para cada vista y modo (DLSS Performance y nativo) imprime los tiempos
 // medios de la GPU (TLAS, rayos, post), la CPU de las instancias y el tiempo real por fotograma,
 // y guarda la imagen nativa (para comprobar que una optimización no cambia el resultado).
@@ -17,6 +17,7 @@ int App::runBenchmark() {
         bool night;
         int lanterns;
         int scenario = 0;
+        float fov = 50.0f;
     };
     const View views[] = {{"plataforma", Vec3(11.5f, 4.0f, 3.4f), 3.43f, -0.22f, true, 0},
                           {"coche", Vec3(4.3f, 2.0f, 1.25f), 3.43f, -0.22f, true, 0},
@@ -36,7 +37,12 @@ int App::runBenchmark() {
                           // A ras de suelo, desde el prado, mirando la plataforma.
                           {"valle_suelo", Vec3(3.0f, 1.7f, 22.0f), 4.577f, -0.06f, false, 0, 1},
                           // De cerca, un cristal de cuarzo de la plataforma con el prado detrás.
-                          {"cristales", Vec3(8.6f, 2.0f, 8.2f), 3.85f, -0.08f, false, 0, 1}};
+                          {"cristales", Vec3(8.6f, 2.0f, 8.2f), 3.85f, -0.08f, false, 0, 1},
+                          // El garaje: la cámara de Blender (con su zoom), el frontal de cerca y
+                          // una vista general.
+                          {"garaje", Vec3(-10.162f, 0.474f, 3.023f), -0.9134f, 0.0199f, true, 0, 2, 16.461f},
+                          {"garaje_coche", Vec3(0.3f, 1.05f, -6.6f), -1.10f, -0.07f, true, 0, 2, 38.0f},
+                          {"garaje_general", Vec3(-6.0f, 2.2f, 0.0f), -1.05f, -0.03f, true, 0, 2, 55.0f}};
     const AaMode modes[] = {AaMode::Dlss, AaMode::Native};
     const int warm = 60, measured = 300;
     if (!cfg.benchDir.empty()) {
@@ -49,7 +55,8 @@ int App::runBenchmark() {
                 "CPU inst", "fotogr.", "inst");
     double sumRays[2] = {0, 0};
     for (const View& v : views) {
-        if (!cfg.benchView.empty() && cfg.benchView != v.name) continue;
+        if (!cfg.benchView.empty() && std::string(v.name).rfind(cfg.benchView, 0) != 0) continue;
+        if (v.scenario == 2 && !loadInterior()) continue;
         for (AaMode m : modes) {
             if (quit) break;
             cfg.aa = m;
@@ -58,6 +65,7 @@ int App::runBenchmark() {
             cam.pos = v.pos;
             cam.yaw = v.yaw;
             cam.pitch = v.pitch;
+            cam.fov = v.fov;
             double acc[4] = {0, 0, 0, 0};
             auto wall0 = std::chrono::steady_clock::now();
             for (int f = 0; f < warm + measured && !quit; ++f) {
@@ -104,6 +112,9 @@ int App::runBenchmark() {
                         acc[0] / n, acc[1] / n, acc[2] / n, (acc[0] + acc[1] + acc[2]) / n, acc[3] / n, wallMs,
                         renderer.lastInstanceCount());
             sumRays[m == AaMode::Dlss ? 0 : 1] += acc[1] / n;
+            // La imagen con DLSS, para ver lo que sale en pantalla (varía de una vez a otra).
+            if (m == AaMode::Dlss && !cfg.benchDir.empty())
+                saveImagePpm(vk, dlss.output(), cfg.benchDir + "/" + v.name + "_dlss.ppm");
             // Imagen de referencia: nativo, último fotograma (t y número de fotograma fijos).
             if (m == AaMode::Native && !cfg.benchDir.empty() &&
                 !saveImagePpm(vk, renderer.color(), cfg.benchDir + "/" + v.name + ".ppm"))

@@ -6,7 +6,7 @@
 // contraste, medios tonos con su saturación y altas luces que se acercan al blanco poco a poco.
 // El Reinhard de antes (x / (1 + x)) aplastaba las altas luces y lo desaturaba todo hacia un
 // pastel lavado. La exposición es distinta de día y de noche, como haría una cámara.
-const float kExposureDay = 0.9, kExposureNight = 1.6;
+const float kExposureDay = 0.9, kExposureNight = 1.6, kExposureInterior = 1.0;
 
 // Visión nocturna (efecto Purkinje): con poca luz el ojo pierde los colores y lo ve todo algo
 // azulado. De noche, lo que está poco iluminado se desatura hacia un gris azulado; lo que está

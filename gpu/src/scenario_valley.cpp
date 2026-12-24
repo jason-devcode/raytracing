@@ -73,7 +73,7 @@ private:
         for (int i = 0; assets.crystal && i < 4; ++i) {
             const float sx = (i & 1) ? 1.0f : -1.0f, sz = (i & 2) ? 1.0f : -1.0f;
             rotatedBox(Vec3(sx * 5.1f, kValleyTop + 1.4f, sz * 5.1f), Vec3(0.38f, 1.4f, 0.38f), 0.3f * float(i), 0.0f, m);
-            out.add(m, m, kKindMesh, Vec3(1, 1, 1), 0, 0xA0u + uint32_t(i), 1.5f, kMatCrystal, assets.crystal, false, true);
+            out.add(m, m, kKindMesh, Vec3(1, 1, 1), 0, 0xA0u + uint32_t(i), 1.5f, kMatCrystal, assets.crystal, MeshPart::Solid, true);
         }
     }
 
@@ -92,7 +92,7 @@ private:
                 const float ground = valleyHeight(cx + ox, cz + oz);
                 rotatedBox(Vec3(cx + ox, ground + hy * 0.75f, cz + oz), Vec3(w, hy, w), hash01(kj + 5) * 6.28f,
                            (hash01(kj + 6) - 0.5f) * 0.9f, m);
-                out.add(m, m, kKindMesh, Vec3(1, 1, 1), 0, kj, hy * 1.2f, kMatCrystal, assets.crystal, false, true);
+                out.add(m, m, kKindMesh, Vec3(1, 1, 1), 0, kj, hy * 1.2f, kMatCrystal, assets.crystal, MeshPart::Solid, true);
             }
         }
     }
@@ -112,7 +112,7 @@ private:
             Sphere sp{Vec3(x, y0 + 0.35f * std::sin(0.6f * pt + ph), z), rad, Vec3(1, 1, 1), 0};
             sphereTransform(sb, m);
             sphereTransform(sp, pm);
-            out.add(m, pm, kKindSphere, Vec3(1, 1, 1), 0, k, rad, kMatCrystal, nullptr, true);
+            out.add(m, pm, kKindSphere, Vec3(1, 1, 1), 0, k, rad, kMatCrystal, nullptr, MeshPart::Glass);
         }
     }
 
@@ -150,7 +150,7 @@ private:
             Sphere sp{Vec3(x, y + bob * std::sin(0.8f * pt + ph), z), rad, Vec3(1, 1, 1), 0};
             sphereTransform(sg, m);
             sphereTransform(sp, pm);
-            out.add(m, pm, kKindSphere, absorb[hashU(k + 5) % 5u], 0, k, rad, kMatDroplet, nullptr, true);
+            out.add(m, pm, kKindSphere, absorb[hashU(k + 5) % 5u], 0, k, rad, kMatDroplet, nullptr, MeshPart::Glass);
         }
     }
 

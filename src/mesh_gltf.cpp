@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 namespace {
@@ -28,6 +29,15 @@ void uvTransform(const cgltf_texture_view& v, float m[6]) {
     for (int i = 0; i < 6; ++i) m[i] = r[i];
 }
 
+// Los bytes (PNG/JPG) de una textura metida en el archivo; vacío si no tiene.
+std::vector<uint8_t> textureBytes(const cgltf_texture_view& v) {
+    const cgltf_texture* t = v.texture;
+    if (!t || !t->image || !t->image->buffer_view) return {};
+    const cgltf_buffer_view* bv = t->image->buffer_view;
+    const uint8_t* src = static_cast<const uint8_t*>(bv->buffer->data) + bv->offset;
+    return {src, src + bv->size};
+}
+
 Mesh::Material translateMaterial(const cgltf_material& m) {
     Mesh::Material out;
     out.name = m.name ? m.name : "";
@@ -38,20 +48,12 @@ Mesh::Material translateMaterial(const cgltf_material& m) {
         metallic = p.metallic_factor;
         roughness = p.roughness_factor;
         // La textura de color base, si está dentro del archivo (.glb) como PNG o JPG.
-        const cgltf_texture* t = p.base_color_texture.texture;
-        if (t && t->image && t->image->buffer_view) {
-            const cgltf_buffer_view* bv = t->image->buffer_view;
-            const uint8_t* src = static_cast<const uint8_t*>(bv->buffer->data) + bv->offset;
-            out.textureData.assign(src, src + bv->size);
-        }
+        out.textureData = textureBytes(p.base_color_texture);
         uvTransform(p.base_color_texture, out.baseUV);
     }
     // Mapa de normales.
-    const cgltf_texture* nt = m.normal_texture.texture;
-    if (nt && nt->image && nt->image->buffer_view) {
-        const cgltf_buffer_view* bv = nt->image->buffer_view;
-        const uint8_t* src = static_cast<const uint8_t*>(bv->buffer->data) + bv->offset;
-        out.normalTextureData.assign(src, src + bv->size);
+    out.normalTextureData = textureBytes(m.normal_texture);
+    if (!out.normalTextureData.empty()) {
         out.normalScale = m.normal_texture.scale;
         uvTransform(m.normal_texture, out.normalUV);
     }
@@ -76,6 +78,22 @@ Mesh::Material translateMaterial(const cgltf_material& m) {
     if (!m.emissive_texture.texture) {
         float strength = m.has_emissive_strength ? m.emissive_strength.emissive_strength : 1.0f;
         out.emission = Vec3(m.emissive_factor[0], m.emissive_factor[1], m.emissive_factor[2]) * strength;
+    }
+    // Escenas exportadas con export_blend.py: todo lo que trae el material, sin traducir.
+    if (m.extras.data && std::strstr(m.extras.data, "\"rt_pbr\"")) {
+        out.pbr = true;
+        if (const char* s = std::strstr(m.extras.data, "\"rt_specular\":")) out.specular = float(std::atof(s + 14));
+        out.metallic = metallic;
+        out.roughness = roughness;
+        out.roughTextureData = textureBytes(m.pbr_metallic_roughness.metallic_roughness_texture);
+        out.emissiveTextureData = textureBytes(m.emissive_texture);
+        out.alphaTest = m.alpha_mode != cgltf_alpha_mode_opaque;
+        const float strength = m.has_emissive_strength ? m.emissive_strength.emissive_strength : 1.0f;
+        out.emission = Vec3(m.emissive_factor[0], m.emissive_factor[1], m.emissive_factor[2]) * strength;
+        if (out.transmission > 0.0f) {
+            const float* c = m.pbr_metallic_roughness.base_color_factor;
+            out.kd = Vec3(c[0], c[1], c[2]); // el tinte del cristal
+        }
     }
     return out;
 }

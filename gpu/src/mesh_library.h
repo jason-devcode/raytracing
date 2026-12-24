@@ -10,14 +10,17 @@
 #include "mesh.h"
 #include "tga.h"
 
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct MeshGPU {
-    AccelStruct blas, glassBlas;
-    Buffer vertices, indices, glassIndices;
+    AccelStruct blas, glassBlas, cutoutBlas;
+    Buffer vertices, indices, glassIndices, cutoutIndices;
     uint32_t firstTriangle = 0;      // primero los opacos...
-    uint32_t firstGlassTriangle = 0; // ... y luego los de cristal
+    uint32_t firstCutoutTriangle = 0; // ... luego los recortados por alfa (el shader los acepta o no)
+    uint32_t firstGlassTriangle = 0;  // ... y al final los de cristal
     Vec3 bmin, bmax;
 };
 
@@ -29,31 +32,32 @@ public:
     // índice, o -1. Los descriptores hay que volver a escribirlos después (writeDescriptors).
     int add(const Mesh& mesh, std::string& error);
     const MeshGPU* get(int i) const { return i >= 0 && size_t(i) < meshes.size() ? &meshes[size_t(i)] : nullptr; }
-    // Bindings 6..12 del set: normales, UVs, info de triángulos, materiales, texturas de color,
-    // tangentes, mapas de normales.
+    // Bindings 6..11 del set: normales, UVs, info de triángulos, materiales, todas las texturas
+    // (un array de descriptores) y tangentes.
     void writeDescriptors(VkDescriptorSet set) const;
 
 private:
-    // Un array de texturas en la GPU: todas las capas del mismo tamaño, con sus mipmaps.
-    struct TexArray {
+    // Una textura en la GPU, cada una con su tamaño y su cadena de mipmaps.
+    struct Texture {
         VkImage image = VK_NULL_HANDLE;
         VkImageView view = VK_NULL_HANDLE;
         VkDeviceMemory memory = VK_NULL_HANDLE;
     };
-    void upload(); // arrays globales + texturas -> GPU
-    // srgb: color (la GPU pasa a lineal al leer). Si no, datos (mapas de normales) tal cual.
-    void uploadTextureArray(const std::vector<RgbaImage>& images, bool srgb, TexArray& out);
-    void destroyTextureArray(TexArray& t);
+    void upload(); // arrays globales -> GPU
+    // Sube una textura y devuelve su número (el índice en textures[] del shader). srgb: color
+    // (la GPU pasa a lineal al leer); si no, datos tal cual (normales, rugosidad).
+    int addTexture(const RgbaImage& img, bool srgb);
+    // Igual, desde un PNG en memoria; los que ya estén subidos no se repiten. -1 si no hay nada.
+    int addPng(const std::vector<uint8_t>& png, bool srgb, const std::string& what, std::string& error);
 
     VkContext* vk = nullptr;
     std::vector<MeshGPU> meshes;
     // Por esquina: normal (xyz, 0) y UV. Por triángulo: material y base del nivel de mip.
-    // Por material: color difuso + capa de textura (-1 = sin textura), reflectividad, emisión,
-    // mapa de normales y las transformaciones de UV de cada textura.
+    // Por material: ver "struct Material" del shader.
     std::vector<float> allNormals, allTangents, allUVs, allTriLod, allMaterials;
     std::vector<int32_t> allTriMat;
-    std::vector<RgbaImage> textures, normalMaps;
+    std::vector<Texture> textures; // la 0 es blanca de 1x1 (rellena los huecos del array)
+    std::map<std::pair<size_t, bool>, int> pngIndex; // hash del PNG y srgb -> número de textura
     Buffer cornerNormalBuf, cornerUVBuf, triInfoBuf, materialBuf, cornerTangentBuf;
-    TexArray colorTex, normalTex;
     VkSampler sampler = VK_NULL_HANDLE;
 };

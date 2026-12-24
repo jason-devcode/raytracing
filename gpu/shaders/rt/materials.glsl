@@ -57,18 +57,6 @@ void shadeMosaic(inout Hit h, vec3 rd, float coneWidth) {
 
 // Material de una malla (.mtl o glTF): color, reflectividad y emisión, la textura de color
 // y el mapa de normales.
-//
-// El nivel de mip sale del tamaño del ray cone (Ray Tracing Gems, cap. 20):
-//   nivel = base del triángulo + log2(ancho del cono en el objeto) - log2(|cos| del ángulo)
-//           + 0.5·log2(texels de la textura) + 0.5·log2(cuánto se repite la textura)
-// La base, 0.5·log2(área UV / área del triángulo), dice cuánta UV cabe en una unidad de
-// superficie; el último término es el determinante de la transformación de UV del material
-// (una textura repetida x30 tiene 30 veces más texels por unidad en cada eje).
-float textureLodFor(float coneTerm, vec2 texSize, vec4 tu, vec4 tv) {
-    float det = abs(tu.x * tv.y - tu.y * tv.x);
-    return coneTerm + 0.5 * log2(texSize.x * texSize.y * max(det, 1e-12));
-}
-
 void shadeMeshMaterial(inout Hit h, vec3 rd, float coneWidth) {
     TriInfo ti = triInfo[h.tri];
     if (ti.material < 0) return;
@@ -87,34 +75,14 @@ void shadeMeshMaterial(inout Hit h, vec3 rd, float coneWidth) {
     vec3 uv1 = vec3(h.uv, 1.0);
     if (m.kdLayer.w >= 0.0) {
         vec2 uv = vec2(dot(m.baseU.xyz, uv1), dot(m.baseV.xyz, uv1));
-        float lod = textureLodFor(coneTerm, vec2(textureSize(textures, 0).xy), m.baseU, m.baseV);
-        h.albedo *= textureLod(textures, vec3(uv, m.kdLayer.w), lod).rgb;
+        h.albedo *= sampleTexture(m.kdLayer.w, uv, coneTerm, m.baseU, m.baseV).rgb;
     }
     if (m.params.y >= 0.0 && F.lightInfo.y != 0) {
-        // Mapa de normales: cada texel es una normal en el "espacio tangente" de la superficie
-        // (x hacia donde crece u, y hacia donde crece v, z hacia fuera). Con la tangente T, la
-        // bitangente B y la normal N se pasa al mundo: n = x·T + y·B + z·N.
-        vec2 uv = vec2(dot(m.normalU.xyz, uv1), dot(m.normalV.xyz, uv1));
-        float lod = textureLodFor(coneTerm, vec2(textureSize(normalMaps, 0).xy), m.normalU, m.normalV);
-        vec3 tn = textureLod(normalMaps, vec3(uv, m.params.y), lod).xyz * 2.0 - 1.0;
-        tn.xy *= m.params.z;
-        vec3 N = h.n;
-        vec3 T = h.tangent.xyz - N * dot(N, h.tangent.xyz);
-        if (dot(T, T) > 1e-12) {
-            T = normalize(T);
-            vec3 B = cross(N, T) * h.tangent.w;
-            // Si la textura está girada o estirada (transformación de UV), los ejes x e y del
-            // texel ya no son T y B: son [T B] · inversa(A).
-            mat2 Ai = inverse(mat2(m.normalU.x, m.normalV.x, m.normalU.y, m.normalV.y));
-            vec3 T2 = T * Ai[0].x + B * Ai[0].y, B2 = T * Ai[1].x + B * Ai[1].y;
-            vec3 n = normalize(tn.x * normalize(T2) + tn.y * normalize(B2) + tn.z * N);
-            // Con la normal muy inclinada el reflejo podría apuntar hacia dentro: se queda la
-            // de la geometría.
-            if (dot(n, N) > 0.1) {
-                h.coat = m.params.w > 0.5;
-                h.nRefl = N;
-                h.n = n;
-            }
+        vec3 n;
+        if (normalFromMap(m, uv1, coneTerm, h.n, h.tangent, n)) {
+            h.coat = m.params.w > 0.5;
+            h.nRefl = h.n;
+            h.n = n;
         }
     }
 }

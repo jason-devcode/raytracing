@@ -5,10 +5,11 @@
 #include <cstring>
 
 void InstanceBuilder::add(const Xform& m, const Xform& prev, ObjKind kind, const Vec3& albedo, float refl,
-                          uint32_t seed, float boundRadius, ObjMaterial material, const MeshGPU* mesh, bool glassPart,
+                          uint32_t seed, float boundRadius, ObjMaterial material, const MeshGPU* mesh, MeshPart part,
                           bool glassMask) {
     if (inst.size() >= kMaxObjects) return;
-    const AccelStruct* blas = mesh ? (glassPart ? &mesh->glassBlas : &mesh->blas)
+    const bool glassPart = part == MeshPart::Glass, cutout = part == MeshPart::Cutout;
+    const AccelStruct* blas = mesh ? (glassPart ? &mesh->glassBlas : cutout ? &mesh->cutoutBlas : &mesh->blas)
                                    : (kind == kKindBox ? &boxBlas : &sphereBlas);
     if (!blas->handle) return;
     const uint32_t i = uint32_t(inst.size());
@@ -26,7 +27,10 @@ void InstanceBuilder::add(const Xform& m, const Xform& prev, ObjKind kind, const
     o.info[0] = kind;
     o.info[1] = seed;
     o.info[2] = material;
-    o.info[3] = mesh ? (glassPart ? mesh->firstGlassTriangle : mesh->firstTriangle) : 0;
+    o.info[3] = !mesh       ? 0
+                : glassPart ? mesh->firstGlassTriangle
+                : cutout    ? mesh->firstCutoutTriangle
+                            : mesh->firstTriangle;
     std::memcpy(o.prev, prev, sizeof(float) * 12);
     const Vec3 center = mesh ? (mesh->bmin + mesh->bmax) * 0.5f : Vec3(0, 0, 0);
     o.extra[0] = boundRadius;

@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 
 const char* aaName(AaMode m) {
     switch (m) {
@@ -17,6 +18,7 @@ const char* aaName(AaMode m) {
 
 bool Settings::parse(int argc, char** argv) {
     centerModel = RT_ASSETS_DIR "/carconcept/CarConcept.glb";
+    interiorScene = RT_ASSETS_DIR "/garaje/garaje.glb";
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--no-vsync") vsync = false;
@@ -24,7 +26,13 @@ bool Settings::parse(int argc, char** argv) {
         else if (arg == "--restir") restir = true;
         else if (arg == "--sin-restir") restir = false;
         else if (arg == "--sin-gi") gi = false;
-        else if (arg == "--escenario" && i + 1 < argc) scenario = std::string(argv[++i]) == "valle" ? 1 : 0;
+        else if (arg == "--escenario" && i + 1 < argc) {
+            const std::string name = argv[++i];
+            scenario = name == "valle" ? 1 : name == "garaje" || name == "interior" ? 2 : 0;
+        } else if (arg == "--interior" && i + 1 < argc) {
+            interiorScene = argv[++i];
+            scenario = 2;
+        }
         else if (arg == "--vista" && i + 1 < argc) benchView = argv[++i]; // benchmark: sólo esa vista
         else if (arg == "--farolillos" && i + 1 < argc) {
             lanternCount = std::clamp(std::atoi(argv[++i]), 0, 1000);
@@ -103,7 +111,10 @@ void App::handleKey(int k, bool& reset) {
         case SDLK_n: s.night = !s.night; break;
         case SDLK_r: s.restir = !s.restir; break;
         case SDLK_g: s.gi = !s.gi; break;
-        case SDLK_TAB: s.scenario = (s.scenario + 1) % 2; break;
+        case SDLK_TAB:
+            // El interior sólo entra en la rueda si su escena está en el disco.
+            enterScenario((s.scenario + 1) % (std::filesystem::exists(s.interiorScene) ? 3 : 2));
+            break;
         case SDLK_f: s.lanternsOn = !s.lanternsOn; break;
         case SDLK_l:
             s.preset = DlssPreset((int(s.preset) + 1) % 3);
@@ -143,6 +154,48 @@ void App::handleKey(int k, bool& reset) {
     reset = true; // lo que cambia la imagen invalida la historia (DLSS, TAA, ReSTIR, GI)
 }
 
+bool App::loadInterior() {
+    if (interiorLoaded) return true;
+    const auto t0 = std::chrono::steady_clock::now();
+    std::string err;
+    Mesh mesh; // sólo hace falta mientras se sube a la GPU
+    interiorLights = SceneLights{};
+    if (!mesh.load(cfg.interiorScene, err) ||
+        !interiorLights.load(std::filesystem::path(cfg.interiorScene).replace_extension(".luces").string(), err)) {
+        std::fprintf(stderr, "Aviso: %s (sin escenario de interior; ver el README)\n", err.c_str());
+        return false;
+    }
+    err.clear();
+    interiorLoaded = renderer.setInterior(mesh, interiorLights.emitters, err);
+    if (!err.empty()) std::fprintf(stderr, "Aviso: %s", err.c_str());
+    std::printf("Interior: %s (%zu triángulos, %zu materiales, %zu luces) en %.1f s\n", cfg.interiorScene.c_str(),
+                mesh.triangleCount(), mesh.materials().size(), interiorLights.emitters.size(),
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    return interiorLoaded;
+}
+
+void App::enterScenario(int n) {
+    if (n == 2 && !loadInterior()) n = 0;
+    const bool camera = (n == 2) != (cfg.scenario == 2) || n == 2;
+    cfg.scenario = n;
+    if (!camera) return; // del mar al valle: el mismo sitio
+    fly = FlyCamera{};
+    if (n == 2) {
+        fly.minY = 0.2f;
+        if (interiorLights.hasCamera) {
+            fly.pos = interiorLights.camPos;
+            fly.lookToward(interiorLights.camDir);
+            fly.fov = interiorLights.camFov;
+        }
+    } else {
+        // Mirando la plataforma con algo de altura, desde dentro de la plaza (a 7.5 del centro):
+        // el mundo infinito la deja libre, así que no puede haber una esfera encima de la cámara.
+        fly.pos = Vec3(11.5f, 4.0f, 3.4f);
+        fly.yaw = 3.43f;
+        fly.pitch = -0.22f;
+    }
+}
+
 bool App::renderFrame(const FrameInput& in, bool reset) {
     uint32_t idx;
     if (!vk.beginFrame(idx)) return false;
@@ -164,13 +217,9 @@ bool App::renderFrame(const FrameInput& in, bool reset) {
 
 int App::run() {
     if (cfg.bench) return runBenchmark();
-    FlyCamera fly;
-    // Empezar mirando la plataforma con algo de altura, desde dentro de la plaza (a 7.5 del
-    // centro): el mundo infinito la deja libre, así que no puede haber una esfera encima de la
-    // cámara.
-    fly.pos = Vec3(11.5f, 4.0f, 3.4f);
-    fly.yaw = 3.43f;
-    fly.pitch = -0.22f;
+    const int first = cfg.scenario;
+    cfg.scenario = 2; // para que coloque la cámara también en los de fuera
+    enterScenario(first);
     Camera prevCam = fly.toCamera(aspect);
     bool running = true, reset = true;
     float t = 0.0f;
@@ -185,6 +234,7 @@ int App::run() {
             if (e.type == SDL_QUIT) running = false;
             if (e.type == SDL_MOUSEMOTION && (e.motion.state & SDL_BUTTON_LMASK))
                 fly.look(float(e.motion.xrel), float(e.motion.yrel));
+            if (e.type == SDL_MOUSEWHEEL) fly.zoom(float(e.wheel.y));
             if (e.type != SDL_KEYDOWN) continue;
             if (e.key.keysym.sym == SDLK_ESCAPE) running = false;
             else handleKey(e.key.keysym.sym, reset);

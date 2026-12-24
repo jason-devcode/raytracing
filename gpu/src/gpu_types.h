@@ -7,7 +7,9 @@
 
 inline constexpr uint32_t kMaxObjects = 1u << 18;
 inline constexpr int kMaxLights = 1024;
-inline constexpr int kMaterialFloats = 28; // "struct Material" del shader: 7 vec4
+inline constexpr int kMaterialFloats = 36; // "struct Material" del shader: 9 vec4
+inline constexpr uint32_t kMaxTextures = 256; // tamaño de textures[] en el shader
+inline constexpr int kMaxEmitters = 256;
 
 // Tipo de objeto (Obj.info.x).
 enum ObjKind : uint32_t { kKindSphere = 0, kKindMesh = 1, kKindBox = 2, kKindBulb = 3 };
@@ -37,6 +39,14 @@ struct LightGPU {
     float color[4]; // rgb = color x intensidad, w = alcance
 };
 
+// "struct Emitter" del shader: una luz de área con forma de cilindro (ver rt/interior.glsl).
+struct EmitterGPU {
+    float a[4];     // un extremo del eje, w = radio
+    float b[4];     // el otro, w = 1 si sólo emite hacia dir
+    float color[4]; // rgb = radiancia, w = 2 · radio · largo · luminancia
+    float dir[4];   // w = (largo / 2)^2
+};
+
 // El uniform "Frame" del shader (std140: todo vec4).
 struct FrameUBO {
     float camPos[4], camFwd[4], camRight[4], camUp[4]; // camRight.w = escenario, camUp.w = GI
@@ -47,7 +57,7 @@ struct FrameUBO {
     int32_t size[4];     // ancho, alto, muestras por píxel, número de fotograma
     float sunColor[4];   // rgb = luz del sol o de la luna, w = noche
     int32_t lightInfo[4]; // número de luces, mapas de normales, ReSTIR, historia válida
-    float skyInfo[4];    // x = cuánto de la textura de cielo nueva (frente a la anterior)
+    float skyInfo[4];    // x = cuánto de la textura de cielo nueva (frente a la anterior); y = nº de emisores (interiores)
 };
 
 inline void put(float* dst, const Vec3& v, float w) {

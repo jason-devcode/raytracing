@@ -63,10 +63,11 @@ AccelStruct buildBlasAabb(VkContext& vk, const float mn[3], const float mx[3]) {
 }
 
 AccelStruct buildBlasTriangles(VkContext& vk, const Buffer& vertices, uint32_t vertexCount, const Buffer& indices,
-                               uint32_t triangleCount) {
+                               uint32_t triangleCount, bool opaque) {
     VkAccelerationStructureGeometryKHR geom{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
     geom.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
-    geom.flags = VK_GEOMETRY_OPAQUE_BIT_KHR; // el hardware acepta el impacto sin preguntar al shader
+    // Opaco: el hardware acepta el impacto sin preguntar al shader.
+    geom.flags = opaque ? VK_GEOMETRY_OPAQUE_BIT_KHR : VkGeometryFlagsKHR(0);
     auto& tri = geom.geometry.triangles;
     tri.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
     tri.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;

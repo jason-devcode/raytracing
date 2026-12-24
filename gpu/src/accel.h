@@ -20,7 +20,7 @@ AccelStruct buildBlasAabb(VkContext& vk, const float minXYZ[3], const float maxX
 
 // BLAS de triángulos (posiciones xyz float, índices uint32).
 AccelStruct buildBlasTriangles(VkContext& vk, const Buffer& vertices, uint32_t vertexCount, const Buffer& indices,
-                               uint32_t triangleCount);
+                               uint32_t triangleCount, bool opaque = true); // false: el shader decide cada impacto (alfa)
 
 void destroyAccel(VkContext& vk, AccelStruct& as);
 

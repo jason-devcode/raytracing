@@ -11,6 +11,9 @@
 struct MeshGPU;
 using Xform = float[3][4]; // objeto -> mundo, 3x4 por filas (como VkTransformMatrixKHR)
 
+// Qué parte de una malla (cada una tiene su BLAS): la opaca, la recortada por alfa o el cristal.
+enum class MeshPart { Solid, Cutout, Glass };
+
 class InstanceBuilder {
 public:
     InstanceBuilder(std::vector<VkAccelerationStructureInstanceKHR>& instances, ObjGPU* objs,
@@ -18,10 +21,10 @@ public:
         : inst(instances), objs(objs), sphereBlas(sphereBlas), boxBlas(boxBlas) {}
 
     // m / prev: transformación de este fotograma y del anterior. mesh: su BLAS (si no, la esfera
-    // o la caja según kind). glassPart: la parte de cristal de la malla (su otro BLAS).
+    // o la caja según kind). part: qué parte de la malla.
     // glassMask: máscara de cristal (no hace sombra) aunque no sea la parte de cristal.
     void add(const Xform& m, const Xform& prev, ObjKind kind, const Vec3& albedo, float refl, uint32_t seed,
-             float boundRadius, ObjMaterial material, const MeshGPU* mesh, bool glassPart = false,
+             float boundRadius, ObjMaterial material, const MeshGPU* mesh, MeshPart part = MeshPart::Solid,
              bool glassMask = false);
     size_t size() const { return inst.size(); }
 

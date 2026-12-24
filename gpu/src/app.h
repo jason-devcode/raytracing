@@ -21,9 +21,10 @@ struct Settings {
     bool bench = false;
     std::string benchDir, benchView; // --bench [carpeta] y --vista nombre
     std::string centerModel;         // --centro otro.obj/.glb
+    std::string interiorScene;       // --interior escena.glb: la escena de Blender del escenario 2
     bool restir = true;              // R: ReSTIR para las sombras de las luces puntuales (--sin-restir)
     bool gi = true;                  // G: iluminación global (--sin-gi: ambiente constante + AO)
-    int scenario = 0;                // Tab: 0 = el mar, 1 = el valle (--escenario valle)
+    int scenario = 0;                // Tab: 0 = el mar, 1 = el valle, 2 = el interior (--escenario valle|garaje)
     int lanternCount = 300;          // --farolillos N: cuántos farolillos pone la tecla F
     bool lanternsOn = false;         // F: farolillos flotando en el mar (muchas luces)
     bool sea = true;                 // M: mar / tablero
@@ -52,6 +53,10 @@ private:
 
     void reconfigure();                   // tras cambiar el modo o la resolución de salida
     void handleKey(int key, bool& reset); // un SDL_Keycode
+    // Pone el escenario n con su cámara de partida. El interior se carga la primera vez (son
+    // unos segundos); si no está o falla, se queda en el mar.
+    void enterScenario(int n);
+    bool loadInterior();
     void updateHud();                     // el panel de atajos (hud.cpp)
     // Graba y presenta un fotograma: rayos, suavizado y panel.
     bool renderFrame(const FrameInput& in, bool reset);
@@ -63,6 +68,9 @@ private:
     GpuRenderer renderer;
     TaaPass taa;
     Overlay overlay;
+    FlyCamera fly;
+    SceneLights interiorLights; // sus luces y su cámara
+    bool interiorLoaded = false;
     Mesh teapot, centerMesh; // las mallas tienen que vivir mientras se usan (setSceneMesh)
     uint32_t outW = kWinW, outH = kWinH;
     float aspect = float(kWinW) / float(kWinH);

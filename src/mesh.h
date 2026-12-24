@@ -35,6 +35,14 @@ public:
         // Así una textura pequeña se repite muchas veces (la tapicería, x200) sin cambiar la malla.
         float baseUV[6] = {1, 0, 0, 0, 1, 0};
         float normalUV[6] = {1, 0, 0, 0, 1, 0};
+        // Material físico (metal y rugosidad de verdad, no la reflectividad de arriba). Lo marcan
+        // las escenas exportadas con gpu/tools/export_blend.py (extra "rt_pbr" del glTF) y sólo lo
+        // usa la versión GPU, en los escenarios de interior.
+        bool pbr = false;
+        float roughness = 1.0f, metallic = 0.0f, specular = 1.0f;
+        std::vector<uint8_t> roughTextureData;    // PNG: G = rugosidad, B = metal (multiplican)
+        std::vector<uint8_t> emissiveTextureData; // PNG: multiplica a emission
+        bool alphaTest = false;                   // recortado por el alfa de la textura de color
     };
 
     // Carga un .obj (o un .gltf/.glb, según la extensión; ver loadGltf).

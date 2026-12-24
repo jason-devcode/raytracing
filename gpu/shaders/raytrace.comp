@@ -6,26 +6,36 @@
 // los objetos se buscan con "ray query": el recorrido del BVH lo hacen los RT cores.
 #extension GL_EXT_ray_query : require
 #extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_nonuniform_qualifier : require
 
 #include "common.glsl"
 #include "textures.glsl"
 
 // El shader está repartido en módulos (shaders/rt/), incluidos en orden de dependencias:
-// cada uno sólo usa lo de los anteriores.
+// cada uno sólo usa lo de los anteriores. Este archivo se compila dos veces: tal cual, para los
+// escenarios al aire libre, y con RT_INTERIOR (raytrace_interior.spv), donde rt/interior.glsl
+// sustituye al cielo, al terreno y a su iluminación.
 #include "rt/bindings.glsl"
 #include "rt/camera.glsl"
 #include "rt/geometry.glsl"
+#include "rt/mesh_textures.glsl"
+#ifndef RT_INTERIOR
 #include "rt/valley.glsl"
 #include "rt/optics.glsl"
+#endif
 #include "rt/scene.glsl"
-#include "rt/sky.glsl"
 #include "rt/ao.glsl"
+#ifdef RT_INTERIOR
+#include "rt/interior.glsl"
+#else
+#include "rt/sky.glsl"
 #include "rt/lighting.glsl"
 #include "rt/restir.glsl"
 #include "rt/materials.glsl"
 #include "rt/shade.glsl"
 #include "rt/gi.glsl"
 #include "rt/path.glsl"
+#endif
 #include "rt/post.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -51,7 +61,11 @@ void main() {
         if (s == 0) primary = h;
         // Tonemap antes de promediar: así un reflejo del sol muy brillante en una de las
         // muestras no domina el píxel entero, y los bordes quedan suaves de verdad.
+#ifdef RT_INTERIOR
+        c += filmic(r * kExposureInterior);
+#else
         c += filmic(nightVision(r) * mix(kExposureDay, kExposureNight, F.sunColor.w));
+#endif
     }
     c /= float(spp);
 

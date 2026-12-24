@@ -6,17 +6,24 @@
 find_program(GLSLANG glslangValidator REQUIRED)
 file(GLOB_RECURSE SHADER_INCLUDES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.glsl)
 set(ALL_SPV)
+# compile_shader(nombre "comentario" [fuente [opciones...]]): fuente, si no se llama igual.
 function(compile_shader name comment)
-  set(src ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${name}.comp)
+  set(base ${name})
+  set(flags ${ARGN})
+  if(ARGC GREATER 2)
+    list(POP_FRONT flags base)
+  endif()
+  set(src ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${base}.comp)
   set(spv ${CMAKE_CURRENT_BINARY_DIR}/${name}.spv)
   add_custom_command(
     OUTPUT ${spv}
-    COMMAND ${GLSLANG} --target-env vulkan1.2 -V ${src} -o ${spv}
+    COMMAND ${GLSLANG} --target-env vulkan1.2 ${flags} -V ${src} -o ${spv}
     DEPENDS ${src} ${SHADER_INCLUDES}
     COMMENT "Compilando el shader ${comment}")
   set(ALL_SPV ${ALL_SPV} ${spv} PARENT_SCOPE)
 endfunction()
 compile_shader(raytrace "de rayos")
+compile_shader(raytrace_interior "de rayos (interiores)" raytrace -DRT_INTERIOR)
 compile_shader(taa "de TAA")
 compile_shader(overlay "del panel")
 compile_shader(clouds "de las nubes")
@@ -39,6 +46,7 @@ add_executable(raytracer_gpu
   src/instance_builder.cpp
   src/scenario_sea.cpp
   src/scenario_valley.cpp
+  src/scenario_interior.cpp
   src/mesh_library.cpp
   src/sky_baker.cpp
   src/light_grid.cpp

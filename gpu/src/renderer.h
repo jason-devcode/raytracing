@@ -22,6 +22,8 @@ public:
     // El modelo del centro de la plataforma (el coche), con sus materiales y texturas.
     // Sin él, en la plataforma se pone la tetera.
     bool setCenterModel(const Mesh& mesh, std::string& error);
+    // La escena de interior (escenario 2) y sus luces.
+    bool setInterior(const Mesh& mesh, const std::vector<EmitterGPU>& emitters, std::string& error);
     void destroy();
     void resize(uint32_t renderW, uint32_t renderH);
 
@@ -70,8 +72,8 @@ private:
     SkyBaker sky;
     MeshLibrary meshLib;
     SceneAssets assets;
-    std::unique_ptr<Scenario> scenarios[2];
-    int teapotMesh = -1, centerMesh = -1, crystalMesh = -1, grassMesh[3] = {-1, -1, -1};
+    std::unique_ptr<Scenario> scenarios[3];
+    int teapotMesh = -1, centerMesh = -1, crystalMesh = -1, interiorMesh = -1, grassMesh[3] = {-1, -1, -1};
 
     // Reservorios de ReSTIR y luz indirecta acumulada (48 bytes por píxel), uno por fotograma
     // alternando: el fotograma escribe en uno y lee del otro (el del fotograma anterior).
@@ -84,6 +86,9 @@ private:
     AccelStruct boxBlas;
     Buffer boxVertices, boxIndices;
 
+    Buffer emitterBuf; // las luces de área del interior (EmitterGPU); no cambian
+    int emitterCount = 0;
+
     std::vector<PointLight> lights;
     std::vector<VkAccelerationStructureInstanceKHR> instances;
     size_t lastInstances = 0;
@@ -95,5 +100,5 @@ private:
     Slot slots[VkContext::kFramesInFlight];
     VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
     VkDescriptorPool pool = VK_NULL_HANDLE;
-    ComputePipeline pipe;
+    ComputePipeline pipe, interiorPipe; // al aire libre y de interior
 };

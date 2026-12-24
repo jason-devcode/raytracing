@@ -1,0 +1,370 @@
+// Interiores: escenas hechas en Blender, iluminadas sólo por sus propias luces (sin sol ni
+// cielo) y con materiales físicos (metal y rugosidad). Sustituye a lighting / restir /
+// materials / gi / path en la variante raytrace_interior del shader (RT_INTERIOR).
+//
+// Las luces son cilindros que brillan: los tubos fluorescentes lo son de verdad, y una bombilla
+// o un panel se aproximan con uno corto. En vez de muestrearlos a ciegas (un tubo de 15 cm visto
+// desde 10 m lo acierta un rayo de cada mil: puro grano), su luz se calcula con fórmulas:
+//   - La difusa, con la integral exacta de una línea que emite (tubeDiffuse).
+//   - El reflejo en una superficie rugosa, midiendo qué parte del "lóbulo" de reflexión tapa el
+//     tubo (tubeCoverage): de ahí salen las estelas verticales del suelo mojado.
+// Los rayos sólo averiguan si algo hace sombra. En un espejo (pintura del coche, charco liso) no
+// hace falta fórmula: el rayo reflejado ve el tubo directamente.
+
+struct Emitter {
+    vec4 a;     // un extremo del eje, w = radio
+    vec4 b;     // el otro, w = 1: panel, sólo emite hacia dir
+    vec4 color; // radiancia, w = 2 · radio · largo · luminancia (cuánta luz da en total)
+    vec4 dir;   // w = (largo / 2)^2
+};
+layout(std430, set = 0, binding = 12) readonly buffer Emitters { Emitter emitters[]; };
+
+const float PI = 3.14159265;
+const float kMirrorRoughness = 0.08; // por debajo, espejo: un rayo ve las luces mejor que la fórmula
+const int kInteriorBounces = 3;
+const float kDiffuseHistory = 32.0;  // fotogramas que se acumulan
+const float kReflectHistory = 12.0;
+// Lo que aportan los rebotes a partir del segundo, que no se trazan.
+const vec3 kBounceAmbient = vec3(0.010, 0.014, 0.020);
+const uint kMaskNoGlass = 0xFBu;
+
+float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+float maxc(vec3 v) { return max(v.x, max(v.y, v.z)); }
+
+// ---------------------------------------------------------------- superficie
+
+struct Surface {
+    vec3 p;        // punto, separado un poco de la superficie
+    vec3 n;        // normal con el mapa aplicado, hacia el lado del rayo
+    vec3 diffuse;  // color difuso (0 en los metales)
+    vec3 f0;       // reflejo de frente
+    float rough;
+    vec3 emission;
+    bool emitter;  // su luz ya está en la lista de emisores
+    bool glass;    // f0 = tinte
+};
+
+Surface surfaceAt(Hit h, vec3 rd, float coneWidth) {
+    Surface s;
+    // Las mallas de Blender se ven por las dos caras.
+    vec3 ng = dot(h.n, rd) > 0.0 ? -h.n : h.n;
+    s.p = h.pos + ng * kEps;
+    s.n = ng;
+    s.emission = vec3(0);
+    s.emitter = s.glass = false;
+    vec3 base = vec3(0.6);
+    float metal = 0.0, specular = 1.0;
+    s.rough = 0.5;
+    TriInfo ti = triInfo[h.tri];
+    if (ti.material >= 0) {
+        Material m = materials[ti.material];
+        base = m.kdLayer.rgb;
+        s.rough = m.pbr.x;
+        metal = m.pbr.y;
+        specular = m.flags.z;
+        s.emission = m.emission.rgb;
+        s.emitter = m.flags.x > 0.5;
+        s.glass = m.emission.w > 0.5;
+        float coneTerm = ti.lodBase + log2(max(coneWidth, 1e-7) / h.scale) - log2(max(abs(dot(ng, rd)), 0.05));
+        vec3 uv1 = vec3(h.uv, 1.0);
+        vec2 uv = vec2(dot(m.baseU.xyz, uv1), dot(m.baseV.xyz, uv1));
+        // La rugosidad y la emisión usan las mismas UV que el color.
+        if (m.kdLayer.w >= 0.0) base *= sampleTexture(m.kdLayer.w, uv, coneTerm, m.baseU, m.baseV).rgb;
+        if (m.pbr.z >= 0.0) {
+            vec3 t = sampleTexture(m.pbr.z, uv, coneTerm, m.baseU, m.baseV).rgb;
+            s.rough *= t.g;
+            metal *= t.b;
+        }
+        if (m.pbr.w >= 0.0) s.emission *= sampleTexture(m.pbr.w, uv, coneTerm, m.baseU, m.baseV).rgb;
+        if (m.params.y >= 0.0 && F.lightInfo.y != 0) {
+            vec3 n;
+            if (normalFromMap(m, uv1, coneTerm, ng, h.tangent, n) && dot(n, rd) < -0.02) s.n = n;
+        }
+    }
+    s.rough = clamp(s.rough, 0.0, 1.0);
+    s.diffuse = base * (1.0 - metal);
+    s.f0 = s.glass ? base : mix(vec3(0.04 * specular), base, metal);
+    return s;
+}
+
+// Fresnel de Schlick para un espejo, y su versión integrada sobre el lóbulo de una superficie
+// rugosa (la aproximación de Karis para Unreal).
+vec3 fresnel(vec3 f0, float c) { return f0 + (1.0 - f0) * pow(1.0 - c, 5.0); }
+vec3 roughFresnel(vec3 f0, float rough, float c) {
+    if (maxc(f0) < 0.02) return f0; // casi sin brillo propio: tampoco de refilón
+    vec4 r = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+    float a = min(r.x * r.x, exp2(-9.28 * c)) * r.x + r.y;
+    vec2 ab = vec2(-1.04, 1.04) * a + r.zw;
+    return f0 * ab.x + ab.y;
+}
+
+// ---------------------------------------------------------------- luz de los emisores
+
+// Luz difusa que llega de un cilindro (irradiancia / pi, para radiancia 1): la integral de
+// cos(superficie) · sen(eje) / r^2 a lo largo del eje, que tiene fórmula cerrada. Se recorta la
+// parte del tubo que queda detrás de la superficie.
+float tubeDiffuse(Emitter e, vec3 p, vec3 n) {
+    vec3 a = e.a.xyz - p, b = e.b.xyz - p;
+    float na = dot(n, a), nb = dot(n, b);
+    if (na <= 0.0 && nb <= 0.0) return 0.0;
+    float side = 1.0;
+    if (e.b.w > 0.5) {
+        side = dot(normalize(a + b), -e.dir.xyz);
+        if (side <= 0.0) return 0.0;
+    }
+    if (na < 0.0) a = mix(a, b, na / (na - nb));
+    else if (nb < 0.0) b = mix(b, a, nb / (nb - na));
+    vec3 t = b - a;
+    float len = length(t), R = e.a.w;
+    if (len < 1e-5) return 0.0;
+    t /= len;
+    float l0 = dot(a, t), l1 = dot(b, t);
+    vec3 p0 = a - t * l0; // el punto del eje más cercano
+    float d2 = max(dot(p0, p0), R * R), d = sqrt(d2);
+    float r0 = 1.0 / (d2 + l0 * l0), r1 = 1.0 / (d2 + l1 * l1);
+    float i1 = 0.5 * ((l1 * r1 - l0 * r0) / d2 + (atan(l1 / d) - atan(l0 / d)) / (d2 * d));
+    float i2 = 0.5 * (r0 - r1);
+    return max(2.0 * R * d * (dot(n, p0) * i1 + dot(n, t) * i2), 0.0) * side / PI;
+}
+
+// ¿Se ve el punto k (0..1) del eje del emisor desde p? El rayo se para antes de llegar a su
+// propia superficie; los paneles (que no son una malla) se muestrean también a lo ancho.
+bool emitterVisible(Emitter e, vec3 p, float k, float across) {
+    vec3 x = mix(e.a.xyz, e.b.xyz, k);
+    if (e.b.w > 0.5) x += e.a.w * (2.0 * across - 1.0) * normalize(cross(e.b.xyz - e.a.xyz, e.dir.xyz));
+    vec3 L = x - p;
+    float d = length(L), tMax = d - (e.b.w > 0.5 ? 0.02 : 1.8 * e.a.w);
+    return tMax <= kEps || !inShadow(p, L / d, tMax);
+}
+
+// Luz difusa directa de todos los emisores con un solo rayo de sombra: se elige uno al azar en
+// proporción a lo que aporta, más o menos, y se divide entre esa probabilidad. Para elegir basta
+// tratarlo como un punto en su centro (evaluar la fórmula exacta de las 26 luces del garaje en
+// cada impacto costaba 3 ms por fotograma); la fórmula exacta, sólo con el elegido.
+vec3 directDiffuse(vec3 p, vec3 n, inout uint seed) {
+    float sum = 0.0, wy = 0.0;
+    int y = -1;
+    for (int i = 0; i < int(F.skyInfo.y); ++i) {
+        vec3 a = emitters[i].a.xyz - p, b = emitters[i].b.xyz - p, m = 0.5 * (a + b);
+        float c = max(dot(n, a), dot(n, b)); // el extremo que más asoma: si asoma algo, cuenta
+        if (c <= 0.0) continue;
+        if (emitters[i].b.w > 0.5 && dot(m, emitters[i].dir.xyz) >= 0.0) continue; // un panel, de espaldas
+        float d2 = dot(m, m) + emitters[i].dir.w;
+        float w = emitters[i].color.w * c / (d2 * sqrt(d2));
+        sum += w;
+        if (rand01(seed) * sum < w) { y = i; wy = w; }
+    }
+    if (y < 0 || sum < 1e-6) return vec3(0);
+    Emitter e = emitters[y];
+    float exact = tubeDiffuse(e, p, n);
+    if (exact <= 0.0) return vec3(0);
+    float k = rand01(seed), across = rand01(seed);
+    if (dot(n, mix(e.a.xyz, e.b.xyz, k) - p) <= 0.0) // ese trozo queda detrás: el extremo que no
+        k = dot(n, e.a.xyz - p) > dot(n, e.b.xyz - p) ? 0.0 : 1.0;
+    return emitterVisible(e, p, k, across) ? e.color.rgb * (exact * sum / wy) : vec3(0);
+}
+
+// Funciones de distribución del lóbulo GGX (ver tubeCoverage): la de una recta que lo cruza a
+// cualquier altura, y la que queda a lo largo de esa recta.
+float ggxAcross(float x) { return 0.5 * x / sqrt(1.0 + x * x); }
+float ggxAlong(float z) { return (atan(z) + z / (1.0 + z * z)) / PI; }
+
+// Qué parte del lóbulo de reflexión tapa el tubo (0..1). El lóbulo es el de GGX, alrededor de la
+// dirección de espejo r y más ancho en el plano de incidencia (v) que a los lados (u): mirando de
+// refilón un suelo mojado, los reflejos se estiran en vertical. Con las coordenadas divididas
+// entre su anchura (sigma) es 1 / (pi (1 + x^2 + y^2)^2), y el tubo, una franja recta de
+// semiancho w a distancia c del centro; las dos integrales (a lo ancho y a lo largo) tienen
+// fórmula. Las colas de GGX importan: un tubo es cientos de veces más brillante que el suelo, y
+// aunque sólo le toque un 1 % del lóbulo se ve (con una gaussiana salían cortes negros).
+// k: un punto del eje al azar (rnd) según lo que pesa cada uno, para el rayo de sombra.
+float tubeCoverage(Emitter e, vec3 p, vec3 r, vec3 u, vec3 v, vec2 sigma, float rnd, out float k) {
+    k = 0.5;
+    vec3 a = e.a.xyz - p, b = e.b.xyz - p;
+    float side = e.b.w > 0.5 ? -dot(normalize(a + b), e.dir.xyz) : 1.0; // un panel, visto de canto, es más estrecho
+    if (side <= 0.0) return 0.0;
+    float za = dot(a, r), zb = dot(b, r), ka = 0.0, kb = 1.0;
+    const float zMin = 0.05;
+    if (za < zMin && zb < zMin) return 0.0;
+    if (za < zMin) { ka = (zMin - za) / (zb - za); a = mix(a, b, ka); za = zMin; }
+    else if (zb < zMin) { kb = (zMin - za) / (zb - za); b = mix(e.a.xyz - p, b, kb); zb = zMin; }
+    vec2 A = vec2(dot(a, u), dot(a, v)) / (za * sigma), B = vec2(dot(b, u), dot(b, v)) / (zb * sigma);
+    vec2 s = B - A;
+    float len = length(s);
+    s = len > 1e-5 ? s / len : vec2(1, 0);
+    vec2 m = vec2(-s.y, s.x);
+    // Punto de la franja más cercano al centro del lóbulo, y el radio visto desde ahí.
+    float t = len > 1e-5 ? clamp(-dot(A, s) / len, 0.0, 1.0) : 0.5;
+    float z = 1.0 / mix(1.0 / za, 1.0 / zb, t);
+    vec2 mr = m / sigma;
+    float w = e.a.w * side / z * length(mr), c = dot(A, m);
+    float across = ggxAcross(c + w) - ggxAcross(c - w), q = 1.0 / sqrt(1.0 + c * c);
+    if (len > 1e-5) t = clamp(t + 0.5 * tan(PI * (rnd - 0.5) * 0.95) / (q * len), 0.04, 0.96); // sin llegar a los casquillos
+    k = mix(ka, kb, t * za / mix(zb, za, t)); // deshacer la perspectiva
+    float along = ggxAlong(dot(B, s) * q) - ggxAlong(dot(A, s) * q);
+    return max(across * along, 0.0);
+}
+
+// Las luces reflejadas en una superficie rugosa (sin el Fresnel), con un rayo de sombra.
+vec3 roughHighlights(Surface s, vec3 rd, inout uint seed) {
+    vec3 r = reflect(rd, s.n);
+    float c = max(dot(r, s.n), 0.05);
+    vec3 u = normalize(cross(s.n, r) + vec3(1e-5, 0, 0)), v = cross(r, u);
+    float alpha = s.rough * s.rough;
+    // La normal de las microcaras se desvía del orden de alpha; el reflejo, el doble.
+    vec2 sigma = 2.0 * alpha * vec2(c, 1.0);
+    float sum = 0.0, wy = 0.0, ky = 0.5, rnd = rand01(seed);
+    int y = -1;
+    for (int i = 0; i < int(F.skyInfo.y); ++i) {
+        float k, w = tubeCoverage(emitters[i], s.p, r, u, v, sigma, rnd, k) * luma(emitters[i].color.rgb);
+        if (w <= 1e-5) continue;
+        sum += w;
+        if (rand01(seed) * sum < w) { y = i; wy = w; ky = k; }
+    }
+    if (y < 0) return vec3(0);
+    Emitter e = emitters[y];
+    return emitterVisible(e, s.p, ky, 0.5) ? e.color.rgb * (sum / luma(e.color.rgb)) : vec3(0);
+}
+
+// ---------------------------------------------------------------- rayos secundarios
+
+// Lo que se ve por un rayo de luz indirecta o de reflejo, sin más rebotes. seeLights: si choca
+// con una luz, contarla (en un espejo) o no (si ya la contó una fórmula). Atraviesa el cristal.
+vec3 secondaryLight(vec3 ro, vec3 rd, float coneWidth, bool seeLights, inout uint seed) {
+    Hit g = intersectMasked(ro, rd, 0.0, kMaskNoGlass);
+    if (g.kind == -3) return vec3(0);
+    Surface s = surfaceAt(g, rd, coneWidth + F.p0.z * g.t);
+    if (s.emitter) return seeLights ? s.emission : vec3(0);
+    // Un rayo entre miles que choca con un faro no debe encender un píxel suelto.
+    vec3 e = seeLights ? s.emission : min(s.emission, vec3(2.0));
+    // De segunda mano, un metal rugoso se ve como si fuera mate.
+    vec3 albedo = s.diffuse + s.f0 * s.rough;
+    return e + albedo * (directDiffuse(s.p, s.n, seed) + kBounceAmbient);
+}
+
+// La historia de este punto en el fotograma anterior: luz difusa (gi) y reflejo (a), del píxel
+// donde estaba y sus 4 vecinos que sean la misma superficie. Cuantos más fotogramas lleva, más
+// pesa el centro: al principio quita grano, y luego no emborrona las sombras.
+bool history(Hit h, vec3 n, float camDist, out vec4 diffuse, out vec4 refl, out float motion) {
+    diffuse = refl = vec4(0);
+    motion = 0.0;
+    vec2 pp;
+    if (F.size.z == 4 || F.lightInfo.w == 0 || !previousPixel(h, pp)) return false;
+    motion = length(pp - (vec2(gl_GlobalInvocationID.xy) + 0.5));
+    ivec2 q0 = ivec2(floor(pp));
+    const ivec2 kTaps[5] = ivec2[5](ivec2(0, 0), ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1));
+    float wd = 0.0, wr = 0.0;
+    for (int k = 0; k < 5; ++k) {
+        ivec2 q = q0 + kTaps[k];
+        if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, F.size.xy))) continue;
+        Reservoir r = prevRes[q.y * F.size.x + q.x];
+        if (r.gi.w <= 0.0 || dot(r.b.xyz, n) < 0.95 || abs(r.b.w - camDist) > 0.03 * camDist) continue;
+        float w = k == 0 ? max(2.0, r.gi.w) : 1.0;
+        diffuse += vec4(r.gi.rgb, r.gi.w) * w;
+        wd += w;
+        if (r.a.w > 0.0) {
+            w = k == 0 ? 2.0 : 1.0;
+            refl += r.a * w;
+            wr += w;
+        }
+    }
+    if (wd <= 0.0) return false;
+    diffuse /= wd;
+    if (wr > 0.0) refl /= wr;
+    return true;
+}
+
+// ---------------------------------------------------------------- el camino de un píxel
+
+vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
+    vec3 ro = F.camPos.xyz, result = vec3(0), T = vec3(1);
+    float coneWidth = 0.0;
+    int bounce = 0;
+    uint seed = pcg(uint(pix.x) * 0x2545f491u + pcg(uint(pix.y) + pcg(uint(F.size.w) * 4u + uint(sampleIndex))));
+    for (int step = 0; step < kInteriorBounces + 6; ++step) {
+        Hit h = intersectMasked(ro, rd, 0.0, bounce == 0 ? 0xFFu : kMaskNoGlass);
+        if (step == 0) primary = h;
+        if (h.kind == -3) break; // fuera del edificio, negro
+        coneWidth += F.p0.z * h.t;
+        Surface s = surfaceAt(h, rd, coneWidth);
+        float c = clamp(-dot(rd, s.n), 0.0, 1.0);
+        if (s.glass) {
+            // Lámina fina: refleja según el ángulo y deja pasar el resto, teñido.
+            float R = 0.04 + 0.96 * pow(1.0 - c, 5.0);
+            if (maxc(T) * R > 0.003)
+                result += T * R * secondaryLight(s.p, reflect(rd, s.n), coneWidth, true, seed);
+            T *= (1.0 - R) * s.f0;
+            if (maxc(T) < 0.002) break;
+            ro = h.pos + rd * kEps;
+            continue;
+        }
+        result += T * s.emission;
+        if (s.emitter) break;
+
+        const bool first = bounce == 0;
+        const bool mirror = s.rough < kMirrorRoughness;
+        vec3 Fr = mirror ? fresnel(s.f0, c) : roughFresnel(s.f0, s.rough, c);
+        vec4 oldDiffuse = vec4(0), oldRefl = vec4(0);
+        float camDist = length(h.pos - F.camPos.xyz), motion = 0.0;
+        // La normal guardada es la de la malla: la del mapa cambia de un píxel a otro.
+        vec3 ng = dot(h.n, rd) > 0.0 ? -h.n : h.n;
+        bool known = first && history(h, ng, camDist, oldDiffuse, oldRefl, motion);
+
+        // 1. Luz difusa: la directa (un rayo de sombra) y un rebote, acumuladas en el tiempo. Con
+        // historia, cada bloque de 8x4 píxeles la recalcula un fotograma sí y otro no.
+        vec3 E = oldDiffuse.rgb;
+        float nD = oldDiffuse.w;
+        const bool turn = (((pix.x >> 3) + (pix.y >> 2) + F.size.w) & 1) == 0;
+        bool skip = known && nD >= 8.0 && !turn;
+        if (maxc(s.diffuse) > 0.002 && !skip) {
+            E = directDiffuse(s.p, s.n, seed);
+            if (first && F.camUp.w > 0.5) {
+                vec3 t = normalize(cross(abs(s.n.y) < 0.99 ? vec3(0, 1, 0) : vec3(1, 0, 0), s.n)), b = cross(s.n, t);
+                float u1 = rand01(seed), phi = 2.0 * PI * rand01(seed), r = sqrt(u1);
+                vec3 dir = t * (r * cos(phi)) + b * (r * sin(phi)) + s.n * sqrt(1.0 - u1);
+                E += secondaryLight(s.p, dir, coneWidth + 0.3, false, seed);
+            } else {
+                E += kBounceAmbient;
+            }
+            nD = known ? min(nD, kDiffuseHistory - 1.0) : 0.0;
+            E = mix(oldDiffuse.rgb, E, 1.0 / (nD + 1.0));
+            nD += 1.0;
+        }
+        result += T * s.diffuse * E;
+        T *= Fr;
+
+        // 2. Reflejo.
+        vec4 newRefl = vec4(0);
+        bool stop = maxc(T) < 0.002;
+        if (!stop && !mirror) {
+            // Los brillos anchos cambian poco al moverse la cámara: se acumulan con lo demás, que
+            // su rayo de sombra tiene grano. Los estrechos se dejan como están: no dejar estela.
+            const bool wide = s.rough > 0.35;
+            if (!wide) result += T * roughHighlights(s, rd, seed);
+            // El resto de lo que se refleja (paredes, coche): un rayo desviado al azar por la
+            // rugosidad. Con historia, también un fotograma sí y otro no (en los bloques que ese
+            // fotograma no recalculan la luz difusa, para repartir el trabajo).
+            if (known && oldRefl.w >= 4.0 && turn) {
+                newRefl = oldRefl;
+            } else {
+                float u1 = rand01(seed) * 0.98; // sin el 2 % más desviado: sólo traería grano
+                float r = s.rough * s.rough * sqrt(u1 / (1.0 - u1)), phi = 2.0 * PI * rand01(seed);
+                vec3 t = normalize(cross(abs(s.n.y) < 0.99 ? vec3(0, 1, 0) : vec3(1, 0, 0), s.n)), b = cross(s.n, t);
+                vec3 dir = reflect(rd, normalize(s.n + (t * cos(phi) + b * sin(phi)) * r));
+                if (dot(dir, ng) <= 0.0) dir = reflect(dir, ng);
+                vec3 L = secondaryLight(s.p, dir, coneWidth + 0.2 * s.rough, false, seed);
+                if (wide) L += roughHighlights(s, rd, seed);
+                float nR = known ? min(oldRefl.w, motion > 0.5 ? 5.0 : kReflectHistory - 1.0) : 0.0;
+                newRefl = vec4(mix(oldRefl.rgb, L, 1.0 / (nR + 1.0)), nR + 1.0);
+            }
+            result += T * newRefl.rgb;
+            stop = true;
+        }
+        if (first && F.size.z != 4)
+            curRes[pix.y * F.size.x + pix.x] = Reservoir(newRefl, vec4(ng, camDist), vec4(E, max(nD, 1.0)));
+        if (stop || ++bounce >= kInteriorBounces) break;
+        ro = s.p;
+        rd = reflect(rd, s.n);
+        if (dot(rd, ng) <= 0.0) rd = reflect(rd, ng);
+    }
+    return result;
+}

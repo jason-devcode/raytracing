@@ -6,6 +6,7 @@
 #include "instance_builder.h"
 
 #include <memory>
+#include <string>
 #include <vector>
 
 struct MeshGPU;
@@ -16,6 +17,7 @@ struct SceneAssets {
     const MeshGPU* center = nullptr;   // el modelo del centro (el coche)
     const MeshGPU* grass[3] = {};      // parches de 1x1 m de briznas
     const MeshGPU* crystal = nullptr;  // prisma de cuarzo
+    const MeshGPU* interior = nullptr; // la escena de Blender del escenario de interior
 };
 
 class Scenario {
@@ -26,10 +28,23 @@ public:
                        std::vector<PointLight>& lights) = 0;
     // Distancia a la que la bruma lo tapa todo.
     virtual float fogDistance(const FrameInput& in) const { return in.viewDist; }
+    // Interior: sin sol ni cielo; se traza con la variante raytrace_interior del shader.
+    virtual bool interior() const { return false; }
 };
 
 std::unique_ptr<Scenario> makeSeaScenario();    // 0: el mar, la plataforma de mosaico y el mundo infinito
 std::unique_ptr<Scenario> makeValleyScenario(); // 1: el valle de pasto (Frutiger Aero)
+
+std::unique_ptr<Scenario> makeInteriorScenario(); // 2: una escena de interior de Blender (el garaje)
+
+// Las luces y la cámara de una escena exportada con gpu/tools/export_blend.py (el fichero .luces).
+struct SceneLights {
+    std::vector<EmitterGPU> emitters;
+    bool hasCamera = false;
+    Vec3 camPos, camDir;
+    float camFov = 50.0f; // vertical, en grados
+    bool load(const std::string& path, std::string& error);
+};
 
 // Piezas comunes. El modelo del centro (el coche o, si no hay, la tetera) girando sobre una
 // plataforma cuya cara de arriba está a la altura top.

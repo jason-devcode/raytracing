@@ -28,18 +28,20 @@ struct TriInfo {
 };
 layout(std430, set = 0, binding = 8) readonly buffer TriInfos { TriInfo triInfo[]; };
 struct Material {
-    vec4 kdLayer; // rgb = color difuso (Kd), w = capa en el array de texturas (-1 = sin textura)
-    vec4 params;  // x = reflectividad, y = capa del mapa de normales (-1 = no tiene), z = su intensidad,
+    vec4 kdLayer; // rgb = color difuso (Kd), w = su número en textures[] (-1 = sin textura)
+    vec4 params;  // x = reflectividad, y = número del mapa de normales (-1 = no tiene), z = su intensidad,
                   // w = barniz (1: los reflejos usan la normal sin el mapa)
     vec4 emission; // rgb = luz que emite (faros, pilotos), w = cristal (1: la luz lo atraviesa)
     vec4 baseU, baseV;     // UV de la textura de color: u' = dot(baseU.xyz, (u, v, 1)), v' igual
     vec4 normalU, normalV; // UV del mapa de normales (cada textura se repite a su manera)
+    // Sólo en las escenas de interior (rt/interior.glsl):
+    vec4 pbr;   // x = rugosidad, y = metal, z = textura de los dos (G, B) o -1, w = de emisión o -1
+    vec4 flags; // x = es un emisor de la lista de luces, y = recortado por alfa, z = brillo (1 = el 4 % normal)
 };
 layout(std430, set = 0, binding = 9) readonly buffer Materials { Material materials[]; };
-layout(set = 0, binding = 10) uniform sampler2DArray textures;
+layout(set = 0, binding = 10) uniform sampler2D textures[256]; // kMaxTextures: color (sRGB) y datos
 // Tangente (xyz) y signo de la bitangente (w) de cada esquina: la base del mapa de normales.
 layout(std430, set = 0, binding = 11) readonly buffer CornerTangents { vec4 cornerTangents[]; };
-layout(set = 0, binding = 12) uniform sampler2DArray normalMaps; // lineales, no sRGB
 // ReSTIR: el reservorio de cada píxel. a = (luz elegida, W, M, -), b = (normal, distancia a la
 // cámara) del punto, para saber si el reservorio de un píxel vecino sirve aquí. Se lee el del
 // fotograma anterior y se escribe el de este.
@@ -70,7 +72,8 @@ layout(std140, set = 0, binding = 5) uniform Frame {
     vec4 sunColor;  // rgb = luz del sol (de día) o de la luna (de noche); w = noche (0..1)
     ivec4 lightInfo;      // x = número de luces puntuales, y = mapas de normales (0/1),
                           // z = ReSTIR (0/1), w = hay reservorios del fotograma anterior (0/1)
-    vec4 skyInfo;         // x = cuánto de la textura de cielo actual frente a la anterior
+    vec4 skyInfo;         // x = cuánto de la textura de cielo actual frente a la anterior;
+                          // y = número de emisores (interiores)
 } F;
 
 // Luces puntuales (farolas, farolillos): hasta 1024.

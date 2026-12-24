@@ -1,7 +1,8 @@
 // Recorrido de la escena: intersectScene() (TLAS + terreno/mar) y rayos de sombra.
 // Parte de raytrace.comp (se incluye en este orden; ver la lista allí).
 
-Hit intersectScene(vec3 ro, vec3 rd, float travelled) {
+// mask: qué instancias ve el rayo (ver las máscaras en bindings.glsl).
+Hit intersectMasked(vec3 ro, vec3 rd, float travelled, uint mask) {
     Hit h;
     h.t = INF;
     h.kind = -3;
@@ -15,6 +16,7 @@ Hit intersectScene(vec3 ro, vec3 rd, float travelled) {
     // vaya más allá de lo necesario se corta donde el rayo ya está por debajo de todas las
     // olas (y = -A): de ahí en adelante seguro que ha tocado el agua antes.
     float tMax = INF;
+#ifndef RT_INTERIOR
     if (isValley()) {
         // El terreno nunca baja de y = 0: por debajo de ese plano seguro que ya lo tocó.
         if (rd.y < -1e-6 && ro.y > 0.0) tMax = -ro.y / rd.y + kEps;
@@ -24,10 +26,12 @@ Hit intersectScene(vec3 ro, vec3 rd, float travelled) {
         tMax = (flatSea ? tFlat : (-A - ro.y) / rd.y) + kEps;
     }
 
+#endif
+
     // Ray query: el hardware recorre el TLAS y los BLAS. Las cajas de las esferas son
     // "candidatas": el shader decide si de verdad hay impacto y en qué t.
     rayQueryEXT q;
-    rayQueryInitializeEXT(q, tlas, gl_RayFlagsNoneEXT, 0xFF, ro, kEps, rd, tMax);
+    rayQueryInitializeEXT(q, tlas, gl_RayFlagsNoneEXT, mask, ro, kEps, rd, tMax);
     float best = tMax;
     while (rayQueryProceedEXT(q)) {
         if (rayQueryGetIntersectionTypeEXT(q, false) == gl_RayQueryCandidateIntersectionAABBEXT) {
@@ -37,12 +41,19 @@ Hit intersectScene(vec3 ro, vec3 rd, float travelled) {
                 rayQueryGenerateIntersectionEXT(q, t);
             }
         }
+#ifdef RT_INTERIOR
+        else if (cutoutHit(q)) rayQueryConfirmIntersectionEXT(q);
+#endif
     }
     bool object = rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
     float tObj = object ? rayQueryGetIntersectionTEXT(q, true) : INF;
     float tw;
+#ifdef RT_INTERIOR
+    bool water = false;
+#else
     bool water = isValley() ? intersectTerrain(ro, rd, tObj, tw) // el prado
                             : intersectWater(ro, rd, tObj, travelled, F.sunTime.w, F.p1.x, tw); // sólo si está antes
+#endif
     if (object && !water) {
         h.t = tObj;
         h.obj = rayQueryGetIntersectionInstanceCustomIndexEXT(q, true);
@@ -87,6 +98,7 @@ Hit intersectScene(vec3 ro, vec3 rd, float travelled) {
     }
     return h;
 }
+Hit intersectScene(vec3 ro, vec3 rd, float travelled) { return intersectMasked(ro, rd, travelled, 0xFFu); }
 
 // Rayo de sombra hasta tMax: basta con el primer impacto. Las bombillas no cuentan.
 bool inShadow(vec3 p, vec3 L, float tMax) {
@@ -97,6 +109,21 @@ bool inShadow(vec3 p, vec3 L, float tMax) {
             float t;
             if (proceduralHit(q, t) && t < tMax) rayQueryGenerateIntersectionEXT(q, t);
         }
+#ifdef RT_INTERIOR
+        else if (cutoutHit(q)) rayQueryConfirmIntersectionEXT(q);
+#endif
     }
     return rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+}
+
+// Píxel (continuo) donde se veía este punto en el fotograma anterior.
+bool previousPixel(Hit h, out vec2 prevPx) {
+    vec3 prevWorld = h.pos;
+    if (h.kind >= 0) { // objeto que se mueve: el mismo punto con la transformación anterior
+        Obj o = objs[h.obj];
+        vec4 op = vec4(h.objPos, 1.0);
+        prevWorld = vec3(dot(o.prev0, op), dot(o.prev1, op), dot(o.prev2, op));
+    }
+    return projectDir(prevWorld - F.prevPos.xyz, F.prevFwd.xyz, F.prevRight.xyz, F.prevUp.xyz, F.prevPos.w,
+                      F.prevFwd.w, prevPx);
 }
