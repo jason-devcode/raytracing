@@ -29,31 +29,45 @@ void main() {
     // (Sin esto, las curvas de nivel de un ruido suave son siempre las mismas "patatas".)
     g += 900.0 * (vec2(valueNoise(vec3(g / 2700.0, 101.5)), valueNoise(vec3(g / 2700.0, 113.5))) - 0.5);
     g += 330.0 * (vec2(valueNoise(vec3(g / 640.0, 127.5)), valueNoise(vec3(g / 640.0, 139.5))) - 0.5);
-    // Primero, el tiempo de la zona (decenas de km): comarcas casi despejadas y otras cargadas.
-    // Dentro de cada una, grupos de nubes con claros entre ellos, a escalas cada vez menores y
-    // cada una con su giro, para que no caigan en filas. El umbral cambia con la zona: donde es
-    // alto sólo asoman unas pocas y pequeñas.
-    float zone = 0.65 * valueNoise(vec3(kTurn2 * g / 23000.0, 61.5)) + 0.35 * valueNoise(vec3(g / 9500.0, 73.5));
-    zone = smoothstep(0.25, 0.65, zone);
-    // De lejos, las nubes pequeñas se apiñan en unos pocos píxeles y parecen ruido: se dejan sólo
-    // los grupos grandes.
+    // Primero, el tiempo de cada zona, de despejado (0) a cargado (1), en manchas de 5 a 20 km. Y
+    // según él, qué tipo de nube hay:
+    //   - despejado: claros amplios, con alguna nubecita suelta;
+    //   - a medias: muchas nubes pequeñas y bajas, dispersas;
+    //   - cargado: cúmulos grandes en grupos, y entre ellos todavía huecos.
+    // Con un solo tipo en todas partes salía un empedrado regular.
+    float zone = 0.60 * valueNoise(vec3(kTurn2 * g / 17000.0, 61.5)) + 0.40 * valueNoise(vec3(g / 6500.0, 73.5));
+    zone = clamp((zone - 0.27) / 0.46, 0.0, 1.0);
     float distant = smoothstep(9000.0, 38000.0, length(x));
-    float c = 0.17 * valueNoise(vec3(g / 5300.0, 0.5)) + 0.38 * valueNoise(vec3(kTurn2 * g / 2100.0, 7.5)) +
-              0.31 * mix(valueNoise(vec3(kTurn2 * kTurn2 * g / 1050.0, 13.5)), 0.5, 0.4 * distant) +
-              0.14 * mix(valueNoise(vec3(g / 470.0, 19.5)), 0.5, distant);
-    float edge = mix(0.53, 0.44, zone) + 0.03 * distant;
-    float up = smoothstep(edge, edge + 0.20, c);
-    // La mayoría se queda baja; sólo crecen torres donde la corriente es fuerte y la zona está
-    // cargada.
-    float top = 0.30 + 0.70 * up * mix(0.7, 1.0, zone);
+    // De refilón, la vista cruza muchas nubes seguidas y tapa los huecos: cuanto más lejos, menos.
+    float sparse = 0.065 * smoothstep(5000.0, 45000.0, length(x));
+
+    // Las grandes: de 5 km a 500 m, cada escala con su giro para que no caigan en filas.
+    float big = 0.22 * valueNoise(vec3(g / 5300.0, 0.5)) + 0.41 * valueNoise(vec3(kTurn2 * g / 2300.0, 7.5)) +
+                0.24 * valueNoise(vec3(kTurn2 * kTurn2 * g / 1050.0, 13.5)) +
+                0.13 * mix(valueNoise(vec3(g / 470.0, 19.5)), 0.5, distant);
+    float edge = mix(0.70, 0.435, smoothstep(0.22, 0.80, zone)) + sparse;
+    float upBig = smoothstep(edge, edge + 0.20, big);
+    // Las pequeñas, dispersas. De lejos sobran: apiñadas en unos píxeles parecen ruido.
+    float small = 0.52 * valueNoise(vec3(kTurn2 * g / 1350.0, 23.5)) + 0.30 * valueNoise(vec3(g / 610.0, 29.5)) +
+                  0.18 * valueNoise(vec3(kTurn2 * g / 290.0, 37.5));
+    edge = mix(0.67, 0.55, smoothstep(0.05, 0.45, zone)) + sparse;
+    float upSmall = smoothstep(edge, edge + 0.16, small) * (1.0 - 0.8 * distant);
+
+    float up = max(upBig, 0.55 * upSmall);
+    // Las pequeñas son bajas; las grandes crecen tanto más cuanto más cargada está la zona.
+    // La altura es la de la nube entera, no la del punto: sube como una columna y acaba en cúpula. (Si
+    // depende de lo cerca que se está del centro, salen conos.)
+    float tall = 0.6 * valueNoise(vec3(kTurn2 * g / 3100.0, 171.5)) + 0.4 * valueNoise(vec3(g / 900.0, 179.5));
+    tall = mix(0.55, 1.20, smoothstep(0.30, 0.70, tall)) * mix(0.75, 1.0, zone);
+    float top = max(0.24 + (tall - 0.24) * sqrt(smoothstep(0.0, 0.45, upBig)), 0.22 + 0.22 * upSmall);
     // Las torres más altas (hasta 5 km) se dejan lejos, donde se ven de perfil, de pie unas detrás
     // de otras, cerrando la cúpula. Encima de la cámara taparían medio cielo.
     float towers = smoothstep(0.35, 0.75, valueNoise(vec3(kTurn2 * g / 7000.0, 87.5)));
-    top *= 1.0 + smoothstep(7000.0, 26000.0, length(x)) * up * (0.25 + 0.75 * towers);
-    // La panza es redonda: hacia el borde de cada nube, la base sube. (Con la base recta, desde
-    // abajo cada nube era un disco plano.) Y la altura a la que condensa el vapor cambia algo de una nube a otra (el aire de cada sitio
-    // tiene su humedad) y ondula dentro de cada una. Con todas a la misma formaban un techo.
-    float base = 0.26 * (1.0 - up) * (1.0 - up) + 0.10 * valueNoise(vec3(kTurn2 * g / 3400.0, 41.5)) + 0.06 * valueNoise(vec3(g / 640.0, 21.5));
+    top *= 1.0 + smoothstep(7000.0, 26000.0, length(x)) * smoothstep(0.05, 0.5, upBig) * (0.25 + 0.95 * towers);
+    // La base es casi plana: la altura a la que condensa el vapor, que cambia poco a poco de un
+    // sitio a otro (el aire de cada uno tiene su humedad). Sólo sube en el mismo borde de la nube;
+    // si sube desde el centro, por debajo se ven festones, como bolsas colgando.
+    float base = 0.13 * pow(1.0 - up, 4.0) + 0.12 * valueNoise(vec3(kTurn2 * g / 4300.0, 41.5));
     // Cada nube está en un momento de su vida, y las partes finas van siempre más adelantadas.
     float age = 0.60 * valueNoise(vec3(kTurn2 * g / 3900.0, 151.5)) + 0.40 * valueNoise(vec3(g / 1300.0, 163.5));
     age = clamp(smoothstep(0.34, 0.66, age) + 0.55 * (1.0 - up) * (1.0 - up), 0.0, 1.0) * (1.0 - 0.6 * distant);

@@ -27,6 +27,9 @@ public:
     VkImageView currentView() const { return img[cur].view; }
     VkImageView previousView() const { return img[prev].view; }
     VkSampler sampler() const { return samp; }
+    // Lo que refleja el mar lejano, por rumbos (sea_sky.comp).
+    VkImageView seaView() const { return sea.view; }
+    VkSampler repeatSampler() const { return noiseSamp; }
     float blend() const { return blendNow; }
     // Segundos de viento entre lo que hay en cada textura y ahora (negativo: se horneó adelantada).
     float currentAge() const { return now - bakedAt[cur]; }
@@ -60,6 +63,9 @@ private:
     VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
     VkDescriptorPool pool = VK_NULL_HANDLE;
     VkDescriptorSet sets[5] = {}; // las salidas: 3 texturas del cielo, el ruido y el mapa
+    VkDescriptorSet seaSets[3][3] = {}; // [actual][anterior]
+    Image sea;
+    void averageForSea(VkCommandBuffer cmd);
     void makeMap(VkCommandBuffer cmd, float time);
-    ComputePipeline pipe, mapPipe;
+    ComputePipeline pipe, mapPipe, seaPipe;
 };

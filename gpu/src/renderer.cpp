@@ -29,7 +29,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
 
     // Descriptores: TLAS, 3 imágenes de salida, objetos, parámetros del fotograma, y los datos
     // de las mallas: normales y UVs por esquina, info por triángulo, materiales y texturas.
-    constexpr uint32_t kBindings = 19;
+    constexpr uint32_t kBindings = 20;
     VkDescriptorSetLayoutBinding b[kBindings]{};
     const VkDescriptorType types[kBindings] = {
         VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
@@ -41,7 +41,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER};
+        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER};
     for (uint32_t i = 0; i < kBindings; ++i) {
         b[i].binding = i;
         b[i].descriptorType = types[i];
@@ -57,7 +57,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
                                      {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 12},
                                      {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 32},
                                      {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4},
-                                     {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, (kMaxTextures + 2) * VkContext::kFramesInFlight}};
+                                     {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, (kMaxTextures + 3) * VkContext::kFramesInFlight}};
     VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pci.maxSets = VkContext::kFramesInFlight;
     pci.poolSizeCount = 5;
@@ -407,10 +407,11 @@ void GpuRenderer::fillFrameUniform(VkCommandBuffer cmd, const FrameInput& in, Sl
         u.skyInfo[2] = sky.currentAge();
         u.skyInfo[3] = sky.previousAge();
         // Las dos texturas de cielo que funde el raytracer (cambian al terminar cada horneado).
-        VkDescriptorImageInfo ii[2] = {{sky.sampler(), sky.currentView(), VK_IMAGE_LAYOUT_GENERAL},
-                                       {sky.sampler(), sky.previousView(), VK_IMAGE_LAYOUT_GENERAL}};
-        VkWriteDescriptorSet w[2]{};
-        for (int k = 0; k < 2; ++k) {
+        VkDescriptorImageInfo ii[3] = {{sky.sampler(), sky.currentView(), VK_IMAGE_LAYOUT_GENERAL},
+                                       {sky.sampler(), sky.previousView(), VK_IMAGE_LAYOUT_GENERAL},
+                                       {sky.repeatSampler(), sky.seaView(), VK_IMAGE_LAYOUT_GENERAL}};
+        VkWriteDescriptorSet w[3]{};
+        for (int k = 0; k < 3; ++k) {
             w[k].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             w[k].dstSet = s.set;
             w[k].dstBinding = uint32_t(17 + k);
@@ -418,7 +419,7 @@ void GpuRenderer::fillFrameUniform(VkCommandBuffer cmd, const FrameInput& in, Sl
             w[k].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
             w[k].pImageInfo = &ii[k];
         }
-        vkUpdateDescriptorSets(vk->device, 2, w, 0, nullptr);
+        vkUpdateDescriptorSets(vk->device, 3, w, 0, nullptr);
     }
     // Sol algo cálido (la luz directa del sol es más amarilla que la del cielo, que es azul) y
     // luna tenue y fría.

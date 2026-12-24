@@ -277,6 +277,7 @@ gpu/shaders/rt/*.glsl       sus módulos (cámara, escena, valle, óptica, cielo
 gpu/shaders/clouds.comp     horneado de las nubes
 gpu/shaders/cloud_noise.comp  ruido 3D del que salen sus formas
 gpu/shaders/cloud_map.comp    dónde hay nubes y cuánto crecen
+gpu/shaders/sea_sky.comp      el reflejo medio del cielo en el mar lejano
 gpu/shaders/common.glsl, textures.glsl   mar, tablero y texturas (traducidos de la versión CPU)
 ```
 
@@ -670,9 +671,12 @@ Sin (izquierda) y con (derecha) iluminación global:
     borde quebrado, como en un cúmulo. Antes era un ruido liso deformado por otro, y las nubes
     parecían de plastilina. El ruido está en una textura 3D de 128³ que se calcula al arrancar
     (`cloud_noise.comp`).
-  - **Reparto**: primero el tiempo de cada zona (decenas de km: unas casi despejadas, otras
-    cargadas) y, dentro, nubes de 2 km a 500 m, compactas y separadas. La base de cada una sube
-    hacia los bordes: la panza es redonda (con la base recta, desde abajo se veían discos planos).
+  - **Reparto por tipos**: cada zona de 5 a 20 km tiene su tiempo. Donde está despejado hay claros
+    amplios y alguna nubecita; a medias, muchas pequeñas, bajas y dispersas; cargado, cúmulos
+    grandes en grupos. Con un solo tipo en todas partes salía un empedrado regular. La cobertura
+    baja con la distancia, porque de refilón la vista cruza muchas nubes y tapa los huecos. La
+    base es casi plana pero deshilachada, y las torres suben como columnas y acaban en cúpula (la
+    altura es de la nube entera; si depende de lo cerca que se está del centro, salen conos).
     Todo eso va en un "mapa del tiempo" visto desde arriba (`cloud_map.comp`), calculado una vez
     por cielo: hacerlo en cada paso de cada rayo salía mucho más caro.
   - **Azar**: los contornos se deforman a dos escalas, el viento inclina las torres y cada nube
@@ -682,7 +686,8 @@ Sin (izquierda) y con (derecha) iluminación global:
   - **El horizonte del mar**: antes todo se fundía con una bruma a 80 m, para disimular que los
     objetos aparecen de golpe, y eso borraba también el horizonte y el pie de las nubes. Ahora sólo
     los objetos se vuelven transparentes en ese límite. El mar lejano refleja la media de una zona
-    de cielo: en cada píxel caben miles de olas, y con un rayo por píxel salía moteado.
+    de cielo, precalculada por rumbos en cada fotograma (`sea_sky.comp`): en cada píxel caben miles
+    de olas, y con un rayo por píxel salía moteado.
   - **Sombra propia**: pasos de 7 a 40 m dentro de la nube y, cada dos, 9 hacia el sol con el
     relieve de verdad, así que cada bulto da sombra al siguiente. Con una versión simplificada de
     la nube para esa cuenta (lo que había antes) las grietas no existían y parecía aerografiada.

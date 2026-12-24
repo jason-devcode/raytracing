@@ -75,7 +75,14 @@ float density(vec3 p, float t, int detail) {
     float up = map.r, top = map.g, age = map.a;
     hf -= map.b; // la altura a la que condensa el vapor aquí
     if (up <= 0.0 || hf <= 0.0 || hf >= top) return 0.0;
-    float d = mix(0.45, 1.0, up) * smoothstep(0.0, 0.10, up) * smoothstep(0.0, 0.14, hf) *
+    if (hf < 0.30) {
+        // Y deshilachada: jirones y bultos que cuelgan más o menos, de 600 a 40 m.
+        vec2 r1 = textureLod(cloudNoise, q / 2350.0 + 0.53, 0.0).rg, r2 = textureLod(cloudNoise, kTurn * q / 830.0 + 0.19, 0.0).rg;
+        float hang = 0.34 * r1.r + 0.26 * r1.g + 0.22 * r2.r + 0.18 * r2.g;
+        hf -= 0.30 * clamp(0.78 - hang, 0.0, 0.5) * (1.0 - hf / 0.30);
+        if (hf <= 0.0) return 0.0;
+    }
+    float d = mix(0.45, 1.0, up) * smoothstep(0.0, 0.10, up) * smoothstep(0.0, 0.11, hf) *
               (1.0 - smoothstep(0.35 * top, top, hf));
     if (d <= 0.0) return 0.0;
     vec2 big = textureLod(cloudNoise, q / 5200.0, 0.0).rg;
@@ -210,7 +217,7 @@ void main() {
             float sun = 0.0, a = 1.0, b = 1.0, g = 1.0;
             for (int o = 0; o < 3; ++o) {
                 sun += a * exp(-shade * b) * mix(henyeyGreenstein(cosTheta, 0.70 * g), henyeyGreenstein(cosTheta, -0.25 * g), 0.3);
-                a *= 0.55;
+                a *= 0.45;
                 b *= 0.35;
                 g *= 0.5;
             }
@@ -235,7 +242,7 @@ void main() {
                 }
                 soft = mix(1.0, clamp(0.92 + 1.15 * sum, 0.55, 1.35), base);
             }
-            vec3 light = (P.sunColor.rgb * sun * mix(0.32, 0.60, night) + fromSky * 0.68 * mix(0.10, 1.0, skyThrough) +
+            vec3 light = (P.sunColor.rgb * sun * mix(0.30, 0.60, night) + fromSky * 0.68 * mix(0.10, 1.0, skyThrough) +
                           fromGround + fromHorizon * mix(0.45, 1.0, 1.0 / (1.0 + 0.12 * side))) * soft;
             // Integración que conserva la energía en cada paso.
             float ext = d * kSigma;

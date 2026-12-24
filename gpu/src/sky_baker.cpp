@@ -24,6 +24,7 @@ bool SkyBaker::init(VkContext& ctx, std::string& error) {
                             VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, kNoiseSize);
     map = vk->createImage(kMapSize, kMapSize, VK_FORMAT_R16G16B16A16_SFLOAT,
                           VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+    sea = vk->createImage(256, 1, VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     // Descriptores del horneado: la imagen de salida, el ruido y el mapa.
     VkDescriptorSetLayoutBinding b[3] = {
         {0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
@@ -33,9 +34,9 @@ bool SkyBaker::init(VkContext& ctx, std::string& error) {
     lci.bindingCount = 3;
     lci.pBindings = b;
     VK_CHECK(vkCreateDescriptorSetLayout(vk->device, &lci, nullptr, &setLayout));
-    VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 5}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 10}};
+    VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 14}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 28}};
     VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    pci.maxSets = 5;
+    pci.maxSets = 14;
     pci.poolSizeCount = 2;
     pci.pPoolSizes = ps;
     VK_CHECK(vkCreateDescriptorPool(vk->device, &pci, nullptr, &pool));
@@ -60,6 +61,26 @@ bool SkyBaker::init(VkContext& ctx, std::string& error) {
         }
         vkUpdateDescriptorSets(vk->device, 3, w, 0, nullptr);
     }
+    // El reflejo del mar: la tira de salida y las dos texturas del cielo, en cada combinación.
+    for (int c = 0; c < 3; ++c)
+        for (int p = 0; p < 3; ++p) {
+            ai.descriptorSetCount = 1;
+            VK_CHECK(vkAllocateDescriptorSets(vk->device, &ai, &seaSets[c][p]));
+            const VkDescriptorImageInfo info[3] = {{VK_NULL_HANDLE, sea.view, VK_IMAGE_LAYOUT_GENERAL},
+                                                   {samp, img[c].view, VK_IMAGE_LAYOUT_GENERAL},
+                                                   {samp, img[p].view, VK_IMAGE_LAYOUT_GENERAL}};
+            VkWriteDescriptorSet w[3]{};
+            for (uint32_t k = 0; k < 3; ++k) {
+                w[k].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                w[k].dstSet = seaSets[c][p];
+                w[k].dstBinding = k;
+                w[k].descriptorCount = 1;
+                w[k].descriptorType = b[k].descriptorType;
+                w[k].pImageInfo = &info[k];
+            }
+            vkUpdateDescriptorSets(vk->device, 3, w, 0, nullptr);
+        }
+    if (!seaPipe.create(vk->device, "sea_sky", setLayout, 48, error)) return false;
     if (!pipe.create(vk->device, "clouds", setLayout, 48, error)) return false;
 
     if (!mapPipe.create(vk->device, "cloud_map", setLayout, 48, error)) return false;
@@ -69,6 +90,9 @@ bool SkyBaker::init(VkContext& ctx, std::string& error) {
     if (!noisePipe.create(vk->device, "cloud_noise", setLayout, 0, error)) return false;
     cmd = vk->beginOneShot();
     VkContext::imageBarrier(cmd, noise.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+                            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                            VK_ACCESS_SHADER_WRITE_BIT);
+    VkContext::imageBarrier(cmd, sea.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
                             VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                             VK_ACCESS_SHADER_WRITE_BIT);
     VkContext::imageBarrier(cmd, map.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
@@ -83,6 +107,20 @@ bool SkyBaker::init(VkContext& ctx, std::string& error) {
     vk->endOneShot(cmd);
     noisePipe.destroy(vk->device);
     return true;
+}
+
+void SkyBaker::averageForSea(VkCommandBuffer cmd) {
+    const float pc[12] = {blendNow, currentAge(), previousAge()};
+    auto barrier = [&](VkAccessFlags from, VkAccessFlags to) {
+        VkContext::imageBarrier(cmd, sea.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, from, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, to);
+    };
+    barrier(VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, seaPipe.pipeline);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, seaPipe.layout, 0, 1, &seaSets[cur][prev], 0, nullptr);
+    vkCmdPushConstants(cmd, seaPipe.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, pc);
+    vkCmdDispatch(cmd, sea.width / 8, 1, 1);
+    barrier(VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
 }
 
 void SkyBaker::makeMap(VkCommandBuffer cmd, float time) {
@@ -136,6 +174,7 @@ void SkyBaker::update(VkCommandBuffer cmd, const Vec3& sunDir, const Vec3& sunCo
         mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &mb,
                              0, nullptr, 0, nullptr);
+        averageForSea(cmd);
         return;
     }
     if (row >= kH) {
@@ -154,6 +193,7 @@ void SkyBaker::update(VkCommandBuffer cmd, const Vec3& sunDir, const Vec3& sunCo
     } else {
         blendNow = float(row) / float(kH);
     }
+    averageForSea(cmd);
 }
 
 void SkyBaker::bakeRows(VkCommandBuffer cmd) {
@@ -177,6 +217,8 @@ void SkyBaker::destroy() {
     for (Image& im : img) vk->destroyImage(im);
     vk->destroyImage(noise);
     vk->destroyImage(map);
+    vk->destroyImage(sea);
+    seaPipe.destroy(vk->device);
     mapPipe.destroy(vk->device);
     vkDestroySampler(vk->device, samp, nullptr);
     vkDestroySampler(vk->device, noiseSamp, nullptr);

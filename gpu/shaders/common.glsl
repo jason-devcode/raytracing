@@ -141,6 +141,16 @@ vec3 skyDecode(vec2 uv) {
 const float kEarthRadius = 6360e3;
 const vec3 kWind = vec3(7.0, 0.0, 3.0); // m/s: el ruido de las nubes se lee en p + kWind·t
 
+// Dónde está ahora en la textura lo que se ve en la dirección rd, si se horneó hace age segundos
+// (o para dentro de -age): el viento ha movido las nubes. Se busca el punto del rayo a la altura
+// típica de las bases, que es lo que se ve desde abajo, y se deshace lo que ha avanzado. Así las
+// nubes se mueven en cada fotograma, y las dos texturas que se funden coinciden aunque se
+// hornearan con medio minuto de diferencia (si no, se verían dobles).
+vec2 cloudCoord(vec3 rd, float age) {
+    const float H = 1700.0;
+    float t = 2.0 * H / (rd.y + sqrt(rd.y * rd.y + 2.0 * H / kEarthRadius)); // con la curvatura de la Tierra
+    return skyEncode(rd * t + kWind * age);
+}
 // El mapa del tiempo (cloud_map.comp): cubre 150 km a cada lado con los texels apretados cerca de
 // la cámara (la raíz cuadrada de la distancia): ~30 m a 2 km, ~240 m a 100 km.
 const float kCloudMapRadius = 150000.0;

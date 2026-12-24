@@ -1,0 +1,31 @@
+#version 460
+// Lo que refleja por término medio el mar lejano, según el rumbo: allí en cada píxel caben miles de
+// olas, cada una mirando a un sitio, así que se ve la media de una zona amplia de cielo. Una tira de
+// 256 rumbos, cada uno con la media de 32x16 lecturas de las nubes horneadas (rgb = su luz,
+// a = cuánto cielo de detrás se ve). Se rehace en cada fotograma: son microsegundos, y tomar unas
+// pocas muestras al azar en cada píxel dejaba grano.
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+
+layout(local_size_x = 8) in;
+layout(set = 0, binding = 0, rgba16f) uniform writeonly image2D outStrip;
+layout(set = 0, binding = 1) uniform sampler2D skyNow;
+layout(set = 0, binding = 2) uniform sampler2D skyBefore;
+layout(push_constant) uniform Params {
+    vec4 sky; // x = cuánto de la actual, y, z = antigüedad de la actual y de la anterior
+} P;
+
+void main() {
+    int x = int(gl_GlobalInvocationID.x), n = imageSize(outStrip).x;
+    vec4 sum = vec4(0.0);
+    float total = 0.0;
+    for (int j = 0; j < 16; ++j)
+        for (int i = 0; i < 32; ++i) {
+            float side = (float(i) + 0.5) / 16.0 - 1.0, v = (float(j) + 0.5) / 16.0;
+            float a = (float(x) + 0.5) / float(n) * 6.2831853 + 0.6 * side, w = 1.0 - side * side;
+            vec3 d = normalize(vec3(cos(a), 0.06 + 0.8 * v * v, sin(a)));
+            sum += w * mix(textureLod(skyBefore, cloudCoord(d, P.sky.z), 0.0), textureLod(skyNow, cloudCoord(d, P.sky.y), 0.0), P.sky.x);
+            total += w;
+        }
+    imageStore(outStrip, ivec2(x, 0), sum / total);
+}
