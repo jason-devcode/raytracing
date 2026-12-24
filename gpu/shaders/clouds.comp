@@ -37,7 +37,7 @@ layout(push_constant) uniform Params {
 
 const float kRe = kEarthRadius;
 const float kBottom = 1400.0, kTop = 3400.0; // la capa de nubes
-const float kMaxDist = 45000.0;              // más allá, nada (y antes se funde con la bruma)
+const float kMaxDist = 150000.0;             // la base de la capa se pierde tras el horizonte a ~133 km
 const float kSigma = 0.03;                   // extinción por metro con densidad 1 (bordes translúcidos)
 
 // Distancias a las que el rayo (desde la altura h0 sobre el suelo) atraviesa la esfera de
@@ -162,8 +162,8 @@ void main() {
         bool inside = false;
         int empty = 0, lit = 0;
         float tau = 0.0, facing = 0.5;
-        for (int i = 0; i < 500 && T > 0.02 && t < t1; ++i) {
-            float ds = clamp(t * 0.002, 10.0, 40.0);
+        for (int i = 0; i < 900 && T > 0.02 && t < t1; ++i) {
+            float ds = clamp(t * 0.002, 10.0, 40.0 + 0.0007 * max(t - 20000.0, 0.0));
             vec3 p = rd * t + vec3(0.0, h0, 0.0);
             float crease, depth;
             float d = density(p, t, false, crease, depth);
@@ -237,7 +237,9 @@ void main() {
             T *= stepT;
         }
         // Lejos, las nubes se desvanecen en la bruma del horizonte (que ya pone el cielo).
-        float haze = smoothstep(15000.0, kMaxDist, t0);
+        // Poco a poco, como a través del aire de verdad: a 30 km se ven tres cuartas partes, a 60 km
+        // algo menos de la mitad, y las últimas ya casi no se distinguen del cielo.
+        float haze = 1.0 - exp(-pow(t0 / 66000.0, 1.6)) * smoothstep(135000.0, 100000.0, t0);
         scattered *= 1.0 - haze;
         T = mix(T, 1.0, haze);
     }

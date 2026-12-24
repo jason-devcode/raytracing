@@ -658,7 +658,9 @@ Sin (izquierda) y con (derecha) iluminación global:
   raytracer sólo la lee. Eso permite nubes de verdad,
   mucho más caras de calcular:
   - Una capa entre 1400 y 3400 m sobre la curvatura de la Tierra (las nubes lejanas convergen
-    en el horizonte en vez de estirarse).
+    en el horizonte en vez de estirarse). Llegan hasta donde se verían de verdad: una base a
+    1400 m se pierde tras la curvatura a ~133 km, y la bruma las va borrando poco a poco (a 60 km
+    queda algo menos de la mitad).
   - **Forma de coliflor**: la densidad se esculpe con ruido de Worley invertido (la distancia al
     punto más próximo de unos repartidos al azar: esferas apretadas con pliegues entre ellas), de
     1300 m a 10 m. Cada escala le quita un poco a la anterior, y quedan bultos sobre bultos con el

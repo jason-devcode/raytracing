@@ -4,7 +4,9 @@
 // Color de la bruma: el del cielo en el horizonte en esa dirección. Lo lejano se funde con el
 // horizonte, como en la realidad (y no con el cielo que hay detrás, que mirando hacia abajo
 // sería el de bajo el horizonte).
-vec3 fogColor(vec3 rd) { return skyColor(normalize(vec3(rd.x, 0.02, rd.z))); }
+// Sin nubes: las del horizonte se verían como rayas verticales en la bruma. Y a la altura exacta
+// del horizonte: un poco más arriba el cielo es más oscuro y se notaba una línea.
+vec3 fogColor(vec3 rd) { return horizonColor(rd); }
 
 float fogAmount(float t) {
     float fog = clamp((t - 0.45 * F.p0.w) / (0.55 * F.p0.w), 0.0, 1.0);

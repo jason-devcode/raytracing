@@ -55,6 +55,13 @@ vec3 skyColorClear(vec3 rd) {
     return night <= 0.0 ? day : mix(day, vec3(0.010, 0.014, 0.025), night);
 }
 
+// El cielo justo en el horizonte en la dirección de rd, sin nubes: el color de la bruma.
+vec3 horizonColor(vec3 rd) {
+    vec3 d = normalize(vec3(rd.x, 0.0, rd.z) + vec3(1e-6, 0.0, 0.0));
+    if (F.sunColor.w <= 0.0) return daySky(d, F.sunTime.xyz);
+    return vec3(0.018, 0.026, 0.045) + vec3(0.15, 0.18, 0.25) * pow(max(dot(d, F.sunTime.xyz), 0.0), 60.0) * 0.3;
+}
+
 // Cielo de día o de noche (estrellas y luna), con nubes. De noche, F.sunTime.xyz es la
 // dirección de la luna.
 vec3 skyColor(vec3 rd) {
