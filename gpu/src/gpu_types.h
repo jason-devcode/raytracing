@@ -22,6 +22,9 @@ enum ObjMaterial : uint32_t {
     kMatCrystal = 4,    // cuarzo que refracta, o burbuja de jabón si es una esfera
     kMatGrass = 5,      // briznas de pasto
     kMatDroplet = 6,    // gota maciza de vidrio de color (albedo = absorción σ)
+    kMatLeaf = 7,       // árboles y arbustos (foliage.h)
+    kMatFlame = 8,      // llama: una esfera que se recorre como un volumen
+    kMatPane = 9,       // vidrio de ventana: lámina fina (albedo = su tinte)
 };
 
 // "struct Obj" del shader (std430).
@@ -50,7 +53,7 @@ struct EmitterGPU {
 // El uniform "Frame" del shader (std140: todo vec4).
 struct FrameUBO {
     float camPos[4], camFwd[4], camRight[4], camUp[4]; // camRight.w = escenario, camUp.w = GI
-    float prevPos[4], prevFwd[4], prevRight[4], prevUp[4];
+    float prevPos[4], prevFwd[4], prevRight[4], prevUp[4]; // prevRight.w = atardecer
     float sunTime[4];    // xyz = sol o luna, w = tiempo
     float p0[4];         // jitter, ángulo del ray cone, distancia de la bruma
     float p1[4];         // amplitud de las olas, near, far, AO

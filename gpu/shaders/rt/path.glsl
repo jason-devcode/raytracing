@@ -42,6 +42,14 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
             vec3 nf = entering ? h.n : -h.n; // la cara que mira al rayo
             float c = clamp(-dot(rd, nf), 0.0, 1.0);
             uint mat = objs[h.obj].info.z;
+            if (mat == 8u) { // la llama: no tapa ni refleja, sólo añade luz
+                float r = objs[h.obj].extra.x, L = entering ? 2.0 * r * c : h.t;
+                vec3 from = entering ? h.pos : ro;
+                result += throughput * flame(from, rd, L, entering ? h.pos - h.n * r : h.pos - h.n * r, r, pix);
+                ro = from + rd * (L + 2.0 * kEps);
+                travelled += entering ? L : 0.0;
+                continue;
+            }
             bool optical = mat == 4u || mat == 6u;
             if (mat == 6u || (mat == 4u && h.kind != 0)) {
                 // Vidrio macizo: cuarzo (material 4) o gota de vidrio de color (material 6, que

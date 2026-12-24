@@ -63,7 +63,7 @@ layout(std140, set = 0, binding = 5) uniform Frame {
     vec4 camUp;
     vec4 prevPos;   // cámara del fotograma anterior (para los motion vectors)
     vec4 prevFwd;
-    vec4 prevRight;
+    vec4 prevRight; // w = atardecer (0/1)
     vec4 prevUp;
     vec4 sunTime;   // xyz = dirección hacia el sol, w = tiempo
     vec4 p0;        // x, y = jitter; z = ángulo del ray cone por píxel; w = distancia de visión
@@ -112,5 +112,11 @@ void lightCell(vec3 p, out uint first, out uint count) {
 // Máscaras de instancia: las bombillas (0x02) se ven y se reflejan, pero no hacen sombra
 // (si no, cada bombilla taparía su propia luz). El cristal (0x04) tampoco: la luz lo atraviesa.
 const uint kMaskSolid = 0x01u;
+
+// La luz ambiente que llega del cielo: azulada de día, casi nada de noche y malva al atardecer.
+vec3 ambientLight() {
+    vec3 day = mix(vec3(0.17, 0.22, 0.32), vec3(0.34, 0.295, 0.34), F.prevRight.w);
+    return mix(day, vec3(0.03, 0.035, 0.06), F.sunColor.w);
+}
 
 const int kMaxBounces = 3;

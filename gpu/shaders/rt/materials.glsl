@@ -80,6 +80,11 @@ void shadeSurface(inout Hit h, vec3 rd, float coneWidth) {
         else h.albedo = floorAlbedo(h.pos, rd, coneWidth);
     } else if (objs[h.obj].info.z == 5u) {
         shadeBlade(h, rd);
+    } else if (objs[h.obj].info.z == 7u) {
+        shadeLeaf(h, rd);
+    } else if (objs[h.obj].info.z >= 8u) {
+        h.glass = true; // la llama y los vidrios de las ventanas (éstos, con su tinte en albedo)
+        h.refl = 0.0;
     } else if (objs[h.obj].info.z == 4u || objs[h.obj].info.z == 6u) {
         // Cristal de cuarzo, burbuja de jabón o gota de vidrio de color: la óptica está en tracePath.
         h.glass = true;

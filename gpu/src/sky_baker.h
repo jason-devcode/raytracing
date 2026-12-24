@@ -16,8 +16,8 @@ public:
     bool init(VkContext& vk, std::string& error);
     void destroy();
     // Al empezar el fotograma: qué texturas se ven y cuánto de cada una. Si ha cambiado el sol,
-    // graba el cielo provisional (y su barrera).
-    void update(VkCommandBuffer cmd, const Vec3& sunDir, const Vec3& sunColor, bool night, float time);
+    // graba el cielo provisional (y su barrera). phase: 0 de día, 1 de noche, -1 al atardecer.
+    void update(VkCommandBuffer cmd, const Vec3& sunDir, const Vec3& sunColor, float phase, float time);
     // Graba las filas que tocan de la siguiente textura, que nadie lee todavía. Llamar justo antes
     // de trazar, sin barrera en medio: la GPU hace las dos cosas a la vez. Tiene que haber una
     // barrera de escritura a lectura antes de trazar el fotograma siguiente.
@@ -61,7 +61,7 @@ private:
     float bakedAt[3] = {0, 0, 0}; // para qué instante está horneada cada una
     float now = 0.0f, blendNow = 1.0f;
     Vec3 sun, light; // con qué luz está horneado
-    int bakedNight = -1; // -1: todavía no hay nada horneado
+    float bakedPhase = -9.0f; // -9: todavía no hay nada horneado
     VkSampler samp = VK_NULL_HANDLE;
     VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
     VkDescriptorPool pool = VK_NULL_HANDLE;

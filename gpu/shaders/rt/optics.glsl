@@ -41,3 +41,29 @@ float bubbleThickness(vec3 p, uint seed) {
     float swirl = valueNoise(p * 2.2 + vec3(float(seed & 255u), t, -t)) - 0.5;
     return max(80.0, 450.0 - 320.0 * p.y + 260.0 * swirl);
 }
+
+// Fuego: un volumen que emite luz, dentro de una esfera de centro c y radio r. La forma es un cono que
+// se afila hacia arriba, deformado por un ruido que sube con el aire caliente: abajo apenas se mueve y
+// arriba se deshace en lenguas. Se suma la luz a lo largo del rayo; más caliente (amarilla) en el
+// centro y roja en el borde.
+vec3 flame(vec3 from, vec3 rd, float L, vec3 c, float r, ivec2 pix) {
+    const int kSteps = 20;
+    float ds = L / float(kSteps), time = F.sunTime.w;
+    vec3 sum = vec3(0);
+    float start = fract(52.9829189 * fract(dot(vec2(pix) + 5.588238 * float(F.size.w & 15), vec2(0.06711056, 0.00583715))));
+    for (int i = 0; i < kSteps; ++i) {
+        vec3 q = (from + rd * ((float(i) + start) * ds) - c) / r;
+        float y = 0.5 * (q.y + 1.0); // 0 abajo, 1 arriba
+        // El ruido, estirado a lo alto, sube deprisa; el fino, más deprisa todavía.
+        vec3 s = vec3(q.x * 3.6, q.y * 1.5 - 2.3 * time, q.z * 3.6);
+        float n = valueNoise(s) - 0.5, m = valueNoise(s * vec3(2.4, 2.0, 2.4) + vec3(3.0, -1.7 * time, 7.0)) - 0.5,
+              k = valueNoise(s * vec3(5.1, 4.0, 5.1) + vec3(9.0, -3.5 * time, 1.0)) - 0.5;
+        vec2 a = q.xz + vec2(n, m) * (0.75 * y);
+        // Varias lenguas: el borde sube o baja según el ruido, y se rompe hacia la punta.
+        float body = 0.58 * pow(max(1.0 - y * (1.0 + 0.9 * n), 0.0), 1.15);
+        float d = body + (0.50 * n + 0.45 * m + 0.35 * k) * (0.15 + 1.1 * y) - 0.16 * y - length(a);
+        float heat = clamp(d / 0.30, 0.0, 1.0) * smoothstep(0.02, 0.14, y) * (1.0 - smoothstep(0.75, 1.0, length(q)));
+        sum += mix(vec3(1.0, 0.15, 0.015), vec3(1.0, 0.50, 0.12), heat * heat) * heat * ds;
+    }
+    return sum * (5.0 / r);
+}

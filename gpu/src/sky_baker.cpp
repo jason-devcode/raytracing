@@ -150,7 +150,7 @@ void SkyBaker::dispatchRows(VkCommandBuffer cmd, int target, uint32_t row0, uint
         float sunDir[4], sunColor[4];
         int32_t rows[4];
     };
-    const Push pc{{sun.x, sun.y, sun.z, bakedNight ? 1.0f : 0.0f},
+    const Push pc{{sun.x, sun.y, sun.z, bakedPhase},
                   {light.x, light.y, light.z, bakedAt[target]},
                   {int32_t(row0), int32_t(rows), int32_t(kW), int32_t(block)}};
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe.pipeline);
@@ -159,15 +159,15 @@ void SkyBaker::dispatchRows(VkCommandBuffer cmd, int target, uint32_t row0, uint
     vkCmdDispatch(cmd, (kW / block + 63) / 64, rows, 1);
 }
 
-void SkyBaker::update(VkCommandBuffer cmd, const Vec3& sunDir, const Vec3& sunColor, bool night, float time) {
+void SkyBaker::update(VkCommandBuffer cmd, const Vec3& sunDir, const Vec3& sunColor, float phase, float time) {
     // Sin atracones tras un parón: como mucho 4 filas por fotograma.
     rowsDue = std::min(rowsDue + std::max(time - now, 0.0f) / kPeriod * float(kH), 4.0f);
     now = time;
-    if (bakedNight != int(night) || length(sunDir - sun) > 1e-4f) {
+    if (bakedPhase != phase || length(sunDir - sun) > 1e-4f) {
         // Ha cambiado la luz: un cielo provisional, ya.
         sun = sunDir;
         light = sunColor;
-        bakedNight = int(night);
+        bakedPhase = phase;
         bakedAt[cur] = time;
         prev = cur;
         next = (cur + 1) % 3; // nunca la que se está viendo

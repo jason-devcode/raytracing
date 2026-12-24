@@ -23,6 +23,8 @@ public:
     // El modelo del centro de la plataforma (el coche), con sus materiales y texturas.
     // Sin él, en la plataforma se pone la tetera.
     bool setCenterModel(const Mesh& mesh, std::string& error);
+    // El edificio del pabellón (escenario 3); de paso crea sus vidrios, los árboles y los arbustos.
+    bool setPavilion(const Mesh& mesh, std::string& error);
     // La escena de interior (escenario 2) y sus luces.
     bool setInterior(const Mesh& mesh, const std::vector<EmitterGPU>& emitters, std::string& error);
     void destroy();
@@ -74,8 +76,9 @@ private:
     OceanWaves ocean;
     MeshLibrary meshLib;
     SceneAssets assets;
-    std::unique_ptr<Scenario> scenarios[3];
-    int teapotMesh = -1, centerMesh = -1, crystalMesh = -1, interiorMesh = -1, grassMesh[3] = {-1, -1, -1};
+    std::unique_ptr<Scenario> scenarios[kScenarioCount];
+    int teapotMesh = -1, centerMesh = -1, crystalMesh = -1, interiorMesh = -1, pavilionMesh = -1, windowsMesh = -1, grassMesh[3] = {-1, -1, -1};
+    int treeMesh[3] = {-1, -1, -1}, bushMesh[3] = {-1, -1, -1}, tuftMesh = -1, rockMesh = -1;
 
     // Reservorios de ReSTIR y luz indirecta acumulada (48 bytes por píxel), uno por fotograma
     // alternando: el fotograma escribe en uno y lee del otro (el del fotograma anterior).

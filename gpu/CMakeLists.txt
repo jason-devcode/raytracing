@@ -37,6 +37,7 @@ add_custom_target(gpu_shaders DEPENDS ${ALL_SPV})
 # FreeType: el texto del panel de atajos.
 find_package(Freetype REQUIRED)
 find_package(PNG REQUIRED)
+find_package(JPEG REQUIRED)
 
 add_executable(raytracer_gpu
   src/main.cpp
@@ -52,6 +53,9 @@ add_executable(raytracer_gpu
   src/scenario_sea.cpp
   src/scenario_valley.cpp
   src/scenario_interior.cpp
+  src/scenario_pavilion.cpp
+  src/grass_field.cpp
+  src/foliage.cpp
   src/mesh_library.cpp
   src/sky_baker.cpp
   src/ocean_waves.cpp
@@ -73,7 +77,7 @@ target_compile_definitions(raytracer_gpu PRIVATE RT_SHADER_DIR="${CMAKE_CURRENT_
                            RT_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets" DLSS_SNIPPET_DIR=L"${DLSS_SNIPPET_DIR}")
 target_link_libraries(raytracer_gpu PRIVATE
   ${DLSS_SDK_DIR}/lib/Linux_x86_64/libnvsdk_ngx.a
-  ${VULKAN_LIB} ${SDL2_LIBRARIES} Freetype::Freetype PNG::PNG OpenMP::OpenMP_CXX dl pthread)
+  ${VULKAN_LIB} ${SDL2_LIBRARIES} Freetype::Freetype PNG::PNG JPEG::JPEG OpenMP::OpenMP_CXX dl pthread)
 
 # NGX busca el "snippet" de DLSS junto al ejecutable.
 add_custom_command(TARGET raytracer_gpu POST_BUILD

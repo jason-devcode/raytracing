@@ -11,3 +11,5 @@ ngx_logs/
 
 # La escena del garaje: no es nuestra ni se redistribuye (ver el README para exportarla)
 assets/garaje/
+# Igual el pabellón (lo descarga cada uno)
+assets/pabellon/

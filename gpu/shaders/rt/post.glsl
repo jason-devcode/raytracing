@@ -3,7 +3,7 @@
 
 // La exposición, distinta de día y de noche como haría una cámara. La curva de color va al final de todo
 // (tonemap.glsl).
-const float kExposureDay = 0.9, kExposureNight = 1.6, kExposureInterior = 1.0;
+const float kExposureDay = 0.9, kExposureNight = 1.6, kExposureSunset = 1.9, kExposureInterior = 1.0;
 
 // Visión nocturna (efecto Purkinje): con poca luz el ojo pierde los colores y lo ve todo algo
 // azulado. De noche, lo que está poco iluminado se desatura hacia un gris azulado; lo que está

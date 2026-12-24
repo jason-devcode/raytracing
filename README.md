@@ -272,7 +272,7 @@ cmake -S . -B build && cmake --build build -j8
 
 Teclas: las mismas que la versión CPU (WASD, Q/E, flechas, ratón, 1–5, −/+, M, T, V, P), y además:
 **Espacio** recorre los modos de suavizado (DLSS / nativo / nativo + TAA / nativo + SSAA ×4),
-**Tab** cambia de escenario (mar / valle / interior), **N** cambia entre día y noche, **G** la iluminación global, **O** la oclusión ambiental (sin G), **B** los mapas de normales del coche, **L** la red de DLSS (K / M / E), **R** ReSTIR para las sombras, **F** 300 farolillos en el mar (muchas luces) y **H** despliega un panel flotante con todos los atajos y el
+**Tab** cambia de escenario (mar / valle / interior / pabellón), **N** cambia entre día y noche, **G** la iluminación global, **O** la oclusión ambiental (sin G), **B** los mapas de normales del coche, **L** la red de DLSS (K / M / E), **R** ReSTIR para las sombras, **F** 300 farolillos en el mar (muchas luces) y **H** despliega un panel flotante con todos los atajos y el
 estado actual de cada opción. El título de la
 ventana muestra los tiempos de la GPU (TLAS, rayos, DLSS) medidos con timestamp queries.
 
@@ -285,6 +285,8 @@ gpu/src/benchmark.cpp       --bench: vistas fijas, tiempos e imágenes de refere
 gpu/src/hud.cpp             el panel de atajos (tecla H)
 gpu/src/renderer.*          un fotograma: escenario -> instancias -> TLAS -> shader de rayos
 gpu/src/scenario*.{h,cpp}   lo que hay en cada escenario (el mar, el valle), tras una interfaz común
+gpu/src/grass_field.*       el pasto de cerca (valle y pabellón)
+gpu/src/foliage.*           árboles, arbustos, gramíneas y rocas hechos por código
 gpu/src/instance_builder.*  instancias del TLAS + datos de cada objeto para el shader
 gpu/src/mesh_library.*      mallas, BLAS, materiales y texturas en la GPU
 gpu/src/sky_baker.*         el cielo con nubes volumétricas, horneado poco a poco
@@ -296,7 +298,7 @@ gpu/src/compute_pipeline.*  cargar un .spv y crear su pipeline de cómputo
 gpu/src/vk_context.*        Vulkan: dispositivo con ray tracing, ventana y swapchain
 gpu/src/accel.*             estructuras de aceleración: BLAS y TLAS
 gpu/src/dlss_gpu.*, taa.*, overlay.*   DLSS, TAA y el panel, sobre imágenes de la GPU
-gpu/src/tga.*, image_io.*   texturas (.tga, PNG de los .glb) y capturas .ppm
+gpu/src/tga.*, image_io.*   texturas (.tga, PNG y JPG de los .glb) y capturas .ppm
 gpu/shaders/raytrace.comp   el raytracer: main() e includes de shaders/rt/
 gpu/shaders/rt/*.glsl       sus módulos (cámara, escena, valle, óptica, cielo, luces, ReSTIR, GI...)
 gpu/shaders/clouds.comp     horneado de las nubes
@@ -460,7 +462,8 @@ Izquierda exacto, derecha ReSTIR:
 ## Escenarios (tecla Tab)
 
 Un número de escenario va de la CPU al shader (en el uniform) y cambia el suelo, los objetos,
-las luces y la plataforma del coche. `--escenario valle` arranca en el segundo y `--escenario garaje` en el tercero.
+las luces y la plataforma del coche. `--escenario valle` arranca en el segundo `--escenario garaje` en el tercero y
+`--escenario pabellon` en el cuarto.
 
 - **0, el mar**: lo de siempre, la plataforma de mosaico con pérgolas y caseta entre las
   esferas y teteras del mundo infinito.
@@ -582,6 +585,23 @@ Quedan diferencias: los asientos rojos no se ven tras el cristal, algunas pegati
 y la lámpara naranja es más plana.
 
 Tiempo (`--bench`, 1080p DLSS Performance, RTX 3060 Laptop): unos 8,5 ms de GPU por fotograma.
+
+### El pabellón: un modelo suelto en un parque al atardecer
+
+El cuarto escenario parte de un modelo descargado que no se incluye: hay que dejarlo en
+`assets/pabellon/pabellon.glb` (o usar `--pabellon otro.glb`). Es una sola malla de casi 2 millones de triángulos con
+un material, sin cristales ni luces; está hecha de una pieza, y de cerca los muebles se ven fundidos.
+Lo demás se pone por código (`scenario_pavilion.cpp`), colocado a medida de ese edificio:
+
+- *Vidrios* en los ventanales y la barandilla, cada uno girado una pizca: así se quiebra el reflejo.
+- *Luces*: lámparas colgadas, balizas, focos de jardín y el fuego, que es un volumen que se recorre
+  dentro de una esfera (`flame()` en `optics.glsl`) y alumbra temblando.
+- *Plantas* (`foliage.cpp`): árboles que se ramifican, arbustos, gramíneas y rocas. Una hoja a
+  contraluz no está en sombra: deja pasar el sol, y sale verde amarillenta.
+- *Atardecer* (`sunset()` del escenario): cielo, nubes y luz ambiente propios. El sol se toma como un disco
+  y no un punto, para que la luz entre las hojas no tenga bordes duros. Con **N**, de noche.
+
+Tiempo (`--bench --vista pabellon`, 1080p DLSS Performance, RTX 3060 Laptop): de 9,7 a 10,8 ms de GPU.
 
 ### Óptica: cristales de cuarzo y burbujas de jabón
 
@@ -885,7 +905,7 @@ texturas `.tga`), sigue en `assets/redcar/` y se puede poner con `--centro`.
   trozo por material). Se aplana todo en una sola malla, con cada triángulo ya en el espacio
   de la escena (las normales con la matriz de cofactores, y si la escala es negativa se da
   la vuelta al orden de las esquinas). Las texturas van incrustadas como PNG y se leen con
-  libpng.
+  libpng y libjpeg.
 - **De PBR a nuestro modelo**: los materiales glTF tienen color base, metálico, rugosidad,
   barniz, transmisión... y el raytracer sólo color + reflectividad + emisión. La regla: los
   metales reflejan más cuanto más pulidos (llantas, retrovisores casi espejo); la pintura

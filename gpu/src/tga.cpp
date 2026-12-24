@@ -1,12 +1,57 @@
 #include "tga.h"
 
+#include <cstdio>
+#include <csetjmp>
+#include <jpeglib.h>
 #include <png.h>
 
 #include <fstream>
 #include <iterator>
 
 // glTF pone la v = 0 en la primera fila de la imagen, así que las filas se dejan tal cual.
+// JPEG con libjpeg, que avisa de los errores llamando a una función que no debe volver.
+static bool decodeJpeg(const uint8_t* data, size_t size, RgbaImage& out, std::string& error) {
+    struct Failure {
+        jpeg_error_mgr base;
+        std::jmp_buf back;
+    } failure;
+    jpeg_decompress_struct c{};
+    c.err = jpeg_std_error(&failure.base);
+    failure.base.error_exit = [](j_common_ptr p) { std::longjmp(reinterpret_cast<Failure*>(p->err)->back, 1); };
+    if (setjmp(failure.back)) {
+        jpeg_destroy_decompress(&c);
+        error = "JPEG no válido";
+        return false;
+    }
+    jpeg_create_decompress(&c);
+    jpeg_mem_src(&c, data, static_cast<unsigned long>(size));
+    jpeg_read_header(&c, TRUE);
+    c.out_color_space = JCS_RGB;
+    jpeg_start_decompress(&c);
+    out.width = c.output_width;
+    out.height = c.output_height;
+    out.pixels.resize(size_t(out.width) * out.height * 4);
+    while (c.output_scanline < c.output_height) {
+        // La fila RGB se lee al final de su hueco RGBA y se ensancha en el sitio.
+        uint8_t* row = out.pixels.data() + size_t(c.output_scanline) * out.width * 4;
+        uint8_t* rgb = row + out.width;
+        JSAMPROW rows[1] = {rgb};
+        jpeg_read_scanlines(&c, rows, 1);
+        for (size_t x = 0; x < out.width; ++x) {
+            const uint8_t r = rgb[3 * x], g = rgb[3 * x + 1], b = rgb[3 * x + 2];
+            row[4 * x] = r;
+            row[4 * x + 1] = g;
+            row[4 * x + 2] = b;
+            row[4 * x + 3] = 255;
+        }
+    }
+    jpeg_finish_decompress(&c);
+    jpeg_destroy_decompress(&c);
+    return true;
+}
+
 bool decodePng(const uint8_t* data, size_t size, RgbaImage& out, std::string& error) {
+    if (size > 3 && data[0] == 0xFF && data[1] == 0xD8) return decodeJpeg(data, size, out, error);
     png_image img{};
     img.version = PNG_IMAGE_VERSION;
     if (!png_image_begin_read_from_memory(&img, data, size)) {

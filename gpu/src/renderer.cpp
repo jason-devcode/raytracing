@@ -1,4 +1,5 @@
 #include "renderer.h"
+#include "foliage.h"
 #include "light_grid.h"
 
 #include <algorithm>
@@ -159,6 +160,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
     scenarios[0] = makeSeaScenario();
     scenarios[1] = makeValleyScenario();
     scenarios[2] = makeInteriorScenario();
+    scenarios[3] = makePavilionScenario();
     return true;
 }
 
@@ -183,6 +185,19 @@ bool GpuRenderer::setInterior(const Mesh& mesh, const std::vector<EmitterGPU>& e
     emitterCount = int(std::min<size_t>(emitters.size(), size_t(kMaxEmitters)));
     std::memcpy(emitterBuf.mapped, emitters.data(), size_t(emitterCount) * sizeof(EmitterGPU));
     return interiorMesh >= 0;
+}
+
+bool GpuRenderer::setPavilion(const Mesh& mesh, std::string& error) {
+    pavilionMesh = addMesh(mesh, error);
+    std::string err;
+    windowsMesh = addMesh(makePavilionWindows(), err);
+    for (uint32_t i = 0; i < 3; ++i) {
+        treeMesh[i] = addMesh(makeTree(i + 1), err);
+        bushMesh[i] = addMesh(makeBush(i + 1, i > 0), err);
+    }
+    tuftMesh = addMesh(makeTuft(1), err);
+    rockMesh = addMesh(makeRock(1), err);
+    return pavilionMesh >= 0;
 }
 
 void GpuRenderer::createProceduralMeshes() {
@@ -342,8 +357,16 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     for (int i = 0; i < 3; ++i) assets.grass[i] = meshLib.get(grassMesh[i]);
     assets.crystal = meshLib.get(crystalMesh);
     assets.interior = meshLib.get(interiorMesh);
+    assets.pavilion = meshLib.get(pavilionMesh);
+    assets.windows = meshLib.get(windowsMesh);
+    assets.tuft = meshLib.get(tuftMesh);
+    assets.rock = meshLib.get(rockMesh);
+    for (int i = 0; i < 3; ++i) {
+        assets.trees[i] = meshLib.get(treeMesh[i]);
+        assets.bushes[i] = meshLib.get(bushMesh[i]);
+    }
     InstanceBuilder builder(instances, static_cast<ObjGPU*>(s.objs.mapped), sphereBlas, boxBlas);
-    Scenario& scenario = *scenarios[std::clamp(in.scenario, 0, 2)];
+    Scenario& scenario = *scenarios[std::clamp(in.scenario, 0, kScenarioCount - 1)];
     scenario.build(in, assets, builder, lights);
     lastInstances = instances.size();
 
@@ -399,27 +422,31 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
 // Parámetros del fotograma (el uniform "Frame" del shader) y el horneado del cielo.
 void GpuRenderer::fillFrameUniform(VkCommandBuffer cmd, const FrameInput& in, Slot& s) {
     FrameUBO u{};
-    const Scenario& scenario = *scenarios[std::clamp(in.scenario, 0, 2)];
+    const Scenario& scenario = *scenarios[std::clamp(in.scenario, 0, kScenarioCount - 1)];
     const Camera &c = in.camera, &p = in.prevCamera;
+    const bool sunset = scenario.sunset() && !in.night; // su "día" es un atardecer
     put(u.camPos, c.pos, c.tanHalfFovY);
     put(u.camFwd, c.forward, c.aspect);
     put(u.camRight, c.right, float(in.scenario)); // w = escenario
     put(u.camUp, c.up, in.gi ? 1.0f : 0.0f); // w = iluminación global
     put(u.prevPos, p.pos, p.tanHalfFovY);
     put(u.prevFwd, p.forward, p.aspect);
-    put(u.prevRight, p.right, 0);
+    put(u.prevRight, p.right, sunset ? 1.0f : 0.0f); // w = atardecer
     put(u.prevUp, p.up, 0);
     // De noche la luz direccional es la luna: más débil, azulada y desde otro sitio.
     const Vec3 moonDir = normalize(Vec3(-0.8f, 0.35f, 0.3f));
     // El sol a ~59° de altura, desde el sureste: la sombra de cada techo cae casi entera debajo
     // de él (como a mediodía), y el interior de la caseta, abierta al norte, queda a la sombra.
-    const Vec3 sunDir = normalize(Vec3(0.45f, 1.2f, 0.55f));
+    // Al atardecer, a unos 8° del horizonte y por detrás del edificio.
+    const Vec3 sunDir = sunset ? normalize(kSunsetDir) : normalize(Vec3(0.45f, 1.2f, 0.55f));
+    const Vec3 sunLight = sunset ? Vec3(1.0f, 0.50f, 0.18f) * 4.2f : Vec3(1.0f, 0.93f, 0.82f) * 2.0f;
     put(u.sunTime, in.night ? moonDir : sunDir, in.scene.ocean.time);
     u.skyInfo[1] = float(emitterCount);
     if (!scenario.interior()) { // dentro no se ve el cielo: no se hornea
         const Vec3 skySun = in.night ? moonDir : sunDir;
-        const Vec3 skyLight = in.night ? Vec3(0.10f, 0.12f, 0.20f) * 0.8f : Vec3(1.0f, 0.93f, 0.82f) * 2.0f;
-        sky.update(cmd, skySun, skyLight, in.night, in.scene.ocean.time);
+        // (Las nubes, más arriba, ven el sol todavía más rojo.)
+        const Vec3 skyLight = in.night ? Vec3(0.10f, 0.12f, 0.20f) * 0.8f : sunset ? Vec3(1.0f, 0.34f, 0.13f) * 2.6f : sunLight;
+        sky.update(cmd, skySun, skyLight, in.night ? 1.0f : sunset ? -1.0f : 0.0f, in.scene.ocean.time);
         u.skyInfo[0] = sky.blend();
         u.skyInfo[2] = sky.currentAge();
         u.skyInfo[3] = sky.previousAge();
@@ -443,7 +470,7 @@ void GpuRenderer::fillFrameUniform(VkCommandBuffer cmd, const FrameInput& in, Sl
     if (in.scenario == 0 && in.scene.ocean.amp > 0.0f) ocean.update(cmd, in.scene.ocean.time);
     // Sol algo cálido (la luz directa del sol es más amarilla que la del cielo, que es azul) y
     // luna tenue y fría.
-    put(u.sunColor, in.night ? Vec3(0.10f, 0.12f, 0.20f) : Vec3(1.0f, 0.93f, 0.82f) * 2.0f, in.night ? 1.0f : 0.0f);
+    put(u.sunColor, in.night ? Vec3(0.10f, 0.12f, 0.20f) : sunLight, in.night ? 1.0f : 0.0f);
     u.lightInfo[0] = int32_t(std::min<size_t>(lights.size(), kMaxLights));
     u.p0[0] = in.jitterX;
     u.p0[1] = in.jitterY;

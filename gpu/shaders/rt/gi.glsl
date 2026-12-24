@@ -20,8 +20,10 @@ const float kGiSkipMinHistory = 4.0; // fotogramas acumulados antes de empezar a
 vec3 skyFill(vec3 dir) {
     // La luz del cielo que llega por una dirección: la ambiente de siempre, más fuerte desde
     // arriba que desde el horizonte.
-    vec3 ambient = mix(vec3(0.17, 0.22, 0.32), vec3(0.03, 0.035, 0.06), F.sunColor.w);
-    return ambient * (0.6 + 0.8 * max(dir.y, 0.0));
+    vec3 fill = ambientLight() * (0.6 + 0.8 * max(dir.y, 0.0));
+    // Al atardecer, la mitad del cielo por donde se va el sol es naranja.
+    if (F.prevRight.w > 0.5) fill += vec3(1.1, 0.46, 0.14) * pow(max(dot(dir, F.sunTime.xyz), 0.0), 3.0);
+    return fill;
 }
 
 // La historia de la luz indirecta en este punto: la del píxel donde estaba en el fotograma

@@ -11,7 +11,26 @@
 // este tonemap salía grisáceo y con el horizonte violeta.
 vec3 srgbToLinear(vec3 c) { return pow(c, vec3(2.2)); }
 bool hideSun = false; // no pintar el disco del sol
+// Al atardecer la luz del sol cruza cientos de kilómetros de aire, que se queda con el azul: del lado
+// del sol el horizonte es naranja; del contrario, rosa (la luz rojiza que vuelve) sobre la franja
+// azulada de la sombra de la Tierra; arriba sigue siendo azul, más oscuro.
+vec3 sunsetSky(vec3 rd, vec3 sunDir) {
+    float up = max(rd.y, 0.0);
+    float side = dot(normalize(rd.xz + 1e-6), normalize(sunDir.xz)) * 0.5 + 0.5; // 1 = hacia el sol
+    vec3 low = mix(vec3(0.34, 0.115, 0.095), vec3(0.80, 0.215, 0.026), side * side * side);
+    vec3 mid = mix(vec3(0.115, 0.070, 0.175), vec3(0.38, 0.115, 0.050), side * side);
+    const vec3 high = vec3(0.026, 0.050, 0.190), zenith = vec3(0.012, 0.030, 0.130);
+    vec3 col = mix(low, mid, smoothstep(0.0, 0.20, up));
+    col = mix(col, high, smoothstep(0.08, 0.38, up));
+    col = mix(col, zenith, smoothstep(0.40, 1.0, up));
+    float cosGamma = max(dot(rd, sunDir), 0.0);
+    col += vec3(1.0, 0.50, 0.16) * (0.07 * pow(cosGamma, 14.0) + 0.55 * pow(cosGamma, 200.0));
+    if (!hideSun) col += vec3(1.0, 0.62, 0.26) * (smoothstep(0.99986, 0.99992, cosGamma) * 45.0);
+    return rd.y < 0.0 ? col * mix(1.0, 0.5, clamp(-rd.y * 4.0, 0.0, 1.0)) : col;
+}
+
 vec3 daySky(vec3 rd, vec3 sunDir) {
+    if (F.prevRight.w > 0.5) return sunsetSky(rd, sunDir);
     // Un cielo despejado de verano: azul profundo en el cenit y muy pálido en el horizonte.
     const vec3 zenith = vec3(0.013, 0.075, 0.33);   // sRGB ~ (31, 77, 156): azul profundo
     const vec3 mid = vec3(0.050, 0.19, 0.52);        // sRGB ~ (63, 120, 191), a media altura

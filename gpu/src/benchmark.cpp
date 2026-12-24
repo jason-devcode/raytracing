@@ -45,7 +45,12 @@ int App::runBenchmark() {
                           // una vista general.
                           {"garaje", Vec3(-10.162f, 0.474f, 3.023f), -0.9134f, 0.0199f, true, 0, 2, 16.461f},
                           {"garaje_coche", Vec3(0.3f, 1.05f, -6.6f), -1.10f, -0.07f, true, 0, 2, 38.0f},
-                          {"garaje_general", Vec3(-6.0f, 2.2f, 0.0f), -1.05f, -0.03f, true, 0, 2, 55.0f}};
+                          {"garaje_general", Vec3(-6.0f, 2.2f, 0.0f), -1.05f, -0.03f, true, 0, 2, 55.0f},
+                          // El pabellón: desde la carretera (y de noche), la terraza y por dentro.
+                          {"pabellon", Vec3(-11.2f, 4.3f, 37.0f), -1.10f, -0.05f, false, 0, 3},
+                          {"pabellon_noche", Vec3(-11.2f, 4.3f, 37.0f), -1.10f, -0.05f, true, 0, 3},
+                          {"pabellon_terraza", Vec3(-1.5f, 3.0f, 24.0f), -0.75f, -0.08f, false, 0, 3},
+                          {"pabellon_dentro", Vec3(-2.6f, 3.1f, 13.6f), -0.55f, -0.05f, false, 0, 3}};
     const AaMode modes[] = {AaMode::Dlss, AaMode::Native};
     const int warm = 150, measured = 300; // 150: que ya haya entrado el cielo definitivo
     if (!cfg.benchDir.empty()) {
@@ -60,6 +65,7 @@ int App::runBenchmark() {
     for (const View& v : views) {
         if (!cfg.benchView.empty() && std::string(v.name).rfind(cfg.benchView, 0) != 0) continue;
         if (v.scenario == 2 && !loadInterior()) continue;
+        if (v.scenario == 3 && !loadPavilion()) continue;
         for (AaMode m : modes) {
             if (quit) break;
             cfg.aa = m;

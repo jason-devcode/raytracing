@@ -64,7 +64,7 @@ void main() {
 #ifdef RT_INTERIOR
         r *= kExposureInterior;
 #else
-        r = nightVision(r) * mix(kExposureDay, kExposureNight, F.sunColor.w);
+        r = nightVision(r) * mix(mix(kExposureDay, kExposureSunset, F.prevRight.w), kExposureNight, F.sunColor.w);
 #endif
         r = min(r, vec3(60.0)); // un destello suelto no debe dominar la media
         // Con 4 rayos, cada uno pesa menos cuanto más brilla: así los bordes de una luz quedan suaves

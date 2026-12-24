@@ -4,6 +4,7 @@
 #pragma once
 #include "frame_input.h"
 #include "instance_builder.h"
+#include "mesh.h"
 
 #include <memory>
 #include <string>
@@ -18,6 +19,12 @@ struct SceneAssets {
     const MeshGPU* grass[3] = {};      // parches de 1x1 m de briznas
     const MeshGPU* crystal = nullptr;  // prisma de cuarzo
     const MeshGPU* interior = nullptr; // la escena de Blender del escenario de interior
+    const MeshGPU* pavilion = nullptr; // el edificio del escenario del pabellón
+    const MeshGPU* windows = nullptr;  // ... y sus vidrios
+    const MeshGPU* trees[3] = {};      // foliage.h
+    const MeshGPU* bushes[3] = {};     // el primero verde; los otros, con flores
+    const MeshGPU* tuft = nullptr;
+    const MeshGPU* rock = nullptr;
 };
 
 class Scenario {
@@ -30,12 +37,19 @@ public:
     virtual float fogDistance(const FrameInput& in) const { return in.viewDist; }
     // Interior: sin sol ni cielo; se traza con la variante raytrace_interior del shader.
     virtual bool interior() const { return false; }
+    // De día, atardecer en vez de mediodía.
+    virtual bool sunset() const { return false; }
 };
 
 std::unique_ptr<Scenario> makeSeaScenario();    // 0: el mar, la plataforma de mosaico y el mundo infinito
 std::unique_ptr<Scenario> makeValleyScenario(); // 1: el valle de pasto (Frutiger Aero)
 
 std::unique_ptr<Scenario> makeInteriorScenario(); // 2: una escena de interior de Blender (el garaje)
+std::unique_ptr<Scenario> makePavilionScenario(); // 3: el pabellón de cristal en el parque
+Mesh makePavilionWindows();
+
+inline constexpr int kScenarioCount = 4;
+inline const Vec3 kSunsetDir(0.80f, 0.15f, -0.60f); // hacia el sol del atardecer
 
 // Las luces y la cámara de una escena exportada con gpu/tools/export_blend.py (el fichero .luces).
 struct SceneLights {

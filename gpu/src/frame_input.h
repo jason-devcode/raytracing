@@ -12,7 +12,7 @@ struct FrameInput {
     int samplesPerPixel = 1;      // 1, o 4 para el supermuestreo (SSAA x4)
     bool night = true;            // noche: luna, estrellas y poca luz ambiente
     bool platform = true;         // plataforma en el centro (sustituye a la plaza de esferas)
-    int scenario = 0;             // 0 = el mar con la plataforma de mosaico, 1 = el valle de pasto, 2 = el interior
+    int scenario = 0;             // 0 = el mar con la plataforma de mosaico, 1 = el valle de pasto, 2 = el interior, 3 = el pabellón
     bool ambientOcclusion = true; // oclusión ambiental trazada (RTAO)
     bool normalMaps = true;       // mapas de normales de las mallas (el coche)
     bool restir = true;           // ReSTIR: un solo rayo de sombra por píxel para las luces puntuales
