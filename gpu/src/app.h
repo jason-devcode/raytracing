@@ -3,6 +3,7 @@
 // TAA o nada) -> panel -> pantalla.
 #pragma once
 #include "bloom.h"
+#include "camera_pass.h"
 #include "dlss_gpu.h"
 #include "fly_camera.h"
 #include "overlay.h"
@@ -87,6 +88,7 @@ private:
     GpuRenderer renderer;
     TaaPass taa;
     BloomPass bloom;
+    CameraPass lens;
     Overlay overlay;
     FlyCamera fly;
     UiLayer ui;

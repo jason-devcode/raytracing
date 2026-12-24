@@ -36,6 +36,9 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
             hideSun = true;
             // A esa distancia el aire dispersa la luz de todo el cielo, no sólo la del horizonte.
             vec3 air = physicalSky() ? mix(clearAir(normalize(vec3(rd.x, sea ? 0.06 : 0.10, rd.z))), F.airAmbient.rgb, sea ? 0.30 : 0.45) : horizonColor(rd);
+            // La bruma manda hacia delante casi toda la luz que recibe (Henyey-Greenstein): a contraluz, el aire brilla dorado.
+            float facing = dot(rd, F.sunTime.xyz), g = 0.80, lobe = (1.0 - g * g) / (12.566 * pow(max(1.0 + g * g - 2.0 * g * facing, 1e-3), 1.5));
+            result += T * F.sunColor.rgb * lobe * 0.05 * (1.0 - exp(-(h.t - 15.0) / 900.0));
             result += T * air * skyScale() * haze;
             T *= 1.0 - haze;
         }

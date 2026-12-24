@@ -152,6 +152,14 @@ void App::buildPanel(bool& reset) {
         slider("Contraste", &l.contrast, 0.5f, 1.6f, 1.0f);
         slider("Saturación", &l.saturation, 0.0f, 2.0f, 1.0f);
         slider("Temperatura", &l.warmth, -1.0f, 1.0f, 0.0f, "%+.2f");
+        if (s.scenario != 5) ImGui::Checkbox("Cámara HDR", &l.camera);
+        if (s.scenario == 5 || l.camera) {
+            slider("Exposición automática", &l.autoExposure, 0.0f, 1.5f, 1.0f, "x %.2f");
+            slider("Luces y sombras", &l.localLight, 0.0f, 2.0f, 1.0f, "x %.2f");
+            slider("Rayos de sol", &l.sunRays, 0.0f, 3.0f, 1.0f, "x %.2f");
+            slider("Nitidez", &l.sharpness, 0.0f, 1.5f, 0.55f, "%.2f");
+        }
+        slider("Grano", &l.grain, 0.0f, 3.0f, 0.0f, "x %.2f");
         slider("Resplandor", &l.glow, 0.0f, 4.0f, 1.0f, "x %.2f");
         slider("Viñeta", &l.vignette, 0.0f, 1.0f, 0.0f);
         ImGui::Combo("Curva de color", &l.curve, "La del escenario\0ACES (cine)\0Filmic de Blender\0AgX (natural)\0Película de Florida\0");

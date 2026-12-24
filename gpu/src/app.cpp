@@ -99,6 +99,7 @@ bool App::init(int argc, char** argv) {
     if (!taa.init(vk, err)) return fail();
     taa.setInputs(renderer.color(), renderer.motion());
     if (!bloom.init(vk, err)) return fail();
+    if (!lens.init(vk, err)) return fail();
     if (!overlay.init(vk, err)) return fail();
     if (!ui.init(vk, err)) return fail();
     blank = vk.createImage(16, 9, VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
@@ -438,9 +439,30 @@ bool App::renderFrame(const FrameInput& in, bool reset) {
     Look finish = in.look;
     if (in.scenario == 5 && finish.curve == 0) {
         finish.curve = 4;
-        finish.exposure += in.night ? 0.45f : 0.72f; // la AgX sale más oscura que la ACES
+        finish.exposure += in.night ? 0.15f : 0.72f; // la AgX sale más oscura que la ACES
     }
-    out = &bloom.record(cmd, vk.slot(), *out, in.scenario == 2 || in.scenario == 4 || in.scenario == 5, finish);
+    if (in.scenario == 5) {
+        finish.vignette = std::max(finish.vignette, 0.16f);
+        finish.glow *= in.night ? 1.5f : 0.8f; // de noche brillan las lámparas; de día, el sol ya basta
+        finish.grain = std::max(finish.grain, 0.5f);
+        if (in.night) finish.autoExposure *= 0.35f; // la noche tiene que seguir siendo noche
+    }
+    if (in.scenario == 5 || finish.camera) {
+        // Dónde cae el sol en la imagen, para sus rayos. De noche no hay.
+        CameraPass::Sun sun;
+        const Vec3 d = renderer.currentSun();
+        const Camera& c = in.camera;
+        const float z = dot(d, c.forward);
+        if (z > 0.05f && !in.night && d.y > -0.02f) {
+            sun.x = 0.5f + 0.5f * dot(d, c.right) / (z * c.tanHalfFovY * c.aspect);
+            sun.y = 0.5f - 0.5f * dot(d, c.up) / (z * c.tanHalfFovY);
+            const float away = std::max({std::fabs(sun.x - 0.5f) - 0.5f, std::fabs(sun.y - 0.5f) - 0.5f, 0.0f}); // fuera de cuadro se apagan poco a poco
+            sun.strength = std::clamp(1.0f - away / 0.55f, 0.0f, 1.0f);
+        }
+        const float dt = std::clamp(in.scene.ocean.time - in.prevScene.ocean.time, 0.004f, 0.1f);
+        out = &lens.record(cmd, vk.slot(), *out, finish, std::exp2(finish.exposure), dt, reset, sun);
+    }
+    out = &bloom.record(cmd, vk.slot(), *out, in.scenario == 2 || in.scenario == 4 || in.scenario == 5, finish, in.frameIndex);
     renderer.markPostProcessDone(cmd);
     overlay.present(cmd, *out, vk.swapchainImage(idx), vk.swapchainExtent(),
                     [this](VkCommandBuffer c, const Image& target) {
@@ -571,6 +593,7 @@ void App::destroy() {
     vk.destroyImage(blank);
     overlay.destroy();
     bloom.destroy();
+    lens.destroy();
     taa.destroy();
     renderer.destroy();
     dlss.destroy();

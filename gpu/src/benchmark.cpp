@@ -88,6 +88,8 @@ int App::runBenchmark() {
                           {"casas_esquina", Vec3(-411.0f, 1.7f, 124.0f), 2.55f, 0.03f, false, 0, 5, 58.0f, 11.0f},
                           {"casas_aire", Vec3(-398.0f, 16.0f, 222.0f), -2.0f, -0.30f, false, 0, 5, 55.0f, 15.5f},
                           {"casas_coches", Vec3(-1.4f, 1.35f, 41.0f), -2.0f, -0.10f, false, 0, 5, 42.0f, 10.0f},
+                          {"casas_contraluz", Vec3(16.0f, 1.6f, 74.0f), 0.0f, 0.06f, false, 0, 5, 60.0f, 7.9f},
+                          {"casas_atardecer", Vec3(-411.0f, 1.7f, 150.0f), 3.1f, 0.05f, false, 0, 5, 60.0f, 18.4f},
                           {"casas_solar", Vec3(-245.0f, 1.6f, 80.0f), -1.62f, 0.02f, false, 0, 5, 58.0f, 14.0f},
                           {"casas_paseo", Vec3(23.2f, 1.7f, 70.0f), -1.72f, -0.05f, false, 0, 5, 55.0f, 9.2f},
                           {"ciudad_centro", Vec3(-560.0f, 1.8f, 800.0f), -1.57f, 0.18f, false, 0, 5, 65.0f, 16.0f},

@@ -21,6 +21,7 @@ layout(push_constant) uniform Params {
     float blender;  // la curva de color: 1 la de Blender, 0 la ACES, y entre medias una mezcla
     // Retoques del panel (look.h):
     float exposure, contrast, saturation, warmth, glow, vignette;
+    float grain; // grano de película; su parte entera cambia el dibujo en cada fotograma
 } P;
 
 // Lo que se derrama en un halo: sólo lo que brilla de verdad (luces, el sol y sus reflejos), no una pared
@@ -59,6 +60,13 @@ void main() {
         if (P.blender > 0.0 && P.blender < 1.0) r = mix(r, blenderFilmic(light), P.blender);
         r = mix(vec3(dot(r, vec3(0.2126, 0.7152, 0.0722))), r, P.saturation);
         r = clamp((r - 0.45) * P.contrast + 0.45, 0.0, 1.0);
+        if (P.grain > 0.0) { // más en los medios que en negros y blancos; de paso rompe las bandas del cielo
+            float seed = floor(P.grain), k = fract(P.grain);
+            vec2 q = vec2(px) + vec2(seed * 13.7, seed * 7.3);
+            float n1 = fract(sin(dot(q, vec2(12.9898, 78.233))) * 43758.5453), n2 = fract(sin(dot(q, vec2(39.346, 11.135))) * 24634.6345);
+            float l = dot(r, vec3(0.3333));
+            r = clamp(r + (n1 + n2 - 1.0) * k * (0.35 + 2.6 * l * (1.0 - l)), 0.0, 1.0);
+        }
     }
     imageStore(dst, px, vec4(r, 1.0));
 }

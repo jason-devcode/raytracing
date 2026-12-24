@@ -40,7 +40,7 @@ vec3 floridaFilm(vec3 x) {
     vec3 c = agx(x);
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
     c = l + (c - l) * mix(0.64, 0.84, smoothstep(0.1, 0.5, l));
-    c = mix(c, c * c * (3.0 - 2.0 * c), 0.36); // algo más de contraste en los medios
-    c = mix(vec3(0.092, 0.085, 0.073), vec3(0.985, 0.958, 0.912), c);
+    c = mix(c, c * c * (3.0 - 2.0 * c), 0.50); // algo más de contraste en los medios
+    c = mix(vec3(0.092, 0.085, 0.073), vec3(1.0, 0.982, 0.945), c);
     return clamp(c, 0.0, 1.0);
 }

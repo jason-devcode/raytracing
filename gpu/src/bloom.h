@@ -11,7 +11,7 @@ public:
     void destroy();
     // scene: la imagen ya suavizada, en GENERAL. interior: qué curva de color usar. Devuelve la imagen
     // final en sRGB (en GENERAL).
-    const Image& record(VkCommandBuffer cmd, int slot, const Image& scene, bool interior, const Look& look);
+    const Image& record(VkCommandBuffer cmd, int slot, const Image& scene, bool interior, const Look& look, int frame = 0);
     const Image& output() const { return out; }
 
 private:

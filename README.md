@@ -666,6 +666,10 @@ son de uso no comercial). Donde falta uno se usa el que se modela por código.
 - *Chapa*: pigmento metalizado bajo un barniz que refleja, con el destello del sol en los dos.
 - *Color* (`floridaFilm` en `tonemap.glsl`): AgX con un revelado ajustado midiendo fotogramas de referencia: negros levantados y cálidos, colores
   apagados. La ACES, con tanto sol, daba un aspecto de dibujo.
+- *Cámara* (`camera_pass.cpp`, `camera.comp`): entre el DLSS y el revelado, sobre la luz sin recortar (HDR). Mide la escena como un
+  fotómetro y adapta la exposición con retraso, como el ojo; abre un poco las sombras y sujeta el cielo por zonas, sin halos; añade rayos
+  de sol muy suaves, nitidez que respeta los bordes y algo de grano. A contraluz, la bruma se dora hacia el sol. Todo se regula en el
+  panel (F1), y en los demás escenarios se activa con «Cámara HDR». La salida sigue siendo SDR: el efecto está en la imagen, no en la pantalla.
 
 **Impostores, medidos antes de hacerlos.** La idea era cambiar los árboles lejanos por fotos desde muchos ángulos. Quitando del todo la
 vegetación a más de 60 m se ahorran 0 ms a pie de calle y unos 2,5 ms desde el aire de noche: ése es el tope de lo que podrían dar. Al

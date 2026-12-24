@@ -1,0 +1,108 @@
+#version 460
+// La cámara: lo que hace un buen aparato entre la luz que entra y el revelado (bloom.comp). Trabaja con luz sin recortar (HDR).
+//   0  reducir la imagen a una rejilla de luminancias (en diafragmas)
+//   1  suavizarla
+//   2  medir, como el fotómetro: pesa más el centro, y ni el sol ni los rincones negros mandan. La exposición va detrás de lo medido
+//      con retraso, como el ojo: deprisa hacia la luz y despacio hacia la oscuridad
+//   3  quedarse con el cielo de alrededor del sol; lo que hay delante lo tapa
+//   4  arrastrarlo desde el sol hacia fuera: los rayos de luz que se cuelan entre las hojas
+//   5  juntarlo todo: exposición, ajuste local, rayos y nitidez
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, rgba16f) uniform image2D dst;
+layout(set = 0, binding = 1) uniform sampler2D scene; // o la imagen que toque en cada paso
+layout(set = 0, binding = 2) uniform sampler2D grid;  // luminancia suavizada
+layout(set = 0, binding = 3) uniform sampler2D meter; // 1x1: r = lo medido (en diafragmas), ya adaptado
+layout(set = 0, binding = 4) uniform sampler2D shafts;
+layout(push_constant) uniform Params {
+    int mode;
+    float adapt;    // cuánto se acerca en este fotograma (0..1)
+    float exposure; // la que pondrá después el revelado: para saber cuánto es "bien expuesto"
+    float automatic, local, rays, sharpness;
+    float sunX, sunY; // el sol en la imagen (0..1; puede caer fuera)
+    float sun;        // 0 si está a la espalda
+} P;
+
+float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy), size = imageSize(dst);
+    if (any(greaterThanEqual(px, size))) return;
+    vec2 uv = (vec2(px) + 0.5) / vec2(size);
+    vec4 r = vec4(0.0, 0.0, 0.0, 1.0);
+    if (P.mode == 0) {
+        float sum = 0.0;
+        for (int i = 0; i < 16; ++i) {
+            vec2 o = (vec2(i & 3, i >> 2) + 0.5) / 4.0 - 0.5;
+            sum += clamp(log2(max(luma(textureLod(scene, uv + o / vec2(size), 0.0).rgb), 1e-4)), -12.0, 5.0);
+        }
+        r.r = sum / 16.0;
+    } else if (P.mode == 1) {
+        vec2 h = 1.0 / vec2(size);
+        float sum = 0.0, w = 0.0, here = textureLod(scene, uv, 0.0).r;
+        for (int y = -2; y <= 2; ++y)
+            for (int x = -2; x <= 2; ++x) {
+                float v = textureLod(scene, uv + vec2(x, y) * h, 0.0).r;
+                float k = exp(-0.22 * float(x * x + y * y) - 0.10 * (v - here) * (v - here)); // sin cruzar los bordes fuertes: no deja halos
+                sum += v * k;
+                w += k;
+            }
+        r.r = sum / w;
+    } else if (P.mode == 2) {
+        float sum = 0.0, w = 0.0;
+        for (int y = 0; y < 18; ++y)
+            for (int x = 0; x < 32; ++x) {
+                vec2 q = (vec2(x, y) + 0.5) / vec2(32.0, 18.0);
+                float v = textureLod(scene, q, 0.0).r;
+                float k = (0.35 + exp(-5.0 * dot(q - vec2(0.5, 0.58), q - vec2(0.5, 0.58)))) * (q.y < 0.33 ? 0.35 : 1.0);
+                sum += clamp(v, -7.0, 3.5) * k;
+                w += k;
+            }
+        float now = sum / w, before = imageLoad(dst, px).r;
+        float speed = now > before ? P.adapt : P.adapt * 0.45;
+        r.r = P.adapt >= 1.0 ? now : mix(before, now, speed);
+    } else if (P.mode == 3) {
+        vec3 c = textureLod(scene, uv, 0.0).rgb * P.exposure;
+        vec2 q = (uv - vec2(P.sunX, P.sunY)) * vec2(16.0 / 9.0, 1.0);
+        float near = exp(-dot(q, q) * 22.0);
+        r.rgb = min(c, vec3(9.0)) * smoothstep(1.6, 5.0, luma(c)) * near;
+    } else if (P.mode == 4) {
+        const int kSteps = 40;
+        vec2 to = vec2(P.sunX, P.sunY) - uv;
+        float jitter = fract(52.9829189 * fract(dot(vec2(px), vec2(0.06711056, 0.00583715))));
+        vec3 sum = vec3(0.0);
+        float w = 1.0, total = 0.0;
+        for (int i = 0; i < kSteps; ++i) {
+            vec2 q = uv + to * (float(i) + jitter) / float(kSteps) * 0.92;
+            if (all(greaterThan(q, vec2(0.0))) && all(lessThan(q, vec2(1.0)))) sum += textureLod(scene, q, 0.0).rgb * w;
+            total += w;
+            w *= 0.975;
+        }
+        r.rgb = sum / total;
+    } else {
+        // Nitidez que se adapta al contraste (la idea de CAS, de AMD): realza el detalle fino y no toca los bordes ya marcados.
+        vec3 c = texelFetch(scene, px, 0).rgb;
+        ivec2 top = size - 1;
+        vec3 n = texelFetch(scene, clamp(px + ivec2(0, -1), ivec2(0), top), 0).rgb, s = texelFetch(scene, clamp(px + ivec2(0, 1), ivec2(0), top), 0).rgb;
+        vec3 e = texelFetch(scene, clamp(px + ivec2(1, 0), ivec2(0), top), 0).rgb, o = texelFetch(scene, clamp(px + ivec2(-1, 0), ivec2(0), top), 0).rgb;
+        float l = luma(c), a = luma(n), b = luma(s), d = luma(e), f = luma(o);
+        float lo = min(l, min(min(a, b), min(d, f))), hi = max(l, max(max(a, b), max(d, f)));
+        float room = clamp(lo / max(hi, 1e-4), 0.0, 1.0), k = P.sharpness * sqrt(room);
+        c = max(c + (c - 0.25 * (n + s + e + o)) * k, 0.0);
+
+        float metered = textureLod(meter, vec2(0.5), 0.0).r;
+        // Lo que falta para que lo medido quede en su sitio, pero sólo en parte: una noche tiene que seguir siendo noche.
+        const float kMiddle = -1.75; // el gris medio del revelado, en diafragmas tras la exposición
+        float ev = clamp((kMiddle - log2(P.exposure) - metered) * P.automatic, -1.8, 1.3);
+        if (ev > 0.0) ev *= 0.6; // le cuesta más abrirse que cerrarse: lo oscuro sigue siendo oscuro
+        // Ajuste local: cada zona se mide con lo que la rodea. Abre las sombras y sujeta el cielo sin aplanar el detalle.
+        float here = log2(max(luma(c), 1e-4)), around = textureLod(grid, uv, 0.0).r;
+        float base = mix(around, here, 0.30 + 0.60 * smoothstep(1.2, 4.0, abs(here - around)));
+        float off = base - metered;
+        ev += off < 0.0 ? min(-off * 0.17, 0.70) * P.local : -min(off * 0.22, 0.9) * P.local;
+        c *= exp2(ev);
+        c += textureLod(shafts, uv, 0.0).rgb * (P.rays * P.sun * 0.20 * exp2(min(ev, 0.0)) / P.exposure);
+        r.rgb = min(c, vec3(200.0));
+    }
+    imageStore(dst, px, r);
+}

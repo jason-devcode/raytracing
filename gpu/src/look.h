@@ -24,7 +24,10 @@ struct Look {
     float exposure = 0.0f; // en diafragmas: +1 es el doble de luz
     float contrast = 1.0f, saturation = 1.0f;
     float warmth = 0.0f;   // -1 frío, +1 cálido
-    float glow = 1.0f, vignette = 0.0f;
+    float glow = 1.0f, vignette = 0.0f, grain = 0.0f;
+    // La cámara (camera_pass.h). En la ciudad va siempre; en los demás escenarios, si se activa.
+    bool camera = false;
+    float autoExposure = 1.0f, localLight = 1.0f, sunRays = 1.0f, sharpness = 0.55f;
     int curve = 0;         // 0 la del escenario, 1 ACES, 2 Blender Filmic
     // El reloj: con él, el sol, la luna y el cielo son los de esa hora (atmosphere.h).
     bool clock = false;

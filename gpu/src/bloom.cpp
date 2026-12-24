@@ -37,7 +37,7 @@ bool BloomPass::init(VkContext& ctx, std::string& error) {
     for (VkDescriptorSet& s : upSet) allocate(s);
     for (VkDescriptorSet& s : brightSet) allocate(s);
     for (VkDescriptorSet& s : finalSet) allocate(s);
-    return pipe.create(vk->device, "bloom", setLayout, 36, error);
+    return pipe.create(vk->device, "bloom", setLayout, 40, error);
 }
 
 void BloomPass::write(VkDescriptorSet set, const Image& dst, const Image& a, const Image& b) {
@@ -74,7 +74,7 @@ void BloomPass::resize(uint32_t w, uint32_t h) {
     for (int i = 0; i + 1 < kLevels; ++i) write(upSet[i], level[i], level[i + 1], level[i + 1]);
 }
 
-const Image& BloomPass::record(VkCommandBuffer cmd, int slot, const Image& scene, bool interior, const Look& look) {
+const Image& BloomPass::record(VkCommandBuffer cmd, int slot, const Image& scene, bool interior, const Look& look, int frame) {
     if (out.width != scene.width || out.height != scene.height) resize(scene.width, scene.height);
     write(brightSet[slot], level[0], scene, scene); // los de este hueco ya no los usa la GPU
     write(finalSet[slot], out, scene, level[0]);
@@ -87,9 +87,9 @@ const Image& BloomPass::record(VkCommandBuffer cmd, int slot, const Image& scene
                              nullptr, 0, nullptr);
         const struct {
             int32_t mode;
-            float interior, blender, exposure, contrast, saturation, warmth, glow, vignette;
+            float interior, blender, exposure, contrast, saturation, warmth, glow, vignette, grain;
         } pc{mode, interior ? look.inRoom : 0.0f, look.curve == 4 ? -2.0f : look.curve == 3 ? -1.0f : look.curve ? float(look.curve == 2) : interior ? look.inRoom : 0.0f, std::exp2(look.exposure), look.contrast,
-             look.saturation, look.warmth, look.glow, look.vignette};
+             look.saturation, look.warmth, look.glow, look.vignette, look.grain > 0 ? float(frame % 64) + std::min(0.045f * look.grain, 0.9f) : 0.0f};
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe.layout, 0, 1, &set, 0, nullptr);
         vkCmdPushConstants(cmd, pipe.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
         vkCmdDispatch(cmd, (dst.width + 7) / 8, (dst.height + 7) / 8, 1);
