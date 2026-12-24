@@ -51,6 +51,8 @@ public:
     void destroyImage(Image& img);
     // Copia datos de la CPU a un buffer en la GPU (a través de un buffer intermedio).
     void upload(Buffer& dst, const void* data, VkDeviceSize size);
+    // Bytes de memoria de la tarjeta que quedan libres (contando lo que usan otros programas).
+    VkDeviceSize freeVideoMemory() const;
     uint32_t findMemoryType(uint32_t bits, VkMemoryPropertyFlags props);
 
     // Comandos de un solo uso (para inicializar cosas): begin -> grabar -> end (espera).

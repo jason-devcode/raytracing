@@ -23,6 +23,10 @@ public:
     // El modelo del centro de la plataforma (el coche), con sus materiales y texturas.
     // Sin él, en la plataforma se pone la tetera.
     bool setCenterModel(const Mesh& mesh, std::string& error);
+    // Los escenarios con modelos grandes no caben juntos en la tarjeta: al entrar en uno se suelta el
+    // anterior. fits: ¿cabe esta malla ahora mismo? (una estimación, algo por encima).
+    void releaseScenes();
+    bool fits(const Mesh& mesh, std::string& error) const;
     // El edificio del pabellón (escenario 3); de paso crea sus vidrios, los árboles y los arbustos.
     bool setPavilion(const Mesh& mesh, std::string& error);
     // Una escena de interior: which = 0 el garaje (escenario 2), 1 el estudio (escenario 4). Sus luces
@@ -80,6 +84,7 @@ private:
     SceneAssets assets;
     std::unique_ptr<Scenario> scenarios[kScenarioCount];
     int teapotMesh = -1, centerMesh = -1, crystalMesh = -1, interiorMesh[2] = {-1, -1}, pavilionMesh = -1, windowsMesh = -1, grassMesh[3] = {-1, -1, -1};
+    int baseMeshes = 0; // las que están siempre (tetera, coche, pasto, cristal)
     int treeMesh[3] = {-1, -1, -1}, bushMesh[3] = {-1, -1, -1}, tuftMesh = -1, rockMesh = -1;
 
     // Reservorios de ReSTIR y luz indirecta acumulada (48 bytes por píxel), uno por fotograma

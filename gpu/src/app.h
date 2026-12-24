@@ -61,6 +61,7 @@ private:
     void enterScenario(int n);
     bool loadInterior(int which); // 0 el garaje, 1 el estudio
     bool loadPavilion();
+    void releaseScenes();
     void updateHud();                     // el panel de atajos (hud.cpp)
     // Graba y presenta un fotograma: rayos, suavizado y panel.
     bool renderFrame(const FrameInput& in, bool reset);

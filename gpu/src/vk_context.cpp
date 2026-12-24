@@ -94,7 +94,8 @@ bool VkContext::init(const char* title, int width, int height, bool vsync, std::
     // 4) Dispositivo: swapchain + ray tracing (estructuras de aceleración y ray query) + NGX.
     std::vector<const char*> devExts = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
                                         VK_KHR_RAY_QUERY_EXTENSION_NAME,
-                                        VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME};
+                                        VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,
+                                        VK_EXT_MEMORY_BUDGET_EXTENSION_NAME};
     vkEnumerateDeviceExtensionProperties(physical, nullptr, &n, nullptr);
     std::vector<VkExtensionProperties> avail(n);
     vkEnumerateDeviceExtensionProperties(physical, nullptr, &n, avail.data());
@@ -307,6 +308,18 @@ uint32_t VkContext::findMemoryType(uint32_t bits, VkMemoryPropertyFlags props) {
         if ((bits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & props) == props) return i;
     std::fprintf(stderr, "No hay tipo de memoria adecuado\n");
     std::abort();
+}
+
+VkDeviceSize VkContext::freeVideoMemory() const {
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+    VkPhysicalDeviceMemoryProperties2 mp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
+    mp.pNext = &budget;
+    vkGetPhysicalDeviceMemoryProperties2(physical, &mp);
+    VkDeviceSize best = 0;
+    for (uint32_t i = 0; i < mp.memoryProperties.memoryHeapCount; ++i)
+        if ((mp.memoryProperties.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && budget.heapBudget[i] > budget.heapUsage[i])
+            best = std::max(best, budget.heapBudget[i] - budget.heapUsage[i]);
+    return best;
 }
 
 Buffer VkContext::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, bool hostVisible) {

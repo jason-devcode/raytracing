@@ -31,6 +31,10 @@ public:
     // Sube la malla, construye sus BLAS y vuelve a subir los arrays globales. Devuelve su
     // índice, o -1. Los descriptores hay que volver a escribirlos después (writeDescriptors).
     int add(const Mesh& mesh, std::string& error);
+    // Suelta las mallas (con sus materiales y texturas) añadidas después de las primeras n. Así sólo hay
+    // en la tarjeta un escenario grande a la vez. También cambian los descriptores.
+    void keepFirst(int n);
+    int count() const { return int(meshes.size()); }
     const MeshGPU* get(int i) const { return i >= 0 && size_t(i) < meshes.size() ? &meshes[size_t(i)] : nullptr; }
     // Bindings 6..11 del set: normales, UVs, info de triángulos, materiales, todas las texturas
     // (un array de descriptores) y tangentes.
@@ -51,6 +55,13 @@ private:
     int addPng(const std::vector<uint8_t>& png, bool srgb, const std::string& what, std::string& error);
 
     VkContext* vk = nullptr;
+    // Dónde acababan los arrays globales antes de añadir cada malla, para poder quitarla.
+    struct Mark {
+        size_t triangles, materials, textures;
+    };
+    std::vector<Mark> marks;
+    static void destroyMesh(VkContext& vk, MeshGPU& g);
+    void destroyTexture(Texture& t);
     std::vector<MeshGPU> meshes;
     // Por esquina: normal (xyz, 0) y UV. Por triángulo: material y base del nivel de mip.
     // Por material: ver "struct Material" del shader.

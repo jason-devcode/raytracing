@@ -5,6 +5,7 @@
 #include "app.h"
 #include "image_io.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -65,7 +66,14 @@ int App::runBenchmark() {
                 "CPU inst", "fotogr.", "inst");
     double sumRays[2] = {0, 0};
     for (const View& v : views) {
-        if (!cfg.benchView.empty() && std::string(v.name).rfind(cfg.benchView, 0) != 0) continue;
+        // --vista admite varias, separadas por comas (cada una, el principio del nombre).
+        bool wanted = cfg.benchView.empty();
+        for (size_t at = 0; at < cfg.benchView.size();) {
+            const size_t end = std::min(cfg.benchView.find(',', at), cfg.benchView.size());
+            wanted |= std::string(v.name).rfind(cfg.benchView.substr(at, end - at), 0) == 0;
+            at = end + 1;
+        }
+        if (!wanted) continue;
         if ((v.scenario == 2 || v.scenario == 4) && !loadInterior(v.scenario == 4 ? 1 : 0)) continue;
         if (v.scenario == 3 && !loadPavilion()) continue;
         for (AaMode m : modes) {

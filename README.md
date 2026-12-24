@@ -1064,3 +1064,9 @@ Medido con `--bench`, que ahora imprime también el tiempo real por fotograma y 
 instancias. Los tiempos varían ±10 % si hay otros programas usando la GPU (grabación,
 vídeo). Presentación: MAILBOX si existe, si no FIFO_RELAXED (con FIFO puro, un fotograma que
 llegaba tarde esperaba un refresco entero y se notaban tirones).
+
+## Licencia
+
+El código es de jason-devcode, con licencia [MIT](LICENSE). Los modelos, texturas y bibliotecas de terceros
+conservan la suya: Car Concept (CC-BY 4.0, Eric Chadwick), Red Car (CC0), Poly Haven (CC0), cgltf y Dear ImGui
+(MIT) y el SDK de DLSS (licencia de NVIDIA, no incluido).

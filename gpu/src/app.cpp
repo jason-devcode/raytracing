@@ -172,12 +172,19 @@ void App::handleKey(int k, bool& reset) {
     reset = true; // lo que cambia la imagen invalida la historia (DLSS, TAA, ReSTIR, GI)
 }
 
+// Suelta el escenario grande que hubiera (al entrar en otro que también lo es).
+void App::releaseScenes() {
+    renderer.releaseScenes();
+    interiorLoaded[0] = interiorLoaded[1] = pavilionLoaded = false;
+}
+
 bool App::loadInterior(int which) {
     SceneLights& L = interiorLights[which];
     if (interiorLoaded[which]) {
         renderer.useInteriorLights(L);
         return true;
     }
+    releaseScenes();
     const std::string& path = which ? cfg.studyScene : cfg.interiorScene;
     const auto t0 = std::chrono::steady_clock::now();
     std::string err;
@@ -186,6 +193,10 @@ bool App::loadInterior(int which) {
     if (!mesh.load(path, err) ||
         !L.load(std::filesystem::path(path).replace_extension(".luces").string(), err)) {
         std::fprintf(stderr, "Aviso: %s (sin escenario de interior; ver el README)\n", err.c_str());
+        return false;
+    }
+    if (!renderer.fits(mesh, err)) {
+        std::fprintf(stderr, "Aviso: %s: %s\n", path.c_str(), err.c_str());
         return false;
     }
     err.clear();
@@ -200,11 +211,16 @@ bool App::loadInterior(int which) {
 
 bool App::loadPavilion() {
     if (pavilionLoaded) return true;
+    releaseScenes();
     const auto t0 = std::chrono::steady_clock::now();
     std::string err;
     Mesh mesh;
     if (!mesh.load(cfg.pavilionModel, err)) {
         std::fprintf(stderr, "Aviso: %s (sin escenario del pabellón; ver el README)\n", err.c_str());
+        return false;
+    }
+    if (!renderer.fits(mesh, err)) {
+        std::fprintf(stderr, "Aviso: %s: %s\n", cfg.pavilionModel.c_str(), err.c_str());
         return false;
     }
     err.clear();

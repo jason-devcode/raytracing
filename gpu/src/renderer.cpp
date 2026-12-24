@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& error) {
@@ -179,6 +180,29 @@ void GpuRenderer::setMesh(const Mesh& mesh) {
 bool GpuRenderer::setCenterModel(const Mesh& mesh, std::string& error) {
     centerMesh = addMesh(mesh, error);
     return centerMesh >= 0;
+}
+
+void GpuRenderer::releaseScenes() {
+    if (!baseMeshes) baseMeshes = meshLib.count(); // la primera vez: todavía sólo están las de siempre
+    meshLib.keepFirst(baseMeshes);
+    interiorMesh[0] = interiorMesh[1] = pavilionMesh = windowsMesh = tuftMesh = rockMesh = -1;
+    for (int i = 0; i < 3; ++i) treeMesh[i] = bushMesh[i] = -1;
+    for (Slot& s : slots) meshLib.writeDescriptors(s.set);
+}
+
+bool GpuRenderer::fits(const Mesh& mesh, std::string& error) const {
+    // Por triángulo: normales, tangentes, UV y su BLAS. Por textura: su tamaño, que aún no se sabe; lo
+    // normal son 2048x2048 con sus mipmaps.
+    size_t images = 0;
+    for (const Mesh::Material& m : mesh.materials())
+        images += !m.textureData.empty() + !m.normalTextureData.empty() + !m.roughTextureData.empty() + !m.emissiveTextureData.empty();
+    const double need = double(mesh.triangleCount()) * 260.0 + double(images) * 2048 * 2048 * 4 * 4 / 3;
+    const double have = double(vk->freeVideoMemory());
+    if (need < have) return true;
+    char text[160];
+    std::snprintf(text, sizeof text, "no cabe en la tarjeta: necesita unos %.1f GB y quedan %.1f GB libres", need / 1e9, have / 1e9);
+    error = text;
+    return false;
 }
 
 bool GpuRenderer::setInterior(int which, const Mesh& mesh, std::string& error) {

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <string_view>
 
 void MeshLibrary::init(VkContext& ctx) {
@@ -22,25 +23,45 @@ void MeshLibrary::init(VkContext& ctx) {
     upload(); // buffers vacíos: el set ya es válido aunque no haya ninguna malla
 }
 
+void MeshLibrary::destroyMesh(VkContext& vk, MeshGPU& g) {
+    for (AccelStruct* a : {&g.blas, &g.glassBlas, &g.cutoutBlas}) destroyAccel(vk, *a);
+    for (Buffer* b : {&g.vertices, &g.indices, &g.glassIndices, &g.cutoutIndices}) vk.destroyBuffer(*b);
+}
+
+void MeshLibrary::destroyTexture(Texture& t) {
+    vkDestroyImageView(vk->device, t.view, nullptr);
+    vkDestroyImage(vk->device, t.image, nullptr);
+    vkFreeMemory(vk->device, t.memory, nullptr);
+}
+
+void MeshLibrary::keepFirst(int n) {
+    if (n >= count()) return;
+    vkDeviceWaitIdle(vk->device);
+    const Mark m = marks[size_t(n)];
+    for (size_t i = size_t(n); i < meshes.size(); ++i) destroyMesh(*vk, meshes[i]);
+    for (size_t i = m.textures; i < textures.size(); ++i) destroyTexture(textures[i]);
+    meshes.resize(size_t(n));
+    marks.resize(size_t(n));
+    textures.resize(m.textures);
+    for (auto it = pngIndex.begin(); it != pngIndex.end();) it = size_t(it->second) >= m.textures ? pngIndex.erase(it) : std::next(it);
+    allNormals.resize(m.triangles * 12);
+    allTangents.resize(m.triangles * 12);
+    allUVs.resize(m.triangles * 6);
+    allTriLod.resize(m.triangles);
+    allTriMat.resize(m.triangles);
+    allMaterials.resize(m.materials * kMaterialFloats);
+    for (auto* v : {&allNormals, &allTangents, &allUVs, &allTriLod}) v->shrink_to_fit(); // también en la RAM
+    upload();
+}
+
 void MeshLibrary::destroy() {
     if (!vk) return;
-    for (MeshGPU& g : meshes) {
-        destroyAccel(*vk, g.blas);
-        destroyAccel(*vk, g.glassBlas);
-        destroyAccel(*vk, g.cutoutBlas);
-        vk->destroyBuffer(g.vertices);
-        vk->destroyBuffer(g.indices);
-        vk->destroyBuffer(g.glassIndices);
-        vk->destroyBuffer(g.cutoutIndices);
-    }
+    for (MeshGPU& g : meshes) destroyMesh(*vk, g);
     meshes.clear();
+    marks.clear();
     for (Buffer* b : {&cornerNormalBuf, &cornerUVBuf, &triInfoBuf, &materialBuf, &cornerTangentBuf})
         vk->destroyBuffer(*b);
-    for (Texture& t : textures) {
-        vkDestroyImageView(vk->device, t.view, nullptr);
-        vkDestroyImage(vk->device, t.image, nullptr);
-        vkFreeMemory(vk->device, t.memory, nullptr);
-    }
+    for (Texture& t : textures) destroyTexture(t);
     textures.clear();
     pngIndex.clear();
     vkDestroySampler(vk->device, sampler, nullptr);
@@ -76,6 +97,7 @@ void MeshLibrary::writeDescriptors(VkDescriptorSet set) const {
 int MeshLibrary::add(const Mesh& mesh, std::string& error) {
     vkDeviceWaitIdle(vk->device);
     MeshGPU g;
+    marks.push_back({allTriMat.size(), allMaterials.size() / kMaterialFloats, textures.size()});
     // Posiciones e índices: sólo para construir el BLAS (el hardware los recorre solo).
     const auto& P = mesh.positions();
     // Reordenar los triángulos: primero los opacos, luego los recortados por alfa y al final los
