@@ -46,11 +46,15 @@ bool SceneLights::load(const std::string& path, std::string& error) {
             in >> lamp; // (los ficheros antiguos no lo traen)
             EmitterGPU e;
             put(e.a, a, r);
-            put(e.b, b, dot(d, d) > 0 ? 1.0f : lamp > 0 ? 2.0f : 0.0f);
+            put(e.b, b, dot(d, d) > 0 ? (lamp > 1.5f ? 3.0f : 1.0f) : lamp > 0 ? 2.0f : 0.0f);
             const float len = length(b - a);
             put(e.color, c, 2.0f * r * len * dot(c, Vec3(0.2126f, 0.7152f, 0.0722f)));
             put(e.dir, d, 0.25f * len * len);
             emitters.push_back(e);
+        } else if (kind == "sol") {
+            in >> sunDir.x >> sunDir.y >> sunDir.z >> sun.x >> sun.y >> sun.z >> sunRadius;
+        } else if (kind == "ambiente") {
+            in >> ambient.x >> ambient.y >> ambient.z;
         } else if (kind == "camara") {
             hasCamera = bool(in >> camPos.x >> camPos.y >> camPos.z >> camDir.x >> camDir.y >> camDir.z >> camFov);
         }

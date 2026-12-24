@@ -39,7 +39,7 @@ struct Material {
     vec4 flags; // x = es un emisor de la lista de luces, y = recortado por alfa, z = brillo (1 = el 4 % normal), w = calcomanía
 };
 layout(std430, set = 0, binding = 9) readonly buffer Materials { Material materials[]; };
-layout(set = 0, binding = 10) uniform sampler2D textures[256]; // kMaxTextures: color (sRGB) y datos
+layout(set = 0, binding = 10) uniform sampler2D textures[512]; // kMaxTextures: color (sRGB) y datos
 // Tangente (xyz) y signo de la bitangente (w) de cada esquina: la base del mapa de normales.
 layout(std430, set = 0, binding = 11) readonly buffer CornerTangents { vec4 cornerTangents[]; };
 // ReSTIR: el reservorio de cada píxel. a = (luz elegida, W, M, -), b = (normal, distancia a la
@@ -75,6 +75,7 @@ layout(std140, set = 0, binding = 5) uniform Frame {
     vec4 skyInfo;         // x = cuánto de la textura de cielo actual frente a la anterior;
                           // y = número de emisores (interiores);
                           // z, w = segundos de viento desde que se horneó cada una
+    vec4 ambient;         // interiores: lo que aportan los rebotes que no se trazan
 } F;
 
 // Luces puntuales (farolas, farolillos): hasta 1024.

@@ -20,6 +20,7 @@ bool Settings::parse(int argc, char** argv) {
     centerModel = RT_ASSETS_DIR "/carconcept/CarConcept.glb";
     interiorScene = RT_ASSETS_DIR "/garaje/garaje.glb";
     pavilionModel = RT_ASSETS_DIR "/pabellon/pabellon.glb";
+    studyScene = RT_ASSETS_DIR "/estudio/estudio.glb";
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--no-vsync") vsync = false;
@@ -29,10 +30,14 @@ bool Settings::parse(int argc, char** argv) {
         else if (arg == "--sin-gi") gi = false;
         else if (arg == "--escenario" && i + 1 < argc) {
             const std::string name = argv[++i];
-            scenario = name == "valle" ? 1 : name == "garaje" || name == "interior" ? 2 : name == "pabellon" ? 3 : 0;
+            scenario = name == "valle" ? 1 : name == "garaje" || name == "interior" ? 2 : name == "pabellon" ? 3 : name == "estudio" ? 4 : 0;
         } else if (arg == "--interior" && i + 1 < argc) {
             interiorScene = argv[++i];
             scenario = 2;
+        }
+        else if (arg == "--estudio" && i + 1 < argc) {
+            studyScene = argv[++i];
+            scenario = 4;
         }
         else if (arg == "--pabellon" && i + 1 < argc) {
             pavilionModel = argv[++i];
@@ -118,10 +123,11 @@ void App::handleKey(int k, bool& reset) {
         case SDLK_r: s.restir = !s.restir; break;
         case SDLK_g: s.gi = !s.gi; break;
         case SDLK_TAB:
-            // El interior y el pabellón sólo entran en la rueda si su modelo está en el disco.
+            // Los que usan modelos aparte sólo entran en la rueda si están en el disco.
             for (int n = s.scenario + 1;; ++n) {
                 n %= kScenarioCount;
                 if (n == 2 && !std::filesystem::exists(s.interiorScene)) continue;
+                if (n == 4 && !std::filesystem::exists(s.studyScene)) continue;
                 if (n == 3 && !std::filesystem::exists(s.pavilionModel)) continue;
                 enterScenario(n);
                 break;
@@ -166,24 +172,30 @@ void App::handleKey(int k, bool& reset) {
     reset = true; // lo que cambia la imagen invalida la historia (DLSS, TAA, ReSTIR, GI)
 }
 
-bool App::loadInterior() {
-    if (interiorLoaded) return true;
+bool App::loadInterior(int which) {
+    SceneLights& L = interiorLights[which];
+    if (interiorLoaded[which]) {
+        renderer.useInteriorLights(L);
+        return true;
+    }
+    const std::string& path = which ? cfg.studyScene : cfg.interiorScene;
     const auto t0 = std::chrono::steady_clock::now();
     std::string err;
     Mesh mesh; // sólo hace falta mientras se sube a la GPU
-    interiorLights = SceneLights{};
-    if (!mesh.load(cfg.interiorScene, err) ||
-        !interiorLights.load(std::filesystem::path(cfg.interiorScene).replace_extension(".luces").string(), err)) {
+    L = SceneLights{};
+    if (!mesh.load(path, err) ||
+        !L.load(std::filesystem::path(path).replace_extension(".luces").string(), err)) {
         std::fprintf(stderr, "Aviso: %s (sin escenario de interior; ver el README)\n", err.c_str());
         return false;
     }
     err.clear();
-    interiorLoaded = renderer.setInterior(mesh, interiorLights.emitters, err);
+    interiorLoaded[which] = renderer.setInterior(which, mesh, err);
+    renderer.useInteriorLights(L);
     if (!err.empty()) std::fprintf(stderr, "Aviso: %s", err.c_str());
-    std::printf("Interior: %s (%zu triángulos, %zu materiales, %zu luces) en %.1f s\n", cfg.interiorScene.c_str(),
-                mesh.triangleCount(), mesh.materials().size(), interiorLights.emitters.size(),
+    std::printf("Interior: %s (%zu triángulos, %zu materiales, %zu luces) en %.1f s\n", path.c_str(),
+                mesh.triangleCount(), mesh.materials().size(), L.emitters.size(),
                 std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
-    return interiorLoaded;
+    return interiorLoaded[which];
 }
 
 bool App::loadPavilion() {
@@ -204,18 +216,20 @@ bool App::loadPavilion() {
 }
 
 void App::enterScenario(int n) {
-    if (n == 2 && !loadInterior()) n = 0;
+    if (n == 2 && !loadInterior(0)) n = 0;
+    if (n == 4 && !loadInterior(1)) n = 0;
     if (n == 3 && !loadPavilion()) n = 0;
     const bool camera = n >= 2 || cfg.scenario >= 2;
     cfg.scenario = n;
     if (!camera) return; // del mar al valle: el mismo sitio
     fly = FlyCamera{};
-    if (n == 2) {
+    if (n == 2 || n == 4) {
+        const SceneLights& L = interiorLights[n == 4 ? 1 : 0];
         fly.minY = 0.2f;
-        if (interiorLights.hasCamera) {
-            fly.pos = interiorLights.camPos;
-            fly.lookToward(interiorLights.camDir);
-            fly.fov = interiorLights.camFov;
+        if (L.hasCamera) {
+            fly.pos = L.camPos;
+            fly.lookToward(L.camDir);
+            fly.fov = L.camFov;
         }
     } else if (n == 3) {
         // Desde la carretera, con el camino y la entrada a la izquierda y la terraza a la derecha.
@@ -246,7 +260,7 @@ bool App::renderFrame(const FrameInput& in, bool reset) {
     } else if (cfg.aa == AaMode::NativeTaa) {
         out = &taa.record(cmd, reset);
     }
-    out = &bloom.record(cmd, vk.slot(), *out, in.scenario == 2);
+    out = &bloom.record(cmd, vk.slot(), *out, in.scenario == 2 || in.scenario == 4);
     renderer.markPostProcessDone(cmd);
     overlay.present(cmd, *out, vk.swapchainImage(idx), vk.swapchainExtent());
     vk.endFrame(idx);

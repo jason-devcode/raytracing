@@ -50,7 +50,9 @@ int App::runBenchmark() {
                           {"pabellon", Vec3(-11.2f, 4.3f, 37.0f), -1.10f, -0.05f, false, 0, 3},
                           {"pabellon_noche", Vec3(-11.2f, 4.3f, 37.0f), -1.10f, -0.05f, true, 0, 3},
                           {"pabellon_terraza", Vec3(-1.5f, 3.0f, 24.0f), -0.75f, -0.08f, false, 0, 3},
-                          {"pabellon_dentro", Vec3(-2.6f, 3.1f, 13.6f), -0.55f, -0.05f, false, 0, 3}};
+                          {"pabellon_dentro", Vec3(-2.6f, 3.1f, 13.6f), -0.55f, -0.05f, false, 0, 3},
+                          // El estudio: la cámara de Blender.
+                          {"estudio", Vec3(2.62f, 1.38f, 2.30f), 0, 0, false, 0, 4}};
     const AaMode modes[] = {AaMode::Dlss, AaMode::Native};
     const int warm = 150, measured = 300; // 150: que ya haya entrado el cielo definitivo
     if (!cfg.benchDir.empty()) {
@@ -64,7 +66,7 @@ int App::runBenchmark() {
     double sumRays[2] = {0, 0};
     for (const View& v : views) {
         if (!cfg.benchView.empty() && std::string(v.name).rfind(cfg.benchView, 0) != 0) continue;
-        if (v.scenario == 2 && !loadInterior()) continue;
+        if ((v.scenario == 2 || v.scenario == 4) && !loadInterior(v.scenario == 4 ? 1 : 0)) continue;
         if (v.scenario == 3 && !loadPavilion()) continue;
         for (AaMode m : modes) {
             if (quit) break;
@@ -75,6 +77,11 @@ int App::runBenchmark() {
             cam.yaw = v.yaw;
             cam.pitch = v.pitch;
             cam.fov = v.fov;
+            if (v.scenario == 4 && std::string(v.name) == "estudio" && interiorLights[1].hasCamera) {
+                cam.pos = interiorLights[1].camPos;
+                cam.lookToward(interiorLights[1].camDir);
+                cam.fov = interiorLights[1].camFov;
+            }
             double acc[4] = {0, 0, 0, 0};
             auto wall0 = std::chrono::steady_clock::now();
             for (int f = 0; f < warm + measured && !quit; ++f) {

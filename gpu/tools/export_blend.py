@@ -213,6 +213,15 @@ def group_tint(sock, img):
     return tuple(float(x) for x in np.clip(o / a, 0, 1))
 
 
+def multiply_tint(sock):
+    """Textura multiplicada por un color liso (un nodo Mix en modo Multiply): ese color."""
+    n = sock.links[0].from_node
+    if n.type == "MIX" and n.data_type == "RGBA" and n.blend_type == "MULTIPLY" and not n.inputs[7].is_linked and not n.inputs[0].is_linked:
+        f = n.inputs[0].default_value
+        return tuple(1 - f + f * c for c in n.inputs[7].default_value[:3])
+    return (1.0, 1.0, 1.0)
+
+
 def mapping_of(img_node):
     """Escala (uniforme o no) y salida de coordenadas que usa una textura: ((sx, sy), 'UV'|'Object'|...)."""
     sock = img_node.inputs["Vector"]
@@ -280,12 +289,31 @@ def shader_nodes(n, acc):
     return acc
 
 
+def orm_image(bsdf):
+    """La textura con la rugosidad en el verde y el metal en el azul (la de glTF), y por cuánto se
+    multiplica el metal (0 si no lo usa). (None, 0) si la rugosidad no viene así."""
+    r = bsdf.inputs["Roughness"]
+    if not r.is_linked or r.links[0].from_node.type != "SEPARATE_COLOR" or r.links[0].from_socket.name != "Green":
+        return None, 0.0
+    sep = r.links[0].from_node
+    if not sep.inputs[0].is_linked or sep.inputs[0].links[0].from_node.type != "TEX_IMAGE":
+        return None, 0.0
+    img = sep.inputs[0].links[0].from_node.image
+    m, k = bsdf.inputs["Metallic"], 1.0
+    if not m.is_linked:
+        return (img if image_ok(img) else None), (1.0 if m.default_value > 0.99 else 0.0)
+    src = m.links[0].from_node
+    if src.type == "MATH" and src.operation == "MULTIPLY":
+        k = next((i.default_value for i in src.inputs[:2] if not i.is_linked), 1.0)
+    return (img if image_ok(img) else None), float(k)
+
+
 def describe(mat, opts):
     """Lo que el motor puede usar de un material: dict con color, texturas, metal, rugosidad,
     emisión, cristal y alfa."""
     d = {"color": (0.8, 0.8, 0.8), "tex": None, "metal": 0.0, "rough": 0.5, "rough_tex": None,
          "normal_tex": None, "emit": (0.0, 0.0, 0.0), "glass": False, "alpha": None,
-         "coat": 0.0, "object_coords": None, "emit_tex": None}
+         "coat": 0.0, "object_coords": None, "emit_tex": None, "backdrop": bool(mat.get("rt_backdrop"))}
     n = surface_node(mat)
     if n is None:
         return d
@@ -309,6 +337,8 @@ def describe(mat, opts):
             d["glass"] = True
             tint = [1.0, 1.0, 1.0]
             for p in parts:
+                if p.type == "BSDF_TRANSPARENT" and not p.inputs["Color"].is_linked:
+                    tint = list(p.inputs["Color"].default_value[:3])
                 if p.type in ("BSDF_GLOSSY", "BSDF_GLASS", "BSDF_PRINCIPLED") and "Color" in p.inputs:
                     c = p.inputs["Color"].default_value
                     if max(c[:3]) < 0.7:  # un tinte de verdad (rojo de los pilotos)
@@ -354,7 +384,7 @@ def describe(mat, opts):
         if img is not None:
             d["tex"] = img.image  # la imagen, no el nodo: los nodos se borran al reconstruir
             k = value_adjust(bc)
-            d["color"] = tuple(k * c for c in group_tint(bc, img.image))
+            d["color"] = tuple(k * c * t for c, t in zip(group_tint(bc, img.image), multiply_tint(bc)))
             scale, coord = mapping_of(img)
             if coord in ("Object", "Generated"):
                 d["object_coords"] = (scale, img.projection)
@@ -365,6 +395,9 @@ def describe(mat, opts):
         d["color"] = tuple(bc.default_value[:3])
     d["metal"] = scalar_estimate(n.inputs["Metallic"], 0.0)
     r = n.inputs["Roughness"]
+    d["orm"], metal_k = orm_image(n)
+    if d["orm"] is not None:
+        d["metal"] = metal_k
     if (r.is_linked and r.links[0].from_node.type == "TEX_IMAGE" and d["object_coords"] is None
             and image_ok(r.links[0].from_node.image)):
         d["rough_tex"] = r.links[0].from_node.image
@@ -618,7 +651,7 @@ def rebuild(mat, d, opts):
             bsdf.inputs["Base Color"].default_value = (1, 1, 1, 1)
         scale = None if d["object_coords"] else d.get("tex_scale")
         t = tex_node(img, "sRGB", scale)
-        if d["tex"] is not None and min(d["color"]) < 0.999:
+        if d["tex"] is not None and max(abs(c - 1) for c in d["color"]) > 0.001:
             # Textura por un color: el exportador lo pasa a baseColorFactor.
             mx = nt.nodes.new("ShaderNodeMix")
             mx.data_type, mx.blend_type = "RGBA", "MULTIPLY"
@@ -633,6 +666,13 @@ def rebuild(mat, d, opts):
     if d.get("baked_rough") is not None:
         t = tex_node(d["baked_rough"], "Non-Color")
         nt.links.new(t.outputs["Color"], bsdf.inputs["Roughness"])
+    elif d.get("orm") is not None:
+        t = tex_node(prepared(d["orm"], max_tex), "Non-Color")
+        sep = nt.nodes.new("ShaderNodeSeparateColor")
+        nt.links.new(t.outputs["Color"], sep.inputs["Color"])
+        nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
+        if d["metal"] > 0:
+            nt.links.new(sep.outputs["Blue"], bsdf.inputs["Metallic"])
     elif d["rough_tex"] is not None:
         t = tex_node(prepared(d["rough_tex"], max_tex), "Non-Color")
         nt.links.new(t.outputs["Color"], bsdf.inputs["Roughness"])
@@ -657,6 +697,8 @@ def rebuild(mat, d, opts):
     mat["rt_pbr"] = 1
     if d.get("decal"):
         mat["rt_decal"] = 1
+    if d.get("backdrop"):
+        mat["rt_backdrop"] = 1
     mat["rt_specular"] = d.get("specular", 1.0)
     has_alpha = d["alpha"] is not None
     mat.blend_method = "CLIP" if has_alpha else "OPAQUE"
@@ -823,6 +865,8 @@ def lights_and_camera(objs, emissive):
         v = yup(a) + yup(b) + [r] + list(rad) + (yup(d) if d else [0, 0, 0]) + [lamp]
         lines.append("emisor " + " ".join("%.5g" % x for x in v) + " # " + name)
 
+    if "rt_ambient" in bpy.context.scene:
+        lines.append("ambiente " + " ".join("%.5g" % x for x in bpy.context.scene["rt_ambient"]))
     for o in bpy.context.scene.objects:
         if o.type != "LIGHT" or not o.visible_get() or o.hide_render:
             continue
@@ -834,7 +878,11 @@ def lights_and_camera(objs, emissive):
             h = l.size_y * M.to_scale().y if l.shape in ("RECTANGLE", "ELLIPSE") else s
             half = R @ Vector((s / 2, 0, 0))
             # La potencia de Cycles repartida por el panel.
-            emitter(o.name, c - half, c + half, h / 2, col * l.energy / (4 * s * h), R @ Vector((0, 0, -1)), lamp=1)
+            # foco = 2: ilumina, pero no se ve en los reflejos (la luz de cielo de una ventana).
+            emitter(o.name, c - half, c + half, h / 2, col * l.energy / (4 * s * h), R @ Vector((0, 0, -1)),
+                    lamp=1 if o.visible_glossy else 2)
+        elif l.type == "SUN":
+            lines.append("sol " + " ".join("%.5g" % x for x in yup(R @ Vector((0, 0, 1))) + list(col * l.energy / math.pi) + [math.tan(l.angle / 2)]))
         elif l.type in ("POINT", "SPOT"):
             r = max(l.shadow_soft_size, 0.05)
             half = Vector((math.pi * r / 4, 0, 0))
@@ -940,7 +988,7 @@ def main():
     emissive = {}
     for name, d in descs.items():
         rebuild(used[name], d, opts)
-        if max(d["emit"]) >= 1.0 and d["emit_tex"] is None:
+        if max(d["emit"]) >= 1.0 and d["emit_tex"] is None and not d["backdrop"]:
             emissive[name] = d["emit"]
         print("material %-34s color=%s tex=%s metal=%.2f rough=%.2f%s%s%s%s" % (
             name, tuple(round(c, 3) for c in d["color"]), d["tex"].name if d["tex"] else "-",
@@ -956,7 +1004,8 @@ def main():
     lights_path = os.path.splitext(opts["out"])[0] + ".luces"
     with open(lights_path, "w") as f:
         f.write("# emisor ax ay az bx by bz radio r g b dx dy dz foco (d = 0: emite en todas direcciones;\n"
-                "# foco = 1: una luz de Blender, sin malla)\n"
+                "# foco = 1: una luz de Blender, sin malla; 2: además, no sale en los reflejos)\n"
+                "# sol dx dy dz r g b radio\n# ambiente r g b (los rebotes que el motor no traza)\n"
                 "# camara px py pz dx dy dz fov_vertical\n" + "\n".join(lines) + "\n")
     paso("%d luces -> %s" % (len(lines) - 1, lights_path))
 

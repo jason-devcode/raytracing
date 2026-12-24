@@ -161,6 +161,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
     scenarios[1] = makeValleyScenario();
     scenarios[2] = makeInteriorScenario();
     scenarios[3] = makePavilionScenario();
+    scenarios[4] = makeInteriorScenario();
     return true;
 }
 
@@ -180,11 +181,19 @@ bool GpuRenderer::setCenterModel(const Mesh& mesh, std::string& error) {
     return centerMesh >= 0;
 }
 
-bool GpuRenderer::setInterior(const Mesh& mesh, const std::vector<EmitterGPU>& emitters, std::string& error) {
-    interiorMesh = addMesh(mesh, error); // espera a que la GPU esté libre
-    emitterCount = int(std::min<size_t>(emitters.size(), size_t(kMaxEmitters)));
-    std::memcpy(emitterBuf.mapped, emitters.data(), size_t(emitterCount) * sizeof(EmitterGPU));
-    return interiorMesh >= 0;
+bool GpuRenderer::setInterior(int which, const Mesh& mesh, std::string& error) {
+    interiorMesh[which] = addMesh(mesh, error); // espera a que la GPU esté libre
+    return interiorMesh[which] >= 0;
+}
+
+void GpuRenderer::useInteriorLights(const SceneLights& l) {
+    vkDeviceWaitIdle(vk->device); // el buffer lo puede estar leyendo el fotograma anterior
+    emitterCount = int(std::min<size_t>(l.emitters.size(), size_t(kMaxEmitters)));
+    std::memcpy(emitterBuf.mapped, l.emitters.data(), size_t(emitterCount) * sizeof(EmitterGPU));
+    roomSunDir = l.sunDir;
+    roomSun = l.sun;
+    roomSunRadius = l.sunRadius;
+    roomAmbient = l.ambient;
 }
 
 bool GpuRenderer::setPavilion(const Mesh& mesh, std::string& error) {
@@ -356,7 +365,7 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     assets.center = meshLib.get(centerMesh);
     for (int i = 0; i < 3; ++i) assets.grass[i] = meshLib.get(grassMesh[i]);
     assets.crystal = meshLib.get(crystalMesh);
-    assets.interior = meshLib.get(interiorMesh);
+    assets.interior = meshLib.get(interiorMesh[in.scenario == 4 ? 1 : 0]);
     assets.pavilion = meshLib.get(pavilionMesh);
     assets.windows = meshLib.get(windowsMesh);
     assets.tuft = meshLib.get(tuftMesh);
@@ -471,6 +480,11 @@ void GpuRenderer::fillFrameUniform(VkCommandBuffer cmd, const FrameInput& in, Sl
     // Sol algo cálido (la luz directa del sol es más amarilla que la del cielo, que es azul) y
     // luna tenue y fría.
     put(u.sunColor, in.night ? Vec3(0.10f, 0.12f, 0.20f) : sunLight, in.night ? 1.0f : 0.0f);
+    if (scenario.interior()) {
+        put(u.sunTime, roomSunDir, in.scene.ocean.time);
+        put(u.sunColor, roomSun, roomSunRadius);
+        put(u.ambient, roomAmbient, 0);
+    }
     u.lightInfo[0] = int32_t(std::min<size_t>(lights.size(), kMaxLights));
     u.p0[0] = in.jitterX;
     u.p0[1] = in.jitterY;

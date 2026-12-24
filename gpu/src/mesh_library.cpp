@@ -151,7 +151,8 @@ int MeshLibrary::add(const Mesh& mesh, std::string& error) {
         const int emissive = addPng(m.emissiveTextureData, true, m.name + " (emisión)", error);
         // Emisor: ilumina como luz de área (está en la lista de emisores de la escena), así que
         // los rayos de luz indirecta no lo cuentan otra vez. Mismo criterio que export_blend.py.
-        const bool emitter = m.pbr && emissive < 0 && std::max({m.emission.x, m.emission.y, m.emission.z}) >= 1.0f;
+        // El paisaje, igual: su luz entra por los paneles de las ventanas.
+        const bool emitter = m.backdrop || (m.pbr && emissive < 0 && std::max({m.emission.x, m.emission.y, m.emission.z}) >= 1.0f);
         const float* bu = m.baseUV;
         const float* nu = m.normalUV;
         const float mat[kMaterialFloats] = {m.kd.x, m.kd.y, m.kd.z, float(color),

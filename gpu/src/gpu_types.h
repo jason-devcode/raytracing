@@ -8,7 +8,7 @@
 inline constexpr uint32_t kMaxObjects = 1u << 18;
 inline constexpr int kMaxLights = 1024;
 inline constexpr int kMaterialFloats = 36; // "struct Material" del shader: 9 vec4
-inline constexpr uint32_t kMaxTextures = 256; // tamaño de textures[] en el shader
+inline constexpr uint32_t kMaxTextures = 512; // tamaño de textures[] en el shader
 inline constexpr int kMaxEmitters = 256;
 
 // Tipo de objeto (Obj.info.x).
@@ -45,7 +45,7 @@ struct LightGPU {
 // "struct Emitter" del shader: una luz de área con forma de cilindro (ver rt/interior.glsl).
 struct EmitterGPU {
     float a[4];     // un extremo del eje, w = radio
-    float b[4];     // el otro, w = 0 tubo (con malla), 1 panel que sólo emite hacia dir, 2 bombilla sin malla
+    float b[4];     // el otro, w = 0 tubo (con malla), 1 panel que sólo emite hacia dir, 2 bombilla sin malla, 3 panel que no se ve en los reflejos
     float color[4]; // rgb = radiancia, w = 2 · radio · largo · luminancia
     float dir[4];   // w = (largo / 2)^2
 };
@@ -58,10 +58,11 @@ struct FrameUBO {
     float p0[4];         // jitter, ángulo del ray cone, distancia de la bruma
     float p1[4];         // amplitud de las olas, near, far, AO
     int32_t size[4];     // ancho, alto, muestras por píxel, número de fotograma
-    float sunColor[4];   // rgb = luz del sol o de la luna, w = noche
+    float sunColor[4];   // rgb = luz del sol o de la luna, w = noche (en interiores, el radio del sol)
     int32_t lightInfo[4]; // número de luces, mapas de normales, ReSTIR, historia válida
     float skyInfo[4];    // x = cuánto de la textura de cielo nueva (frente a la anterior); y = nº de emisores (interiores);
                          // z, w = antigüedad de las dos texturas de cielo (s de viento)
+    float ambient[4];    // interiores: lo que aportan los rebotes que no se trazan
 };
 
 inline void put(float* dst, const Vec3& v, float w) {

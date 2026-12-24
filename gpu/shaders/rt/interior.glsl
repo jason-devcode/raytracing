@@ -13,21 +13,23 @@
 
 struct Emitter {
     vec4 a;     // un extremo del eje, w = radio
-    vec4 b;     // el otro, w = 0: tubo, 1: panel que sólo emite hacia dir (sin malla), 2: bombilla sin malla
+    vec4 b;     // el otro, w = 0: tubo, 1: panel que sólo emite hacia dir (sin malla), 2: bombilla sin malla,
+                // 3: panel que tampoco se ve en los espejos (la luz de cielo que entra por una ventana)
     vec4 color; // radiancia, w = 2 · radio · largo · luminancia (cuánta luz da en total)
     vec4 dir;   // w = (largo / 2)^2
 };
 layout(std430, set = 0, binding = 12) readonly buffer Emitters { Emitter emitters[]; };
 
-bool isPanel(Emitter e) { return abs(e.b.w - 1.0) < 0.5; }
+bool isPanel(Emitter e) { return abs(e.b.w - 2.0) > 0.5 && e.b.w > 0.5; } // 1, o 3 (la luz de una ventana)
 
 const float PI = 3.14159265;
 const float kMirrorRoughness = 0.08; // por debajo, espejo: un rayo ve las luces mejor que la fórmula
 const int kInteriorBounces = 3;
+const float kWindowGlare = 0.35;
 const float kDiffuseHistory = 32.0;  // fotogramas que se acumulan
 const float kReflectHistory = 12.0;
 // Lo que aportan los rebotes a partir del segundo, que no se trazan.
-const vec3 kBounceAmbient = vec3(0.010, 0.014, 0.020);
+#define kBounceAmbient F.ambient.rgb
 const uint kMaskNoGlass = 0xFBu;
 
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
@@ -226,7 +228,9 @@ vec3 roughHighlights(Surface s, vec3 rd, inout uint seed) {
     float sum = 0.0, wy = 0.0, ky = 0.5, rnd = rand01(seed);
     int y = -1;
     for (int i = 0; i < int(F.skyInfo.y); ++i) {
-        float k, w = tubeCoverage(emitters[i], s.p, r, u, v, sigma, rnd, k) * luma(emitters[i].color.rgb);
+        // Una ventana ilumina con más luz de la que enseña (como al revelar fotos de interiores): su brillo,
+        // con la que se ve.
+        float k, w = tubeCoverage(emitters[i], s.p, r, u, v, sigma, rnd, k) * luma(emitters[i].color.rgb) * (emitters[i].b.w > 2.5 ? kWindowGlare : 1.0);
         if (w <= 1e-5) continue;
         sum += w;
         if (rand01(seed) * sum < w) { y = i; wy = w; ky = k; }
@@ -242,7 +246,7 @@ vec3 lampsSeen(vec3 ro, vec3 rd, float tMax) {
     vec3 sum = vec3(0.0);
     for (int i = 0; i < int(F.skyInfo.y); ++i) {
         Emitter e = emitters[i];
-        if (e.b.w < 0.5) continue;
+        if (e.b.w < 0.5 || e.b.w > 2.5) continue;
         vec3 c = 0.5 * (e.a.xyz + e.b.xyz);
         if (isPanel(e)) {
             float dn = dot(rd, e.dir.xyz);
@@ -259,6 +263,31 @@ vec3 lampsSeen(vec3 ro, vec3 rd, float tMax) {
     return sum;
 }
 
+// ---------------------------------------------------------------- el sol que entra por una ventana
+
+// Un punto al azar de su disco, y si se ve desde p. El rayo llega hasta fuera de la casa: el paisaje está
+// más lejos.
+bool sunVisible(vec3 p, inout uint seed) {
+    vec3 L = F.sunTime.xyz, t = normalize(vec3(L.z, 0.0, -L.x) + vec3(1e-5, 0, 0));
+    float r = F.sunColor.w * sqrt(rand01(seed)), a = 2.0 * PI * rand01(seed);
+    return !inShadow(p, normalize(L + r * (cos(a) * t + sin(a) * cross(L, t))), 14.0);
+}
+vec3 sunDiffuse(vec3 p, vec3 n, inout uint seed) {
+    float c = dot(n, F.sunTime.xyz);
+    return c > 0.0 && F.sunColor.r > 0.0 && sunVisible(p, seed) ? F.sunColor.rgb * c : vec3(0);
+}
+// Su brillo en una superficie rugosa (GGX, sin el Fresnel).
+vec3 sunHighlight(Surface s, vec3 rd, inout uint seed) {
+    vec3 L = F.sunTime.xyz, H = normalize(L - rd);
+    float nl = dot(s.n, L), nv = max(-dot(s.n, rd), 0.02), nh = max(dot(s.n, H), 0.0);
+    if (nl <= 0.0 || F.sunColor.r <= 0.0) return vec3(0);
+    float a = max(s.rough * s.rough, 0.004), a2 = a * a, d = nh * nh * (a2 - 1.0) + 1.0;
+    float D = a2 / (PI * d * d), k = 0.5 * a, V = 0.25 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k));
+    float w = PI * D * V * nl;
+    if (w * maxc(F.sunColor.rgb) < 0.002 || !sunVisible(s.p, seed)) return vec3(0);
+    return min(F.sunColor.rgb * w, vec3(40.0));
+}
+
 // ---------------------------------------------------------------- rayos secundarios
 
 // Lo que se ve por un rayo de luz indirecta o de reflejo, sin más rebotes. seeLights: si choca
@@ -273,7 +302,7 @@ vec3 secondaryLight(vec3 ro, vec3 rd, float coneWidth, bool seeLights, inout uin
     vec3 e = seeLights ? s.emission : min(s.emission, vec3(2.0));
     // De segunda mano, un metal rugoso se ve como si fuera mate.
     vec3 albedo = s.diffuse + s.f0 * s.rough;
-    return lamps + e + albedo * (directDiffuse(s.p, s.n, seed) + kBounceAmbient);
+    return lamps + e + albedo * (directDiffuse(s.p, s.n, seed) + sunDiffuse(s.p, s.n, seed) + kBounceAmbient);
 }
 
 // La historia de este punto en el fotograma anterior: luz difusa (gi) y reflejo (a), del píxel
@@ -352,7 +381,7 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
         const bool turn = (((pix.x >> 3) + (pix.y >> 2) + F.size.w) & 1) == 0;
         bool skip = known && nD >= 8.0 && !turn;
         if (maxc(s.diffuse) > 0.002 && !skip) {
-            E = directDiffuse(s.p, s.n, seed);
+            E = directDiffuse(s.p, s.n, seed) + sunDiffuse(s.p, s.n, seed);
             if (first && F.camUp.w > 0.5) {
                 vec3 t = normalize(cross(abs(s.n.y) < 0.99 ? vec3(0, 1, 0) : vec3(1, 0, 0), s.n)), b = cross(s.n, t);
                 float u1 = rand01(seed), phi = 2.0 * PI * rand01(seed), r = sqrt(u1);
@@ -375,7 +404,7 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
             // Los brillos anchos cambian poco al moverse la cámara: se acumulan con lo demás, que
             // su rayo de sombra tiene grano. Los estrechos se dejan como están: no dejar estela.
             const bool wide = s.rough > 0.35;
-            if (!wide) result += T * roughHighlights(s, rd, seed);
+            if (!wide) result += T * (roughHighlights(s, rd, seed) + sunHighlight(s, rd, seed));
             // El resto de lo que se refleja (paredes, coche): un rayo desviado al azar por la
             // rugosidad. Con historia, también un fotograma sí y otro no (en los bloques que ese
             // fotograma no recalculan la luz difusa, para repartir el trabajo).
@@ -388,7 +417,7 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
                 vec3 dir = reflect(rd, normalize(s.n + (t * cos(phi) + b * sin(phi)) * r));
                 if (dot(dir, ng) <= 0.0) dir = reflect(dir, ng);
                 vec3 L = secondaryLight(s.p, dir, coneWidth + 0.2 * s.rough, false, seed);
-                if (wide) L += roughHighlights(s, rd, seed);
+                if (wide) L += roughHighlights(s, rd, seed) + sunHighlight(s, rd, seed);
                 float nR = known ? min(oldRefl.w, motion > 0.5 ? 5.0 : kReflectHistory - 1.0) : 0.0;
                 newRefl = vec4(mix(oldRefl.rgb, L, 1.0 / (nR + 1.0)), nR + 1.0);
             }

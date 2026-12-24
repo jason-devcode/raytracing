@@ -25,8 +25,10 @@ public:
     bool setCenterModel(const Mesh& mesh, std::string& error);
     // El edificio del pabellón (escenario 3); de paso crea sus vidrios, los árboles y los arbustos.
     bool setPavilion(const Mesh& mesh, std::string& error);
-    // La escena de interior (escenario 2) y sus luces.
-    bool setInterior(const Mesh& mesh, const std::vector<EmitterGPU>& emitters, std::string& error);
+    // Una escena de interior: which = 0 el garaje (escenario 2), 1 el estudio (escenario 4). Sus luces
+    // se activan aparte, al entrar en ella.
+    bool setInterior(int which, const Mesh& mesh, std::string& error);
+    void useInteriorLights(const SceneLights& lights);
     void destroy();
     void resize(uint32_t renderW, uint32_t renderH);
 
@@ -77,7 +79,7 @@ private:
     MeshLibrary meshLib;
     SceneAssets assets;
     std::unique_ptr<Scenario> scenarios[kScenarioCount];
-    int teapotMesh = -1, centerMesh = -1, crystalMesh = -1, interiorMesh = -1, pavilionMesh = -1, windowsMesh = -1, grassMesh[3] = {-1, -1, -1};
+    int teapotMesh = -1, centerMesh = -1, crystalMesh = -1, interiorMesh[2] = {-1, -1}, pavilionMesh = -1, windowsMesh = -1, grassMesh[3] = {-1, -1, -1};
     int treeMesh[3] = {-1, -1, -1}, bushMesh[3] = {-1, -1, -1}, tuftMesh = -1, rockMesh = -1;
 
     // Reservorios de ReSTIR y luz indirecta acumulada (48 bytes por píxel), uno por fotograma
@@ -93,6 +95,8 @@ private:
 
     Buffer emitterBuf; // las luces de área del interior (EmitterGPU); no cambian
     int emitterCount = 0;
+    Vec3 roomSunDir{0, 1, 0}, roomSun{0, 0, 0}, roomAmbient{0, 0, 0};
+    float roomSunRadius = 0.005f;
 
     std::vector<PointLight> lights;
     std::vector<VkAccelerationStructureInstanceKHR> instances;

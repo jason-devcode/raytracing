@@ -13,3 +13,5 @@ ngx_logs/
 assets/garaje/
 # Igual el pabellón (lo descarga cada uno)
 assets/pabellon/
+# El estudio: se descarga y se monta con gpu/tools/estudio_*.py
+assets/estudio/

@@ -23,7 +23,7 @@ void App::updateHud() {
                         {"1 … 5", "calidad DLSS", dlssModeName(s.dlssMode)},
                         {"L", "red de DLSS", dlssPresetName(s.preset)},
                         {"− / +", "resolución", res},
-                        {"Tab", "escenario", s.scenario == 3 ? "pabellón" : s.scenario == 2 ? "interior" : s.scenario == 1 ? "valle" : "mar"},
+                        {"Tab", "escenario", s.scenario == 4 ? "estudio" : s.scenario == 3 ? "pabellón" : s.scenario == 2 ? "interior" : s.scenario == 1 ? "valle" : "mar"},
                         {"N", "día / noche", s.night ? "noche" : s.scenario == 3 ? "atardecer" : "día"},
                         {"G", "iluminación global (rebote)", s.gi ? "sí" : "no"},
                         {"O", "oclusión ambiental (sin G)", s.ao ? "sí" : "no"},
