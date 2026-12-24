@@ -6,6 +6,7 @@
 //   color (RGBA16F, luz lineal ya expuesta), profundidad (R32F) y motion vectors (RG16F).
 #pragma once
 #include "accel.h"
+#include "atmosphere.h"
 #include "compute_pipeline.h"
 #include "frame_input.h"
 #include "mesh_library.h"
@@ -64,6 +65,9 @@ private:
         Buffer objs, ubo, lights; // lights: las luces puntuales de este fotograma
         Buffer lightGrid;         // qué luces llegan a cada celda del suelo (light_grid.h)
         VkDescriptorSet set = VK_NULL_HANDLE;
+        Image air;      // el cielo de la hora de este fotograma (atmosphere.h)
+        Buffer airData;
+        int airVersion = -1;
         bool timed = false; // ya tiene marcas de tiempo de un fotograma anterior
     };
     void createDescriptors();
@@ -82,6 +86,11 @@ private:
     bool imagesFresh = true; // recién creadas: su layout es UNDEFINED
 
     SkyBaker sky;
+    Atmosphere atmosphere;
+    Atmosphere::State air;
+    int airVersion = 0;
+    float airHour = -1;
+    void updateAir(VkCommandBuffer cmd, Slot& s, float hour, bool& jump);
     OceanWaves ocean;
     MeshLibrary meshLib;
     SceneAssets assets;
@@ -108,6 +117,9 @@ private:
     Vec3 shownSun{0, 1, 0};
     std::vector<EmitterGPU> roomEmitters; // las del escenario, sin los retoques del panel
     float roomLamps = 1.0f;
+    int dayEmitters = 0;   // de ahí en adelante son lámparas, que sólo se encienden de noche
+    bool lampsOn = false;
+    int glassLamp = -1;    // el material del globo del techo del estudio
     void writeEmitters(float k);
     Vec3 roomSunDir{0, 1, 0}, roomSun{0, 0, 0}, roomAmbient{0, 0, 0};
     float roomSunRadius = 0.005f;

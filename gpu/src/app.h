@@ -37,6 +37,8 @@ struct Settings {
     bool ao = true;                  // O: oclusión ambiental (sin GI)
     bool normalMaps = true;          // B: mapas de normales del coche
     bool paused = false;             // P
+    bool clockRuns = false;          // C: que corra el reloj
+    float dayMinutes = 6.0f;         // lo que dura un día entero
     bool panelOpen = true;           // F1: el panel de controles
     Look look;                       // sus retoques
     bool helpOpen = false;           // H: panel de atajos desplegado
@@ -94,8 +96,11 @@ private:
     std::string shotMessage;
     float frameMs[120] = {}, shownFps = 0;
     int frameMsAt = 0;
-    static constexpr float kOutdoorExposure = -2.3f; // diafragmas que cierra al salir del estudio
-    float adapted = 0.0f;
+    static float outdoorExposure(const Look& look); // en diafragmas
+    float adapted = 0.0f, outsideNow = 0.0f;        // cómo va la adaptación al salir del estudio
+    bool clockIn[kScenarioCount] = {false, false, false, false, true};
+    float hourTarget = -1.0f; // hora a la que se está yendo deprisa (-1: a ninguna)
+    bool isDark() const;
     SceneLights interiorLights[2]; // las luces y la cámara del garaje y del estudio
     bool interiorLoaded[2] = {false, false}, pavilionLoaded = false;
     Mesh teapot, centerMesh; // las mallas tienen que vivir mientras se usan (setSceneMesh)

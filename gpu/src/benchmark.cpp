@@ -19,6 +19,7 @@ int App::runBenchmark() {
         int lanterns;
         int scenario = 0;
         float fov = 50.0f;
+        float hour = -1.0f; // con el reloj a esa hora (-1: la luz fija del escenario)
     };
     const View views[] = {{"plataforma", Vec3(11.5f, 4.0f, 3.4f), 3.43f, -0.22f, true, 0},
                           {"coche", Vec3(4.3f, 2.0f, 1.25f), 3.43f, -0.22f, true, 0},
@@ -58,7 +59,23 @@ int App::runBenchmark() {
                           {"jardin_casa", Vec3(-14.2f, 1.65f, 8.6f), -0.69f, 0.02f, false, 0, 4, 47.0f},
                           {"jardin_terraza", Vec3(-8.9f, 1.6f, -3.9f), 0.89f, -0.05f, false, 0, 4, 47.0f},
                           {"jardin_puerta", Vec3(-3.9f, 1.6f, 1.2f), 3.36f, -0.03f, false, 0, 4, 47.0f},
-                          {"jardin_aire", Vec3(-24.0f, 13.0f, 14.0f), -0.61f, -0.46f, false, 0, 4, 38.0f}};
+                          {"jardin_aire", Vec3(-24.0f, 13.0f, 14.0f), -0.61f, -0.46f, false, 0, 4, 38.0f},
+                          // El día entero en el jardín, y la noche por dentro y en los demás escenarios.
+                          {"dia_0600", Vec3(-3.9f, 1.6f, 1.2f), 3.02f, 0.10f, false, 0, 4, 55.0f, 7.0f},
+                          {"dia_1300", Vec3(-3.9f, 1.6f, 1.2f), 3.02f, 0.10f, false, 0, 4, 55.0f, 13.0f},
+                          {"dia_1800", Vec3(-3.9f, 1.6f, 1.2f), 3.02f, 0.10f, false, 0, 4, 55.0f, 18.4f},
+                          {"dia_1920", Vec3(-3.9f, 1.6f, 1.2f), 3.02f, 0.10f, false, 0, 4, 55.0f, 19.3f},
+                          {"dia_1950", Vec3(-3.9f, 1.6f, 1.2f), 3.02f, 0.10f, false, 0, 4, 55.0f, 19.85f},
+                          {"dia_2230", Vec3(-14.2f, 1.65f, 8.6f), -0.69f, 0.10f, false, 0, 4, 55.0f, 22.5f},
+                          {"dia_estrellas", Vec3(-12.0f, 1.65f, 6.0f), 0.60f, 0.62f, false, 0, 4, 65.0f, 1.5f},
+                          {"cerca_sol", Vec3(-5.0f, 1.7f, 1.2f), 2.72f, 0.16f, false, 0, 4, 47.0f, 17.6f},
+                          {"cerca_ocaso", Vec3(11.5f, 6.0f, 3.4f), 3.05f, 0.04f, false, 0, 0, 14.0f, 19.38f},
+                          {"cerca_luna", Vec3(-10.0f, 1.7f, 1.2f), 1.47f, 0.76f, false, 0, 4, 8.0f, 22.5f},
+                          {"cerca_estrellas", Vec3(11.5f, 4.0f, 3.4f), 3.2f, 0.55f, false, 0, 1, 70.0f, 3.5f},
+                          {"hora_dentro", Vec3(2.62f, 1.38f, 2.30f), -2.30f, -0.106f, false, 0, 4, 47.5f, 22.0f},
+                          {"hora_ocaso", Vec3(-14.2f, 1.65f, 8.6f), -0.69f, 0.05f, false, 0, 4, 50.0f, 19.2f},
+                          {"hora_mar", Vec3(11.5f, 4.0f, 3.4f), 3.0f, -0.02f, false, 0, 0, 55.0f, 19.3f},
+                          {"hora_valle", Vec3(11.5f, 4.0f, 3.4f), 3.2f, 0.02f, false, 0, 1, 55.0f, 18.7f}};
     const AaMode modes[] = {AaMode::Dlss, AaMode::Native};
     const int warm = 150, measured = 300; // 150: que ya haya entrado el cielo definitivo
     if (!cfg.benchDir.empty()) {
@@ -121,7 +138,15 @@ int App::runBenchmark() {
                 in.gi = cfg.gi;
                 in.lanterns = v.lanterns;
                 in.scenario = v.scenario;
-                if (v.scenario == 4 && !interiorLights[1].inside(cam.pos)) in.look.exposure = kOutdoorExposure;
+                if (v.hour >= 0 || v.scenario == 4) {
+                    in.look.clock = true;
+                    in.look.hour = v.hour >= 0 ? v.hour : 17.0f;
+                    in.night = Atmosphere::sunAt(in.look.hour).y < -0.035f;
+                }
+                if (v.scenario == 4 && !interiorLights[1].inside(cam.pos)) {
+                    in.look.inRoom = 0;
+                    in.look.exposure = outdoorExposure(in.look);
+                }
                 in.resetHistory = f == 0;
                 in.frameIndex = f;
                 overlay.setContent("", {});

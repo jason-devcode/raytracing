@@ -292,6 +292,7 @@ gpu/src/foliage.*           árboles, arbustos, gramíneas y rocas hechos por c�
 gpu/src/instance_builder.*  instancias del TLAS + datos de cada objeto para el shader
 gpu/src/mesh_library.*      mallas, BLAS, materiales y texturas en la GPU
 gpu/src/sky_baker.*         el cielo con nubes volumétricas, horneado poco a poco
+gpu/src/atmosphere.*        el color del cielo, del sol y de la luna a cada hora
 gpu/src/ocean_waves.*       el oleaje fino del mar (FFT)
 gpu/src/bloom.*             el resplandor de las luces
 gpu/src/light_grid.*        qué luces puntuales llegan a cada zona del suelo
@@ -626,6 +627,21 @@ blender -b assets/estudio/estudio.blend --python gpu/tools/export_blend.py -- as
   de millones de triángulos a la vista y unos 8 en la memoria.
 - *Memoria*: texturas en BC7 (`bc7.h`; la primera carga las comprime y las guarda en `~/.cache/raytracer-dlss`),
   normales en 32 bits y BLAS compactados. Sólo hay un escenario grande a la vez en la tarjeta.
+
+### El reloj: un día entero
+
+Con el reloj (en el panel, **F1**; **C** lo pone en marcha) el sol, la luna, el cielo y las luces son los de cada
+hora. En el estudio va de fábrica; en los demás escenarios al aire libre se activa en el panel.
+
+- *La atmósfera* (`atmosphere.*`) se calcula con física: dispersión de Rayleigh y de Mie, absorción del ozono y
+  rebotes múltiples (Bruneton 2008, Hillaire 2020). El cielo de una hora es una imagen de 128x96 que tarda unos
+  milisegundos en la CPU. De ella salen también el color del sol y la luz ambiente. El horizonte claro, los colores
+  del ocaso y la sombra de la Tierra en el crepúsculo no están pintados: salen solos.
+- *El sol* mide medio grado, como el de verdad, con el borde más oscuro; lo que lo agranda es el resplandor.
+- *La luna* es una bola iluminada por el sol, así que su fase sale sola. Las estrellas giran alrededor de la polar.
+- *Las nubes* se hornean seguidas mientras el sol se mueve y, entre tanto, se corrige su color (`SkyBaker::tint`).
+- *De noche* se encienden las luces de cada escenario; en el estudio, la lámpara, el farol y las guirnaldas.
+- La luz real baja miles de veces entre el mediodía y el crepúsculo; aquí se comprime, como hace el ojo al adaptarse.
 
 ### Óptica: cristales de cuarzo y burbujas de jabón
 

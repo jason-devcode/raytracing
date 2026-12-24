@@ -87,7 +87,14 @@ layout(std140, set = 0, binding = 5) uniform Frame {
                           // z, w = segundos de viento desde que se horneó cada una
     vec4 ambient;         // interiores: lo que aportan los rebotes que no se trazan; fuera, por cuánto se
                           // multiplica la luz ambiente (el panel). w = radio aparente del sol
-    vec4 roomLo, roomHi;  // la habitación de un interior con jardín; roomHi.w = 1 si fuera hay cielo
+    vec4 roomLo, roomHi;  // la habitación de un interior con jardín; roomLo.w = 1 si las lámparas están
+                          // encendidas, roomHi.w = 1 si fuera hay cielo
+    vec4 airSun;          // dónde está el sol de verdad, también de noche; w = 1: cielo calculado (atmosphere.h)
+    vec4 airMoon;         // la luna; w = giro de las estrellas
+    vec4 airSunColor;     // el color del disco del sol; w = escala del cielo en este escenario
+    vec4 airAmbient;      // la media del cielo
+    vec4 windowTint;      // la luz de las ventanas frente a la de la hora con que se hizo la escena
+    vec4 cloudNow, cloudBefore; // lo que ha cambiado la luz desde que se horneó cada textura de nubes
 } F;
 
 // Luces puntuales (farolas, farolillos): hasta 1024.
@@ -109,6 +116,7 @@ layout(set = 0, binding = 22) uniform sampler2DArray oceanSlopes; // oleaje fino
 layout(set = 0, binding = 23) uniform sampler2DArray oceanHeights;
 layout(set = 0, binding = 20) uniform sampler2D distNow; // a cuántos metros están las nubes de skyNow
 layout(set = 0, binding = 21) uniform sampler2D distBefore;
+layout(set = 0, binding = 24) uniform sampler2D airTable; // el cielo sin nubes de esta hora (atmosphere.h)
 layout(set = 0, binding = 19) uniform sampler2D seaSky; // lo que refleja el mar lejano, por rumbos (sea_sky.comp)
 const int kGridN = 20;
 const float kGridCell = 4.0, kGridOrigin = -40.0;
@@ -128,6 +136,7 @@ const uint kMaskSolid = 0x01u;
 
 // La luz ambiente que llega del cielo: azulada de día, casi nada de noche y malva al atardecer.
 vec3 ambientLight() {
+    if (F.airSun.w > 0.5) return F.airAmbient.rgb * F.ambient.rgb;
     vec3 day = mix(vec3(0.17, 0.22, 0.32), vec3(0.34, 0.295, 0.34), F.prevRight.w);
     return mix(day, vec3(0.03, 0.035, 0.06), F.sunColor.w) * F.ambient.rgb;
 }

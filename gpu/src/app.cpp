@@ -126,7 +126,14 @@ void App::handleKey(int k, bool& reset) {
         case SDLK_F1: s.panelOpen = !s.panelOpen; return;
         case SDLK_h: s.helpOpen = !s.helpOpen; return;
         case SDLK_m: s.sea = !s.sea; break;
-        case SDLK_n: s.night = !s.night; break;
+        case SDLK_n:
+            if (s.look.clock) { // con el reloj, el tiempo corre hasta la noche (o hasta la tarde)
+                hourTarget = isDark() ? 17.0f : 22.5f;
+                return;
+            }
+            s.night = !s.night;
+            break;
+        case SDLK_c: s.clockRuns = !s.clockRuns; s.look.clock = true; return;
         case SDLK_r: s.restir = !s.restir; break;
         case SDLK_g: s.gi = !s.gi; break;
         case SDLK_TAB:
@@ -305,6 +312,9 @@ void App::enterScenario(int n) {
     if (n == 4 && !loadInterior(1)) n = 0;
     if (n == 3 && !loadPavilion()) n = 0;
     const bool camera = n >= 2 || cfg.scenario >= 2;
+    // Cada escenario recuerda si va con el reloj. En el estudio, de fábrica.
+    clockIn[cfg.scenario] = cfg.look.clock;
+    cfg.look.clock = clockIn[n];
     cfg.scenario = n;
     if (!camera) return; // del mar al valle: el mismo sitio
     fly = FlyCamera{};
@@ -330,6 +340,18 @@ void App::enterScenario(int n) {
         fly.yaw = 3.43f;
         fly.pitch = -0.22f;
     }
+}
+
+bool App::isDark() const { return Atmosphere::sunAt(cfg.look.hour).y < -0.035f; } // cuando se encienden las luces
+
+// Cuánto se cierra el diafragma al salir del estudio: mucho de día, y menos cuanto más de noche.
+float App::outdoorExposure(const Look& l) {
+    if (!l.clock) return -2.3f;
+    const float dark = std::clamp((-0.03f - Atmosphere::sunAt(l.hour).y) / 0.13f, 0.0f, 1.0f);
+    // Con el sol bajo casi todo el jardín está en sombra: se abre un poco, como haría cualquiera con su cámara.
+    const float s = Atmosphere::sunAt(l.hour).y;
+    const float low = std::clamp((0.42f - s) / 0.36f, 0.0f, 1.0f) * std::clamp((s + 0.07f) / 0.10f, 0.0f, 1.0f);
+    return -2.15f + 0.70f * low + 0.95f * dark;
 }
 
 bool App::scenarioAvailable(int n) const {
@@ -424,10 +446,28 @@ int App::run() {
         in.lanterns = cfg.lanternsOn ? cfg.lanternCount : 0;
         in.scenario = cfg.scenario;
         in.resetHistory = reset;
+        // El reloj: a su paso, o deprisa hacia la hora pedida.
+        if (cfg.look.clock) {
+            if (hourTarget >= 0) {
+                const float left = std::fmod(hourTarget - cfg.look.hour + 24.0f, 24.0f), step = std::min(dt, 0.1f) * 2.6f;
+                if (left <= step || left > 23.9f) {
+                    cfg.look.hour = hourTarget;
+                    hourTarget = -1;
+                } else {
+                    cfg.look.hour = std::fmod(cfg.look.hour + step, 24.0f);
+                }
+            } else if (cfg.clockRuns && !cfg.paused) {
+                cfg.look.hour = std::fmod(cfg.look.hour + simDt * 24.0f / (60.0f * cfg.dayMinutes), 24.0f);
+            }
+            in.night = isDark();
+        }
         in.look = cfg.look;
         // Al salir al jardín, como el ojo: en un segundo se acostumbra a una luz mucho más fuerte.
-        const float target = cfg.scenario == 4 && !interiorLights[1].inside(fly.pos) ? kOutdoorExposure : 0.0f;
+        const bool outside = cfg.scenario == 4 && !interiorLights[1].inside(fly.pos);
+        const float target = outside ? outdoorExposure(cfg.look) : 0.0f;
         adapted += (target - adapted) * (reset ? 1.0f : 1.0f - std::exp(-2.5f * std::min(dt, 0.1f)));
+        outsideNow += ((outside ? 1.0f : 0.0f) - outsideNow) * (reset ? 1.0f : 1.0f - std::exp(-2.5f * std::min(dt, 0.1f)));
+        in.look.inRoom = cfg.scenario == 4 ? 1.0f - outsideNow : 1.0f;
         in.look.exposure += adapted;
         in.frameIndex = frame++;
 

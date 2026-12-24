@@ -55,7 +55,7 @@ void shadeWater(inout Hit h, vec3 rd, float coneWidth) {
     float through = crest * crest * clamp(1.0 + dot(rd, F.sunTime.xyz), 0.3, 1.6);
     vec3 body = vec3(0.0022, 0.0125, 0.0300) + vec3(0.0025, 0.0240, 0.0290) * through;
     h.albedo = vec3(0.0);
-    h.emission = body * (F.sunColor.rgb + 0.35);
+    h.emission = body * (F.sunColor.rgb + (physicalSky() ? 1.9 * F.airAmbient.rgb : vec3(0.35)));
     h.emission *= mix(1.0, 0.45, F.sunColor.w);
 
     // Sin espuma: con olas de 30 cm un mar de verdad no rompe.

@@ -58,6 +58,7 @@ add_executable(raytracer_gpu
   src/foliage.cpp
   src/mesh_library.cpp
   src/sky_baker.cpp
+  src/atmosphere.cpp
   src/ocean_waves.cpp
   src/bloom.cpp
   src/light_grid.cpp

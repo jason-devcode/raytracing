@@ -51,7 +51,7 @@ bool pointLight(int i, Hit h, vec3 p, vec3 rd, out vec3 Ld, out float dist, out 
 // recortes de borde duro. Cada píxel y fotograma mira un punto distinto del disco y el suavizado
 // (DLSS o TAA) los promedia.
 vec3 softSun(vec3 L) {
-    if (F.prevRight.w < 0.5) return L;
+    if (F.prevRight.w < 0.5 && !physicalSky()) return L;
     uint seed = pcg(gl_GlobalInvocationID.x + 7919u * gl_GlobalInvocationID.y);
     vec2 u = fract(vec2(rand01(seed), rand01(seed)) + float(F.size.w & 1023) * vec2(0.7548776662, 0.5698402910));
     vec2 q = sqrt(u.x) * 0.013 * vec2(cos(6.2831853 * u.y), sin(6.2831853 * u.y));

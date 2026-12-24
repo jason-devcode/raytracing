@@ -31,7 +31,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
 
     // Descriptores: TLAS, 3 imágenes de salida, objetos, parámetros del fotograma, y los datos
     // de las mallas: normales y UVs por esquina, info por triángulo, materiales y texturas.
-    constexpr uint32_t kBindings = 24;
+    constexpr uint32_t kBindings = 25;
     VkDescriptorSetLayoutBinding b[kBindings]{};
     const VkDescriptorType types[kBindings] = {
         VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
@@ -45,7 +45,8 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER};
+        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER};
     for (uint32_t i = 0; i < kBindings; ++i) {
         b[i].binding = i;
         b[i].descriptorType = types[i];
@@ -61,7 +62,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
                                      {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 12},
                                      {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 32},
                                      {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4},
-                                     {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, (kMaxTextures + 7) * VkContext::kFramesInFlight}};
+                                     {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, (kMaxTextures + 8) * VkContext::kFramesInFlight}};
     VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pci.maxSets = VkContext::kFramesInFlight;
     pci.poolSizeCount = 5;
@@ -157,6 +158,23 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
         w.pImageInfo = &ii[1];
         vkUpdateDescriptorSets(vk->device, 1, &w, 0, nullptr);
     }
+    atmosphere.init();
+    for (Slot& s : slots) {
+        s.air = vk->createImage(Atmosphere::kWidth, Atmosphere::kHeight, VK_FORMAT_R32G32B32A32_SFLOAT, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+        s.airData = vk->createBuffer(size_t(Atmosphere::kWidth) * Atmosphere::kHeight * 16, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
+        VkCommandBuffer c = vk->beginOneShot();
+        VkContext::imageBarrier(c, s.air.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
+                                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+        vk->endOneShot(c);
+        const VkDescriptorImageInfo ii{sky.sampler(), s.air.view, VK_IMAGE_LAYOUT_GENERAL};
+        VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w.dstSet = s.set;
+        w.dstBinding = 24;
+        w.descriptorCount = 1;
+        w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        w.pImageInfo = &ii;
+        vkUpdateDescriptorSets(vk->device, 1, &w, 0, nullptr);
+    }
     createProceduralMeshes();
     scenarios[0] = makeSeaScenario();
     scenarios[1] = makeValleyScenario();
@@ -222,7 +240,8 @@ void GpuRenderer::writeEmitters(float k) {
     auto* out = static_cast<EmitterGPU*>(emitterBuf.mapped);
     for (int i = 0; i < emitterCount; ++i) {
         out[i] = roomEmitters[size_t(i)];
-        for (float& c : out[i].color) c *= k;
+        const float on = i < dayEmitters || lampsOn ? k : 0.0f;
+        for (float& c : out[i].color) c *= on;
     }
 }
 
@@ -230,6 +249,12 @@ void GpuRenderer::useInteriorLights(const SceneLights& l) {
     vkDeviceWaitIdle(vk->device); // el buffer lo puede estar leyendo el fotograma anterior
     emitterCount = int(std::min<size_t>(l.emitters.size(), size_t(kMaxEmitters)));
     roomEmitters = l.emitters;
+    dayEmitters = int(l.emitters.size());
+    if (l.hasRoom) addStudyLamps(roomEmitters);
+    emitterCount = int(std::min<size_t>(roomEmitters.size(), size_t(kMaxEmitters)));
+    glassLamp = -1;
+    for (int i = 0; i < meshLib.materialCount(); ++i)
+        if (l.hasRoom && meshLib.materialName(i) == "modern_ceiling_lamp_01_glass") glassLamp = i;
     writeEmitters(1.0f);
     roomSunDir = l.sunDir;
     roomSun = l.sun;
@@ -475,15 +500,41 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
 }
 
 
+// El cielo de la hora: se recalcula cuando el sol se ha movido una décima de grado.
+void GpuRenderer::updateAir(VkCommandBuffer cmd, Slot& s, float hour, bool& jump) {
+    const Vec3 sun = Atmosphere::sunAt(hour);
+    const bool first = airHour < 0;
+    const float moved = first ? 9.0f : length(sun - air.sunDir);
+    if (moved > 0.0015f) {
+        atmosphere.compute(sun, Atmosphere::moonAt(hour), air);
+        ++airVersion;
+    }
+    jump = moved > 0.12f; // siete grados de golpe: no es el reloj, es que lo han cambiado
+    airHour = hour;
+    if (s.airVersion == airVersion) return;
+    s.airVersion = airVersion;
+    std::memcpy(s.airData.mapped, air.sky.data(), air.sky.size() * sizeof(float));
+    VkContext::imageBarrier(cmd, s.air.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                            VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    VkBufferImageCopy r{};
+    r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    r.imageExtent = {Atmosphere::kWidth, Atmosphere::kHeight, 1};
+    vkCmdCopyBufferToImage(cmd, s.airData.buffer, s.air.image, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+    VkContext::imageBarrier(cmd, s.air.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                            VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+}
+
 // Parámetros del fotograma (el uniform "Frame" del shader) y el horneado del cielo.
 void GpuRenderer::fillFrameUniform(VkCommandBuffer cmd, const FrameInput& in, Slot& s) {
     FrameUBO u{};
     const Scenario& scenario = *scenarios[std::clamp(in.scenario, 0, kScenarioCount - 1)];
     const Camera &c = in.camera, &p = in.prevCamera;
-    const bool night = in.night && !scenario.interior();
+    const Look& look = in.look;
+    const bool clock = look.clock && scenario.sky();
+    const bool night = in.night && !scenario.interior() && !clock;
     // ... y en el estudio lo es si el sol está bajo.
     const bool lowSun = scenario.interior() && scenario.sky() && (in.look.ownSun ? in.look.sunHeight < 9.0f : roomSunDir.y < 0.15f);
-    const bool sunset = (scenario.sunset() || lowSun) && !night; // su "día" es un atardecer
+    const bool sunset = (scenario.sunset() || lowSun) && !night && !clock; // su "día" es un atardecer
     put(u.camPos, c.pos, c.tanHalfFovY);
     put(u.camFwd, c.forward, c.aspect);
     put(u.camRight, c.right, float(in.scenario)); // w = escenario
@@ -498,7 +549,6 @@ void GpuRenderer::fillFrameUniform(VkCommandBuffer cmd, const FrameInput& in, Sl
                                         : normalize(Vec3(-0.8f, 0.35f, 0.3f));
     // El sol a ~59° de altura, desde el sureste: la sombra de cada techo cae casi entera debajo
     // de él (como a mediodía), y el interior de la caseta, abierta al norte, queda a la sombra.
-    const Look& look = in.look;
     const float az = look.sunAzimuth * 0.01745329f, el = look.sunHeight * 0.01745329f;
     const Vec3 ownSun(std::cos(el) * std::cos(az), std::sin(el), std::cos(el) * std::sin(az));
     // Al atardecer, a unos 8° del horizonte y por detrás del edificio.
@@ -506,11 +556,30 @@ void GpuRenderer::fillFrameUniform(VkCommandBuffer cmd, const FrameInput& in, Sl
     const Vec3 sunLight = sunset ? Vec3(1.0f, 0.50f, 0.18f) * 4.2f : Vec3(1.0f, 0.93f, 0.82f) * 2.0f;
     put(u.sunTime, night ? moonDir : sunDir, in.scene.ocean.time);
     u.skyInfo[1] = float(emitterCount);
+    bool jump = false;
+    if (clock) updateAir(cmd, s, look.hour, jump);
     if (scenario.sky()) { // en el garaje no se ve: no se hornea
         const Vec3 skySun = night ? moonDir : sunDir;
         // (Las nubes, más arriba, ven el sol todavía más rojo.)
         const Vec3 skyLight = night ? Vec3(0.10f, 0.12f, 0.20f) * 0.8f : sunset ? Vec3(1.0f, 0.34f, 0.13f) * 2.6f : sunLight;
-        sky.update(cmd, skySun, skyLight, night ? 1.0f : sunset ? -1.0f : 0.0f, in.scene.ocean.time);
+        if (clock) {
+            SkyBaker::Light l;
+            l.clock = true;
+            l.dir = air.sunDir.y > -0.05f ? air.sunDir : air.moonDir;
+            const Vec3 dim(0.030f, 0.036f, 0.055f); // lo que dan de noche las estrellas y el propio aire
+            l.color = air.cloudSun * look.sun + air.moon * 0.9f;
+            l.sky = air.ambient * 1.9f + dim * air.night;
+            l.horizon = air.horizon * 0.20f + dim * (0.5f * air.night);
+            l.ground = (air.ambient * 0.25f + air.sun * (0.05f * std::max(air.sunDir.y, 0.0f))) + dim * (0.2f * air.night);
+            l.phase = air.night;
+            sky.update(cmd, l, jump, in.scene.ocean.time);
+            put(u.cloudNow, sky.currentTint(), 0);
+            put(u.cloudBefore, sky.previousTint(), 0);
+        } else {
+            sky.update(cmd, skySun, skyLight, night ? 1.0f : sunset ? -1.0f : 0.0f, in.scene.ocean.time);
+            put(u.cloudNow, Vec3(1, 1, 1), 0);
+            put(u.cloudBefore, Vec3(1, 1, 1), 0);
+        }
         u.skyInfo[0] = sky.blend();
         u.skyInfo[2] = sky.currentAge();
         u.skyInfo[3] = sky.previousAge();
@@ -546,11 +615,52 @@ void GpuRenderer::fillFrameUniform(VkCommandBuffer cmd, const FrameInput& in, Sl
             put(u.roomLo, room->roomLo, 0);
             put(u.roomHi, room->roomHi, scenario.sky() ? 1.0f : 0.0f);
         }
-        if (look.lamps != roomLamps) {
+        const bool on = clock && in.night;
+        if (look.lamps != roomLamps || on != lampsOn) {
             vkDeviceWaitIdle(vk->device);
+            lampsOn = on;
             writeEmitters(look.lamps);
+            if (glassLamp >= 0) { // el globo del techo, encendido
+                float* m = meshLib.materialData(glassLamp);
+                const float e = on ? 7.0f : 0.0f;
+                m[8] = e;
+                m[9] = 0.70f * e;
+                m[10] = 0.40f * e;
+                meshLib.materialsChanged();
+            }
         }
     }
+    if (clock) {
+        // En el estudio la luz del sol vale cuatro veces más que en los demás escenarios.
+        const float k = scenario.interior() ? 4.0f : 1.0f;
+        const bool day = air.sunDir.y > -0.035f; // ... o la luna: entre medias no alumbra ninguno de los dos
+        const Vec3 dim(0.030f, 0.036f, 0.055f);
+        const Vec3 ambient = air.ambient + dim * air.night;
+        put(u.sunTime, day ? air.sunDir : air.moonDir, in.scene.ocean.time);
+        put(u.sunColor, (day ? air.sun : air.moon) * (k * look.sun), air.night);
+        put(u.airSun, air.sunDir, 1);
+        put(u.airMoon, air.moonDir, look.hour / 24.0f * 6.2831853f);
+        const float peak = std::max({air.sun.x, air.sun.y, air.sun.z, 1e-3f});
+        put(u.airSunColor, air.sun * (std::min(peak, 2.0f) / peak * 0.5f) * look.sun, k);
+        put(u.airAmbient, ambient, 0);
+        if (scenario.interior()) {
+            // Las ventanas, respecto a la luz de media tarde con la que se ajustó la escena.
+            const Vec3 ref(0.114f, 0.208f, 0.415f);
+            const Vec3 warm = air.horizon * 0.10f + air.sun * (0.05f * std::max(air.sunDir.y, 0.0f)); // el sol rebota en el jardín
+            const Vec3 refWarm(0.166f, 0.180f, 0.170f);
+            const auto ratio = [](float a, float b) { return std::min(a / b, 2.0f); };
+            const Vec3 t(ratio(ambient.x + warm.x, ref.x + refWarm.x), ratio(ambient.y + warm.y, ref.y + refWarm.y), ratio(ambient.z + warm.z, ref.z + refWarm.z));
+            put(u.windowTint, t, 0);
+            const float in01 = std::clamp((air.sun.x + air.sun.y) / 6.0f, 0.0f, 1.0f); // el sol que entra por la puerta
+            const float lamps = lampsOn ? 0.055f : 0.0f;
+            put(u.ambient, Vec3(roomAmbient.x * (0.65f * t.x + 0.35f * in01) + lamps, roomAmbient.y * (0.65f * t.y + 0.35f * in01) + 0.72f * lamps,
+                                roomAmbient.z * (0.65f * t.z + 0.35f * in01) + 0.45f * lamps) * look.bounce, 0.0047f);
+        }
+    } else {
+        put(u.airSunColor, Vec3(1, 1, 1), scenario.interior() && scenario.sky() ? 5.0f : 1.0f);
+        put(u.windowTint, Vec3(1, 1, 1), 0);
+    }
+    u.roomLo[3] = lampsOn && clock ? 1.0f : 0.0f;
     u.lightInfo[0] = int32_t(std::min<size_t>(lights.size(), kMaxLights));
     u.p0[0] = in.jitterX;
     u.p0[1] = in.jitterY;
@@ -587,6 +697,8 @@ void GpuRenderer::destroy() {
     for (Slot& s : slots) {
         s.tlas.destroy(*vk);
         vk->destroyBuffer(s.objs);
+        vk->destroyImage(s.air);
+        vk->destroyBuffer(s.airData);
         vk->destroyBuffer(s.ubo);
         vk->destroyBuffer(s.lights);
         vk->destroyBuffer(s.lightGrid);

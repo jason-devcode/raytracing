@@ -36,6 +36,7 @@ layout(push_constant) uniform Params {
     vec4 sunColor; // rgb = su luz, w = tiempo (para el viento)
     ivec4 rows;    // x = primera fila de bloques, y = cuántas, z = lado de la textura, w = lado del bloque
                    // (los texels que comparten un cálculo: 1, o más para un cielo provisional)
+    vec4 sky, horizon, ground; // la luz del cielo, la del horizonte y la que rebota del suelo; sky.w = 1: usarlas
 } P;
 
 const float kRe = kEarthRadius;
@@ -180,6 +181,11 @@ void main() {
         fromSky = mix(fromSky, vec3(0.085, 0.060, 0.125), dusk);
         fromHorizon = mix(fromHorizon, vec3(0.26, 0.070, 0.040), dusk);
         fromGround = mix(fromGround, vec3(0.022, 0.013, 0.016), dusk);
+        if (P.sky.w > 0.5) { // con el reloj, las de esa hora
+            fromSky = P.sky.rgb;
+            fromHorizon = P.horizon.rgb;
+            fromGround = P.ground.rgb;
+        }
         // Paso adaptado: largo por el aire vacío y corto dentro de la nube, donde la luz se apaga
         // en unas decenas de metros. Al chocar con una nube en un paso largo se vuelve atrás y se
         // recorre despacio. (Con un número fijo de pasos, hacia el horizonte medían 200 m y cada

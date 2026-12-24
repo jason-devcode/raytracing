@@ -63,7 +63,13 @@ struct FrameUBO {
     float skyInfo[4];    // x = cuánto de la textura de cielo nueva (frente a la anterior); y = nº de emisores (interiores);
                          // z, w = antigüedad de las dos texturas de cielo (s de viento)
     float ambient[4];    // interiores: lo que aportan los rebotes que no se trazan; w = radio del sol
-    float roomLo[4], roomHi[4]; // la habitación; roomHi.w = 1 si fuera hay cielo
+    float roomLo[4], roomHi[4]; // la habitación; roomLo.w = lámparas encendidas, roomHi.w = 1 si fuera hay cielo
+    float airSun[4];     // xyz = dónde está el sol de verdad (aunque sea de noche), w = 1 si el cielo es el de atmosphere.h
+    float airMoon[4];    // xyz = la luna, w = cuánto han girado las estrellas (radianes)
+    float airSunColor[4]; // el color del disco del sol; w = por cuánto se multiplica el cielo en este escenario
+    float airAmbient[4]; // la media del cielo
+    float windowTint[4]; // la luz de las ventanas frente a la de la hora con que se hizo la escena
+    float cloudNow[4], cloudBefore[4]; // lo que ha cambiado la luz desde que se hornearon las dos texturas de nubes
 };
 
 inline void put(float* dst, const Vec3& v, float w) {

@@ -9,6 +9,7 @@
 //   - / +    resolución de salida (1080p, 900p, 720p, 540p, 360p)
 //   T        teteras en el mundo infinito: 0 % / 50 % / 100 %
 //   V        distancia de visión: 80 / 160 / 320
+//   C        que corra el reloj (sol, luna y cielo de cada hora)
 //   N        día / noche          Tab  escenario (mar / valle)
 //   G        iluminación global   R    ReSTIR   F  farolillos   L  red de DLSS   B  mapas de normales
 //   O        oclusión ambiental (RTAO) sí / no

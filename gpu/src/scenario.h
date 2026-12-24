@@ -82,6 +82,9 @@ struct SceneLights {
     bool load(const std::string& path, std::string& error);
 };
 
+// Las lámparas del estudio (la del techo, el farol de la mesa y las guirnaldas de la terraza), como emisores.
+void addStudyLamps(std::vector<EmitterGPU>& out);
+
 // Piezas comunes. El modelo del centro (el coche o, si no hay, la tetera) girando sobre una
 // plataforma cuya cara de arriba está a la altura top.
 void addCenterModel(const FrameInput& in, const SceneAssets& assets, InstanceBuilder& out, float top);

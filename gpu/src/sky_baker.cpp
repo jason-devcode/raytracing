@@ -89,7 +89,7 @@ bool SkyBaker::init(VkContext& ctx, std::string& error) {
             vkUpdateDescriptorSets(vk->device, 3, w, 0, nullptr);
         }
     if (!seaPipe.create(vk->device, "sea_sky", setLayout, 48, error)) return false;
-    if (!pipe.create(vk->device, "clouds", setLayout, 48, error)) return false;
+    if (!pipe.create(vk->device, "clouds", setLayout, 96, error)) return false;
 
     if (!mapPipe.create(vk->device, "cloud_map", setLayout, 48, error)) return false;
 
@@ -149,25 +149,51 @@ void SkyBaker::dispatchRows(VkCommandBuffer cmd, int target, uint32_t row0, uint
     struct Push {
         float sunDir[4], sunColor[4];
         int32_t rows[4];
+        float sky[4], horizon[4], ground[4];
     };
-    const Push pc{{sun.x, sun.y, sun.z, bakedPhase},
-                  {light.x, light.y, light.z, bakedAt[target]},
-                  {int32_t(row0), int32_t(rows), int32_t(kW), int32_t(block)}};
+    const Light& l = baked[target];
+    const Push pc{{l.dir.x, l.dir.y, l.dir.z, l.phase},
+                  {l.color.x, l.color.y, l.color.z, bakedAt[target]},
+                  {int32_t(row0), int32_t(rows), int32_t(kW), int32_t(block)},
+                  {l.sky.x, l.sky.y, l.sky.z, l.clock ? 1.0f : 0.0f},
+                  {l.horizon.x, l.horizon.y, l.horizon.z, 0},
+                  {l.ground.x, l.ground.y, l.ground.z, 0}};
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe.pipeline);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe.layout, 0, 1, &sets[target], 0, nullptr);
     vkCmdPushConstants(cmd, pipe.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
     vkCmdDispatch(cmd, (kW / block + 63) / 64, rows, 1);
 }
 
+// Cuánto ha cambiado, por canal, la luz que reciben las nubes desde que se horneó la textura i.
+Vec3 SkyBaker::tint(int i) const {
+    const Light &a = baked[i], &b = live;
+    if (!a.clock || !b.clock) return {1, 1, 1};
+    const auto sum = [](const Light& l) { return l.color * 0.42f + l.sky * 0.45f + l.horizon * 0.6f + Vec3(1e-4f, 1e-4f, 1e-4f); };
+    const Vec3 x = sum(a), y = sum(b);
+    const auto k = [](float n, float d) { return std::clamp(n / d, 0.02f, 8.0f); };
+    return {k(y.x, x.x), k(y.y, x.y), k(y.z, x.z)};
+}
+
 void SkyBaker::update(VkCommandBuffer cmd, const Vec3& sunDir, const Vec3& sunColor, float phase, float time) {
+    Light l;
+    l.dir = sunDir;
+    l.color = sunColor;
+    l.phase = phase;
+    update(cmd, l, !any || live.clock || live.phase != phase || length(sunDir - live.dir) > 1e-4f, time);
+}
+
+void SkyBaker::update(VkCommandBuffer cmd, const Light& l, bool jump, float time) {
+    follow = l.clock && length(l.dir - baked[cur].dir) + length(l.color - baked[cur].color) * 0.3f + length(l.sky - baked[cur].sky) > 0.012f;
     // Sin atracones tras un parón: como mucho 4 filas por fotograma.
-    rowsDue = std::min(rowsDue + std::max(time - now, 0.0f) / kPeriod * float(kH), 4.0f);
+    if (follow) rowsDue = std::max(rowsDue, kFollowRows);
+    else rowsDue = std::min(rowsDue + std::max(time - now, 0.0f) / kPeriod * float(kH), 4.0f);
     now = time;
-    if (bakedPhase != phase || length(sunDir - sun) > 1e-4f) {
-        // Ha cambiado la luz: un cielo provisional, ya.
-        sun = sunDir;
-        light = sunColor;
-        bakedPhase = phase;
+    jump = jump || !any || live.clock != l.clock;
+    live = l;
+    if (jump) {
+        // Ha cambiado la luz de golpe: un cielo provisional, ya.
+        any = true;
+        baked[cur] = l;
         bakedAt[cur] = time;
         prev = cur;
         next = (cur + 1) % 3; // nunca la que se está viendo
@@ -208,12 +234,13 @@ void SkyBaker::bakeRows(VkCommandBuffer cmd) {
     // Se hornea para dentro de dos periodos: uno en calcularse y otro en aparecer del todo. Así
     // se usa entre un periodo antes y uno después de su instante.
     // (El que sustituye a un provisional se ve enseguida: para dentro de medio.)
-    if (draft) rowsDue = float(kFastRows);
+    if (draft) rowsDue = std::max(rowsDue, float(kFastRows));
     const uint32_t rows = std::min(uint32_t(rowsDue), kH - row);
     if (!rows) return;
     rowsDue -= float(rows);
     if (row == 0) {
-        bakedAt[next] = now + (draft ? 0.5f : 2.0f) * kPeriod;
+        baked[next] = live;
+        bakedAt[next] = now + (follow ? 0.04f : draft ? 0.5f : 2.0f) * kPeriod;
         makeMap(cmd, bakedAt[next]);
     }
     dispatchRows(cmd, next, row, rows);

@@ -18,6 +18,16 @@ public:
     // Al empezar el fotograma: qué texturas se ven y cuánto de cada una. Si ha cambiado el sol,
     // graba el cielo provisional (y su barrera). phase: 0 de día, 1 de noche, -1 al atardecer.
     void update(VkCommandBuffer cmd, const Vec3& sunDir, const Vec3& sunColor, float phase, float time);
+    // Con el reloj en marcha la luz cambia poco a poco: no hay cielo provisional (salvo de un salto) sino que
+    // se hornea seguido, y mientras, el raytracer corrige el color de las nubes ya horneadas (tint).
+    struct Light {
+        Vec3 dir, color, sky, horizon, ground;
+        float phase = 0;
+        bool clock = false;
+    };
+    void update(VkCommandBuffer cmd, const Light& l, bool jump, float time);
+    Vec3 currentTint() const { return tint(cur); }
+    Vec3 previousTint() const { return tint(prev); }
     // Graba las filas que tocan de la siguiente textura, que nadie lee todavía. Llamar justo antes
     // de trazar, sin barrera en medio: la GPU hace las dos cosas a la vez. Tiene que haber una
     // barrera de escritura a lectura antes de trazar el fotograma siguiente.
@@ -60,8 +70,10 @@ private:
     float rowsDue = 0.0f; // filas que tocan ya (con fracción: a 120 fps, menos de una por fotograma)
     float bakedAt[3] = {0, 0, 0}; // para qué instante está horneada cada una
     float now = 0.0f, blendNow = 1.0f;
-    Vec3 sun, light; // con qué luz está horneado
-    float bakedPhase = -9.0f; // -9: todavía no hay nada horneado
+    Light live, baked[3]; // la luz de ahora y con la que se horneó (o se está horneando) cada textura
+    bool any = false, follow = false;
+    static constexpr float kFollowRows = 9.0f; // filas por fotograma cuando el sol se mueve
+    Vec3 tint(int i) const;
     VkSampler samp = VK_NULL_HANDLE;
     VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
     VkDescriptorPool pool = VK_NULL_HANDLE;

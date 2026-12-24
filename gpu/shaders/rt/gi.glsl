@@ -18,6 +18,7 @@ const float kGiMaxHistory = 16.0;
 const float kGiSkipMinHistory = 4.0; // fotogramas acumulados antes de empezar a saltarse rayos
 
 vec3 skyFill(vec3 dir) {
+    if (physicalSky()) return clearAir(normalize(vec3(dir.x, max(dir.y, 0.02), dir.z))) * F.ambient.rgb;
     // La luz del cielo que llega por una dirección: la ambiente de siempre, más fuerte desde
     // arriba que desde el horizonte.
     vec3 fill = ambientLight() * (0.6 + 0.8 * max(dir.y, 0.0));

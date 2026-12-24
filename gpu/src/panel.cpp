@@ -53,8 +53,7 @@ void App::buildPanel(bool& reset) {
             }
             ImGui::EndCombo();
         }
-        const bool room = s.scenario == 2 || s.scenario == 4;
-        ImGui::BeginDisabled(room);
+        ImGui::BeginDisabled(s.scenario == 2 || s.scenario == 4 || s.look.clock);
         reset |= ImGui::Checkbox("Noche", &s.night);
         ImGui::EndDisabled();
         ImGui::SameLine();
@@ -70,8 +69,27 @@ void App::buildPanel(bool& reset) {
         if (ImGui::Button("Volver al punto de partida")) pendingScenario = s.scenario;
     }
 
+    if (s.scenario != 2 && ImGui::CollapsingHeader("Hora del día", ImGuiTreeNodeFlags_DefaultOpen)) {
+        ImGui::Checkbox("Reloj", &s.look.clock);
+        ImGui::SetItemTooltip("Sol, luna, cielo y luces según la hora. Sin él, la luz fija del escenario");
+        ImGui::BeginDisabled(!s.look.clock);
+        ImGui::SameLine();
+        ImGui::Checkbox("En marcha  (C)", &s.clockRuns);
+        char now[16];
+        std::snprintf(now, sizeof now, "%02d:%02d", int(s.look.hour), int(s.look.hour * 60) % 60);
+        if (ImGui::SliderFloat("Hora", &s.look.hour, 0.0f, 23.99f, now)) hourTarget = -1;
+        ImGui::SliderFloat("Un día dura", &s.dayMinutes, 0.5f, 60.0f, "%.1f min", ImGuiSliderFlags_Logarithmic);
+        const struct { const char* name; float hour; } moments[] = {{"Amanecer", 6.9f}, {"Mediodía", 13.0f}, {"Tarde", 17.0f}, {"Ocaso", 19.2f}, {"Noche", 22.5f}};
+        for (const auto& m : moments) {
+            if (&m != moments) ImGui::SameLine(0, 5);
+            if (ImGui::SmallButton(m.name)) hourTarget = m.hour;
+        }
+        ImGui::EndDisabled();
+    }
+
     if (ImGui::CollapsingHeader("Luz", ImGuiTreeNodeFlags_DefaultOpen)) {
         Look& l = s.look;
+        ImGui::BeginDisabled(l.clock); // lo pone la hora
         if (ImGui::Checkbox("Mover el sol", &l.ownSun) && l.ownSun) { // desde donde está ahora
             const Vec3 d = renderer.currentSun();
             l.sunAzimuth = std::atan2(d.z, d.x) * 57.29578f;
@@ -80,6 +98,7 @@ void App::buildPanel(bool& reset) {
         ImGui::BeginDisabled(!l.ownSun);
         slider("Rumbo", &l.sunAzimuth, -180.0f, 180.0f, 0.0f, "%.0f grados");
         slider("Altura", &l.sunHeight, 2.0f, 89.0f, 30.0f, "%.0f grados");
+        ImGui::EndDisabled();
         ImGui::EndDisabled();
         slider("Sol", &l.sun, 0.0f, 4.0f, 1.0f, "x %.2f");
         slider("Lámparas y ventanas", &l.lamps, 0.0f, 4.0f, 1.0f, "x %.2f");
@@ -98,7 +117,13 @@ void App::buildPanel(bool& reset) {
         slider("Resplandor", &l.glow, 0.0f, 4.0f, 1.0f, "x %.2f");
         slider("Viñeta", &l.vignette, 0.0f, 1.0f, 0.0f);
         ImGui::Combo("Curva de color", &l.curve, "La del escenario\0ACES (cine)\0Filmic de Blender\0");
-        if (ImGui::Button("Luz e imagen de fábrica")) l = Look{};
+        if (ImGui::Button("Luz e imagen de fábrica")) {
+            const bool clock = l.clock;
+            const float hour = l.hour;
+            l = Look{};
+            l.clock = clock;
+            l.hour = hour;
+        }
     }
 
     if (ImGui::CollapsingHeader("Calidad")) {

@@ -10,17 +10,26 @@
 
 namespace {
 
+// Guirnaldas de bombillas sobre la terraza: de la fachada a tres postes, colgando un poco.
+constexpr int kStrands = 3, kBulbs = 9;
+Vec3 bulbAt(int strand, float t) { // t: 0 en la fachada, 1 en el poste
+    const float z = 4.9f - 4.55f * float(strand);
+    return Vec3(-3.50f - 4.95f * t, 2.98f - 0.18f * t - 1.7f * t * (1 - t), z - 0.25f * t);
+}
+const Vec3 kBulbColor(1.0f, 0.62f, 0.28f);
+
 class InteriorScenario final : public Scenario {
 public:
     explicit InteriorScenario(bool garden) : garden(garden) {}
     bool sky() const override { return garden; }
-    void build(const FrameInput&, const SceneAssets& assets, InstanceBuilder& out, std::vector<PointLight>&) override {
+    void build(const FrameInput& in, const SceneAssets& assets, InstanceBuilder& out, std::vector<PointLight>&) override {
         if (!assets.interior) return;
         const MeshGPU& mesh = *assets.interior;
         const Xform m = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};
         for (MeshPart part : {MeshPart::Solid, MeshPart::Cutout, MeshPart::Glass})
             out.add(m, m, kKindMesh, Vec3(1, 1, 1), 0, 0, 0.5f * length(mesh.bmax - mesh.bmin), kMatMesh, &mesh, part);
         if (!assets.room) return;
+        if (garden) addStringLights(in, out);
         for (const SceneLights::Copy& c : assets.room->copies) {
             const MeshGPU* mould = size_t(c.mould) < assets.moulds.size() ? assets.moulds[size_t(c.mould)] : nullptr;
             if (!mould) continue;
@@ -32,9 +41,51 @@ public:
 
 private:
     bool garden;
+
+    static void addStringLights(const FrameInput& in, InstanceBuilder& out) {
+        Xform m;
+        const Vec3 black(0.018f, 0.017f, 0.016f);
+        const bool on = in.night && in.look.clock;
+        for (int s = 0; s < kStrands; ++s) {
+            const Vec3 end = bulbAt(s, 1);
+            boxTransform(Vec3(end.x, 0.5f * end.y, end.z), Vec3(0.032f, 0.5f * end.y + 0.06f, 0.032f), m);
+            out.add(m, m, kKindBox, black, 0, 0, 1.5f, kMatPlain, nullptr);
+            const int pieces = 40;
+            for (int k = 0; k < pieces; ++k) { // el cable, a tramos
+                const Vec3 a = bulbAt(s, float(k) / pieces), b = bulbAt(s, float(k + 1) / pieces), c = (a + b) * 0.5f, d = (b - a) * 0.52f;
+                const Xform w = {{d.x, 0, 0, c.x}, {d.y, 0.004f, 0, c.y}, {d.z, 0, 0.004f, c.z}};
+                out.add(w, w, kKindBox, black, 0, 0, 0.1f, kMatPlain, nullptr);
+            }
+            for (int k = 0; k < kBulbs; ++k) {
+                const Vec3 p = bulbAt(s, (float(k) + 0.5f) / kBulbs) - Vec3(0, 0.075f, 0);
+                boxTransform(p + Vec3(0, 0.052f, 0), Vec3(0.013f, 0.026f, 0.013f), m);
+                out.add(m, m, kKindBox, black, 0, 0, 0.05f, kMatPlain, nullptr);
+                sphereTransform(Sphere{p, 0.034f, Vec3(0, 0, 0), 0}, m);
+                if (on) out.add(m, m, kKindBulb, kBulbColor * 60.0f, 0, 0, 0.034f, kMatPlain, nullptr);
+                else out.add(m, m, kKindSphere, Vec3(0.62f, 0.60f, 0.55f), 0, 0, 0.034f, kMatPlain, nullptr);
+            }
+        }
+    }
 };
 
 } // namespace
+
+void addStudyLamps(std::vector<EmitterGPU>& out) {
+    const auto lamp = [&](const Vec3& p, float r, const Vec3& radiance) {
+        EmitterGPU e;
+        const Vec3 half(0.7853982f * r, 0, 0);
+        put(e.a, p - half, r);
+        put(e.b, p + half, 2.0f);
+        put(e.color, radiance, 2.0f * r * (2.0f * half.x) * dot(radiance, Vec3(0.2126f, 0.7152f, 0.0722f)));
+        put(e.dir, Vec3(0, 0, 0), half.x * half.x);
+        out.push_back(e);
+    };
+    lamp(Vec3(0.15f, 2.37f, -0.25f), 0.20f, Vec3(1.0f, 0.70f, 0.40f) * 115.0f);
+    lamp(Vec3(-6.42f, 0.88f, -2.40f), 0.05f, Vec3(1.0f, 0.55f, 0.20f) * 420.0f);
+    for (int s = 0; s < kStrands; ++s)
+        for (int k = 0; k < kBulbs; ++k)
+            lamp(bulbAt(s, (float(k) + 0.5f) / kBulbs) - Vec3(0, 0.075f, 0), 0.05f, kBulbColor * 330.0f);
+}
 
 std::unique_ptr<Scenario> makeInteriorScenario(bool garden) { return std::make_unique<InteriorScenario>(garden); }
 

@@ -67,7 +67,7 @@ void main() {
 #else
         r = nightVision(r) * mix(mix(kExposureDay, kExposureSunset, F.prevRight.w), kExposureNight, F.sunColor.w);
 #endif
-        r = min(r, vec3(60.0)); // un destello suelto no debe dominar la media
+        r = min(r, vec3(60.0) * max(F.airSunColor.w, 1.0)); // un destello suelto no debe dominar la media
         // Con 4 rayos, cada uno pesa menos cuanto más brilla: así los bordes de una luz quedan suaves
         // también después de la curva de color.
         float w = 1.0 / (1.0 + max(r.r, max(r.g, r.b)));
