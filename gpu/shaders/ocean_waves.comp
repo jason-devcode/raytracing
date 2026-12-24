@@ -1,0 +1,100 @@
+#version 460
+// El oleaje fino del mar, por espectro (Tessendorf, "Simulating Ocean Water"): decenas de miles de
+// olas a la vez, cada una con la altura que le da el viento y la velocidad de las olas de verdad
+// (ω = raíz(g·k)), sumadas con una FFT en cada fotograma. Las olas grandes, las que mueven los
+// objetos, siguen siendo las 5 de src/ocean.h; esto es todo lo que va encima.
+//
+// Cuatro "cascadas": baldosas de 311, 61, 17 y 4,7 m que se repiten, cada una con su banda de tamaños. Como
+// los lados no guardan proporción, la suma no se repite a la vista.
+//
+// Dos pasadas: la 0 calcula el espectro y transforma las filas; la 1, las columnas, y escribe:
+//   outSlopes: xy = pendiente, zw = pendiente al cuadrado. Al reducirla (mips), zw - xy² dice cuánto se
+//              inclinan las olas que ya no caben en el píxel: de ahí salen los destellos del sol.
+//   outHeight: x = altura
+layout(local_size_x = 128) in; // una fila (o columna) de 256 por grupo, a dos elementos por hilo
+layout(set = 0, binding = 0) buffer Work { vec4 work[]; }; // dos números complejos por elemento
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2DArray outSlopes;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2DArray outHeight;
+layout(push_constant) uniform Params {
+    float time;
+    int columns; // 0 = primera pasada (filas), 1 = segunda (columnas)
+} P;
+
+const int N = 256;
+const float PI = 3.14159265;
+const float kSize[4] = float[4](311.0, 61.0, 17.0, 4.7);
+const float kBand[5] = float[5](0.04, 0.75, 2.4, 9.0, 130.0); // qué números de onda lleva cada cascada
+const vec2 kWindDir = vec2(0.80, 0.60);                 // la de la ola mayor de ocean.h
+
+uvec3 hash(uvec3 v) { // pcg3d
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    v ^= v >> 16u;
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    return v;
+}
+vec2 cmul(vec2 a, vec2 b) { return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }
+
+// La amplitud (al azar, pero siempre la misma) de la ola con vector de onda 2·pi·n / lado.
+vec2 amplitude(ivec2 n, int c) {
+    float dk = 2.0 * PI / kSize[c];
+    vec2 k = vec2(n) * dk;
+    float kl = length(k);
+    if (kl < kBand[c] || kl >= kBand[c + 1]) return vec2(0.0);
+    // Zona de equilibrio del espectro (Phillips): la energía cae con k^-4, y las olas cortas llevan
+    // algo más, para que la inclinación total sea la que midieron Cox y Munk con brisa (~0,04).
+    float energy = 0.0045 * mix(1.0, 2.2, smoothstep(2.0, 20.0, kl)) / (kl * kl * kl * kl);
+    energy *= exp(-1.25 * pow(0.16 / kl, 2.0)); // las más largas que 40 m no han tenido tiempo de crecer
+    float along = dot(k / kl, kWindDir);
+    energy *= (0.12 + (along > 0.0 ? along * along : 0.0)) / 2.32; // sobre todo a favor del viento
+    uvec3 h = hash(uvec3(n + 512, c));
+    float r = sqrt(-2.0 * log(max(float(h.x >> 8) / 16777216.0, 1e-7))), a = 2.0 * PI * float(h.y >> 8) / 16777216.0;
+    return r * vec2(cos(a), sin(a)) * sqrt(energy * 0.25) * dk;
+}
+
+vec4 spectrum(ivec2 n, int c) {
+    float kl = length(vec2(n)) * 2.0 * PI / kSize[c];
+    if (kl <= 0.0) return vec4(0.0);
+    float w = sqrt(9.81 * kl + 7.4e-5 * kl * kl * kl) * P.time; // gravedad y tensión superficial
+    vec2 e = vec2(cos(w), -sin(w)), a = amplitude(n, c), b = amplitude(-n, c);
+    vec2 h = cmul(a, e) + cmul(vec2(b.x, -b.y), vec2(e.x, -e.y));
+    // Cada par de campos reales va en un solo complejo: (pendiente x, z) y (altura, nada).
+    vec2 k = vec2(n) * 2.0 * PI / kSize[c], ih = vec2(-h.y, h.x);
+    return vec4(k.x * ih - k.y * h, h);
+}
+
+shared vec4 data[2][N];
+
+void main() {
+    const int j = int(gl_LocalInvocationID.x), line = int(gl_WorkGroupID.y), c = int(gl_WorkGroupID.z), base = c * N * N;
+    for (int s = 0; s < 2; ++s) {
+        int i = j + s * N / 2;
+        data[0][i] = P.columns == 0 ? spectrum(ivec2(i < N / 2 ? i : i - N, line < N / 2 ? line : line - N), c)
+                                    : work[base + i * N + line];
+    }
+    // FFT inversa de Stockham, radix 2: 8 etapas.
+    int src = 0;
+    for (int len = 1; len < N; len *= 2) {
+        barrier();
+        int m = j % len, o = (j / len) * len * 2 + m;
+        float a = PI * float(m) / float(len);
+        vec2 w = vec2(cos(a), sin(a));
+        vec4 p = data[src][j], q = data[src][j + N / 2];
+        q = vec4(cmul(q.xy, w), cmul(q.zw, w));
+        data[1 - src][o] = p + q;
+        data[1 - src][o + len] = p - q;
+        src = 1 - src;
+    }
+    barrier();
+    for (int s = 0; s < 2; ++s) {
+        int i = j + s * N / 2;
+        vec4 v = data[src][i];
+        if (P.columns == 0) {
+            work[base + line * N + i] = v;
+            continue;
+        }
+        ivec3 at = ivec3(line, i, c);
+        imageStore(outSlopes, at, vec4(v.xy, v.xy * v.xy));
+        imageStore(outHeight, at, vec4(v.z, 0.0, 0.0, 0.0));
+    }
+}

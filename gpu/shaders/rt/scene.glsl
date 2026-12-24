@@ -9,6 +9,7 @@ Hit intersectMasked(vec3 ro, vec3 rd, float travelled, uint mask) {
     h.emission = vec3(0);
     h.coat = false;
     h.glass = false;
+    h.slopeVar = vec2(0);
     h.obj = -1;
     // Primero los objetos y luego el mar, sólo hasta el objeto encontrado: la marcha sobre las
     // olas es cara (hasta 16 evaluaciones de 5 senos) y así se la ahorran los rayos que chocan

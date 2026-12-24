@@ -30,7 +30,7 @@ bool SkyBaker::init(VkContext& ctx, std::string& error) {
                             VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, kNoiseSize);
     map = vk->createImage(kMapSize, kMapSize, VK_FORMAT_R16G16B16A16_SFLOAT,
                           VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
-    sea = vk->createImage(256, 1, VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+    sea = vk->createImage(256, 32, VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
     // Descriptores del horneado: la imagen de salida, el ruido y el mapa.
     VkDescriptorSetLayoutBinding b[4] = {
         {0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
@@ -127,7 +127,7 @@ void SkyBaker::averageForSea(VkCommandBuffer cmd) {
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, seaPipe.pipeline);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, seaPipe.layout, 0, 1, &seaSets[cur][prev], 0, nullptr);
     vkCmdPushConstants(cmd, seaPipe.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, pc);
-    vkCmdDispatch(cmd, sea.width / 8, 1, 1);
+    vkCmdDispatch(cmd, sea.width / 8, sea.height / 8, 1);
     barrier(VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
 }
 

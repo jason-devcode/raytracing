@@ -55,5 +55,6 @@ struct Hit {
     vec4 tangent;  // tangente en el mundo (xyz) y signo de la bitangente (w); mallas
     vec3 nRefl;    // normal para el reflejo (la del barniz en la pintura); si no, la misma que n
     bool coat;     // hay barniz: reflejar con nRefl
+    vec2 slopeVar; // mar: cuánto se inclinan las olas más finas que el píxel (varianza de la pendiente)
     bool glass;    // cristal: el rayo sigue a través
 };

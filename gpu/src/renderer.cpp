@@ -29,7 +29,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
 
     // Descriptores: TLAS, 3 imágenes de salida, objetos, parámetros del fotograma, y los datos
     // de las mallas: normales y UVs por esquina, info por triángulo, materiales y texturas.
-    constexpr uint32_t kBindings = 22;
+    constexpr uint32_t kBindings = 24;
     VkDescriptorSetLayoutBinding b[kBindings]{};
     const VkDescriptorType types[kBindings] = {
         VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
@@ -41,6 +41,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER};
     for (uint32_t i = 0; i < kBindings; ++i) {
@@ -58,7 +59,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
                                      {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 12},
                                      {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 32},
                                      {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4},
-                                     {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, (kMaxTextures + 5) * VkContext::kFramesInFlight}};
+                                     {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, (kMaxTextures + 7) * VkContext::kFramesInFlight}};
     VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pci.maxSets = VkContext::kFramesInFlight;
     pci.poolSizeCount = 5;
@@ -139,6 +140,21 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
     meshLib.init(*vk);
     for (Slot& s : slots) meshLib.writeDescriptors(s.set);
     if (!sky.init(*vk, error)) return false;
+    if (!ocean.init(*vk, error)) return false;
+    for (Slot& s : slots) {
+        const VkDescriptorImageInfo ii[2] = {{ocean.sampler(), ocean.slopes(), VK_IMAGE_LAYOUT_GENERAL},
+                                             {ocean.sampler(), ocean.heights(), VK_IMAGE_LAYOUT_GENERAL}};
+        VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w.dstSet = s.set;
+        w.dstBinding = 22; // y 23
+        w.descriptorCount = 1;
+        w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        w.pImageInfo = &ii[0];
+        vkUpdateDescriptorSets(vk->device, 1, &w, 0, nullptr);
+        w.dstBinding = 23;
+        w.pImageInfo = &ii[1];
+        vkUpdateDescriptorSets(vk->device, 1, &w, 0, nullptr);
+    }
     createProceduralMeshes();
     scenarios[0] = makeSeaScenario();
     scenarios[1] = makeValleyScenario();
@@ -424,6 +440,7 @@ void GpuRenderer::fillFrameUniform(VkCommandBuffer cmd, const FrameInput& in, Sl
         }
         vkUpdateDescriptorSets(vk->device, 5, w, 0, nullptr);
     }
+    if (in.scenario == 0 && in.scene.ocean.amp > 0.0f) ocean.update(cmd, in.scene.ocean.time);
     // Sol algo cálido (la luz directa del sol es más amarilla que la del cielo, que es azul) y
     // luna tenue y fría.
     put(u.sunColor, in.night ? Vec3(0.10f, 0.12f, 0.20f) : Vec3(1.0f, 0.93f, 0.82f) * 2.0f, in.night ? 1.0f : 0.0f);
@@ -473,6 +490,7 @@ void GpuRenderer::destroy() {
     vk->destroyBuffer(boxIndices);
     meshLib.destroy();
     sky.destroy();
+    ocean.destroy();
     vkDestroyQueryPool(vk->device, queries, nullptr);
     pipe.destroy(vk->device);
     interiorPipe.destroy(vk->device);

@@ -134,12 +134,14 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
         // En el mar, los objetos del límite de visión no se pintan de bruma (eso borraba el
         // horizonte entero): se vuelven transparentes y se ve el mar o el cielo que hay detrás.
         const bool fading = !isValley() && h.kind >= 0 && fog > 0.0;
-        // De lejos no se distinguen las olas: el reflejo es el de una zona de cielo (seaReflection),
-        // más débil que el de un espejo, y los brillos, más finos que un píxel, se alisan.
-        float far = sea ? smoothstep(25.0, 130.0, h.t) : 0.0;
-        if (far > 0.0) {
-            h.refl = mix(h.refl, min(h.refl, 0.50), far);
-            h.n = normalize(mix(h.n, vec3(0.0, 1.0, 0.0), far));
+        // De lejos el reflejo es el de una zona de cielo, no el de un punto (seaReflection).
+        float far = sea ? smoothstep(6.0, 70.0, h.t) : 0.0;
+        // Y donde apenas refleja (mirando hacia abajo, un 3 %) no compensa un rayo: el mismo atajo.
+        if (sea) far = max(far, 1.0 - smoothstep(0.035, 0.065, h.refl));
+        if (sea) {
+            // Los destellos del sol, si no hay nada que lo tape.
+            vec3 glitter = sunGlitter(h, rd);
+            if (maxc(glitter * throughput) > 0.003 && !inShadow(p, F.sunTime.xyz, INF)) result += throughput * glitter * (1.0 - fog);
         }
         float weight = maxc(throughput) * (1.0 - h.refl) * (1.0 - fog);
         vec3 amb, dif;
@@ -174,7 +176,7 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
         result += throughput * ((lit + h.emission) * ((1.0 - h.refl) * (1.0 - fog)) + haze);
         throughput *= h.refl * (1.0 - fog);
         if (far > 0.0) {
-            result += throughput * far * seaReflection(rd);
+            result += throughput * far * seaReflection(reflect(rd, h.n), h.slopeVar);
             throughput *= 1.0 - far;
             if (far > 0.98) break;
         }
@@ -184,7 +186,10 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
         rd = reflect(rd, h.coat ? h.nRefl : h.n);
         // Una ola vista de refilón puede mandar el reflejo hacia abajo; en la realidad rebota en la
         // siguiente y acaba en el cielo. Sin esto salían rayas negras a lo lejos.
-        if (sea && h.t > 15.0) rd.y = abs(rd.y);
+        if (sea) {
+            rd.y = abs(rd.y);
+            hideSun = true; // el reflejo del sol ya está en sunGlitter
+        }
     }
     return result;
 }

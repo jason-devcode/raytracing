@@ -31,6 +31,7 @@
 #include "rt/sky.glsl"
 #include "rt/lighting.glsl"
 #include "rt/restir.glsl"
+#include "rt/sea.glsl"
 #include "rt/materials.glsl"
 #include "rt/shade.glsl"
 #include "rt/gi.glsl"

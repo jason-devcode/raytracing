@@ -121,6 +121,7 @@ bool VkContext::init(const char* title, int width, int height, bool vsync, std::
     f12.pNext = &asf;
     VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     f2.features.shaderInt64 = VK_TRUE;
+    f2.features.samplerAnisotropy = VK_TRUE;
     f2.features.shaderSampledImageArrayDynamicIndexing = VK_TRUE;
     f2.pNext = &f12;
 

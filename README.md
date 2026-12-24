@@ -119,6 +119,29 @@ sus motion vectors lo tienen en cuenta.
 - **Seno rápido**: una parábola corregida, con error de 0.001 y sin tablas, así que se
   vectoriza igual que el resto en los paquetes SIMD.
 
+### El mar en la versión GPU
+
+Las 5 ondas de arriba siguen siendo la geometría (mueven los objetos), pero 8 senos parecen gelatina.
+Encima va el oleaje fino, por espectro (`gpu/shaders/ocean_waves.comp`, `rt/sea.glsl`):
+
+- **FFT en cada fotograma**: decenas de miles de olas, cada una con la energía que le da el viento
+  (k⁻⁴) y su velocidad real (ω² = g·k), sumadas en cuatro mapas de normales animados de 256×256 que
+  cubren baldosas de 311, 61, 17 y 4,7 m. El raytracer sólo los lee: el coste no depende de cuántas
+  olas haya.
+- **Sin patrones**: los lados no guardan proporción, el sitio donde se leen se deforma poco a poco y
+  hay rachas de viento. De lejos, las 5 ondas (senos perfectos: un rayado) dejan paso a la capa de
+  311 m.
+- **Lo que no cabe en un píxel** no se pierde: con cada pendiente se guarda su cuadrado, y al reducir
+  la textura la diferencia dice cuánto se inclinan esas olas. De ahí salen los destellos del sol y el
+  camino de la luna (Cox y Munk, 1954), que el mar rizado refleje menos que un espejo de refilón
+  (Bruneton, 2010) y que lejos refleje una zona de cielo y no un punto (`sea_sky.comp`).
+- **Color**: azul marino casi negro, y verde claro donde la luz atraviesa las crestas. No hay
+  espuma: con olas de 30 cm un mar de verdad no rompe.
+- **Atajos**: el agua profunda no lanza rayo de sombra (apenas se le nota), y donde refleja menos de
+  un 4 % usa el cielo ya promediado en vez de un rayo.
+
+![el mar](capturas/gpu_mar.png)
+
 ## Mallas .obj (la tetera)
 
 `--obj archivo.obj` carga cualquier malla de triángulos (por defecto `assets/teapot.obj`;
@@ -265,6 +288,7 @@ gpu/src/scenario*.{h,cpp}   lo que hay en cada escenario (el mar, el valle), tra
 gpu/src/instance_builder.*  instancias del TLAS + datos de cada objeto para el shader
 gpu/src/mesh_library.*      mallas, BLAS, materiales y texturas en la GPU
 gpu/src/sky_baker.*         el cielo con nubes volumétricas, horneado poco a poco
+gpu/src/ocean_waves.*       el oleaje fino del mar (FFT)
 gpu/src/light_grid.*        qué luces puntuales llegan a cada zona del suelo
 gpu/src/gpu_types.h         estructuras que comparten la CPU y el shader (byte a byte)
 gpu/src/compute_pipeline.*  cargar un .spv y crear su pipeline de cómputo
@@ -278,6 +302,7 @@ gpu/shaders/clouds.comp     horneado de las nubes
 gpu/shaders/cloud_noise.comp  ruido 3D del que salen sus formas
 gpu/shaders/cloud_map.comp    dónde hay nubes y cuánto crecen
 gpu/shaders/sea_sky.comp      el reflejo medio del cielo en el mar lejano
+gpu/shaders/ocean_waves.comp  el oleaje fino, por FFT
 gpu/shaders/common.glsl, textures.glsl   mar, tablero y texturas (traducidos de la versión CPU)
 ```
 
@@ -957,7 +982,8 @@ dependencias (cada uno usa sólo lo de los anteriores):
 | `ao.glsl` | números al azar y oclusión ambiental |
 | `lighting.glsl` | sol, luna y luces puntuales |
 | `restir.glsl` | ReSTIR para las luces puntuales |
-| `materials.glsl` | agua, mosaico, materiales de malla, `shadeSurface()` |
+| `sea.glsl` | el mar: oleaje fino, color y destellos |
+| `materials.glsl` | mosaico, materiales de malla, `shadeSurface()` |
 | `shade.glsl` | bruma y sombreado de un impacto (reflejos) |
 | `gi.glsl` | un rebote difuso con acumulación temporal |
 | `path.glsl` | el camino de un píxel: rebotes, cristal, refracción, burbujas |

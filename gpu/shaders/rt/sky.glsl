@@ -10,6 +10,7 @@
 // la luz hacia delante) y el disco del sol. Se probó el modelo analítico de Preetham, pero con
 // este tonemap salía grisáceo y con el horizonte violeta.
 vec3 srgbToLinear(vec3 c) { return pow(c, vec3(2.2)); }
+bool hideSun = false; // no pintar el disco del sol
 vec3 daySky(vec3 rd, vec3 sunDir) {
     // Un cielo despejado de verano: azul profundo en el cenit y muy pálido en el horizonte.
     const vec3 zenith = vec3(0.013, 0.075, 0.33);   // sRGB ~ (31, 77, 156): azul profundo
@@ -20,7 +21,7 @@ vec3 daySky(vec3 rd, vec3 sunDir) {
                          : horizon * mix(1.0, 0.6, clamp(-up * 4.0, 0.0, 1.0)); // bajo el horizonte, algo más oscuro
     float cosGamma = max(dot(rd, sunDir), 0.0);
     col += vec3(1.0, 0.88, 0.70) * (0.12 * pow(cosGamma, 6.0) + 0.5 * pow(cosGamma, 120.0)); // halo
-    col += vec3(1.0, 0.95, 0.85) * (smoothstep(0.99955, 0.9998, cosGamma) * 30.0);         // disco
+    if (!hideSun) col += vec3(1.0, 0.95, 0.85) * (smoothstep(0.99955, 0.9998, cosGamma) * 30.0);         // disco
     return col;
 }
 
@@ -83,9 +84,10 @@ vec3 skyColor(vec3 rd) {
     return n * cl.a + cl.rgb; // las nubes tapan las estrellas
 }
 
-// El reflejo medio del cielo en el mar lejano, en la dirección rd (ver sea_sky.comp).
-vec3 seaReflection(vec3 rd) {
-    vec4 cl = textureLod(seaSky, vec2(atan(rd.z, rd.x) * (1.0 / 6.2831853), 0.5), 0.0);
-    vec2 f = normalize(rd.xz + vec2(1e-6, 0.0));
-    return skyColorClear(normalize(vec3(f.x, 0.28, f.y))) * cl.a + cl.rgb;
+// El cielo que refleja el mar lejano hacia la dirección r (sea_sky.comp), con las olas más finas que el
+// píxel: por término medio inclinan el reflejo hacia arriba.
+vec3 seaReflection(vec3 r, vec2 variance) {
+    vec3 d = normalize(vec3(r.x, abs(r.y) + 1.1 * sqrt(variance.x + variance.y), r.z));
+    vec4 cl = textureLod(seaSky, vec2(atan(d.z, d.x) * (1.0 / 6.2831853), sqrt(d.y)), 0.0);
+    return skyColorClear(d) * cl.a + cl.rgb;
 }

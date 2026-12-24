@@ -18,6 +18,8 @@ float maxc(vec3 v) { return max(v.x, max(v.y, v.z)); }
 // arriba, las puntas de las briznas brillaban blancas al sol); el resto, el de siempre.
 float specularScale(Hit h) { return (h.obj >= 0 && objs[h.obj].info.z == 5u) ? 0.08 : 1.0; }
 
+bool isWater(Hit h) { return h.kind == -1 && h.slopeVar.x > 0.0; } // su brillo del sol lo pone sunGlitter
+
 // Luz puntual i sobre el punto p, sin sombra: dirección y distancia (hasta la superficie de la
 // bombilla) y lo que aporta en difusa y en brillo. false si no llega (alcance, de espaldas).
 bool pointLight(int i, Hit h, vec3 p, vec3 rd, out vec3 Ld, out float dist, out vec3 dif, out vec3 spec) {
@@ -49,7 +51,7 @@ vec3 lighting(Hit h, vec3 p, vec3 rd, float weight, bool pointLights, out vec3 a
     vec3 L = F.sunTime.xyz;
     float ndl = dot(h.n, L);
     if (ndl > 0.0) {
-        vec3 c = h.albedo * ndl * F.sunColor.rgb + F.sunColor.rgb * (0.375 * specularScale(h) * pow64(max(0.0, dot(h.n, normalize(L - rd)))));
+        vec3 c = h.albedo * ndl * F.sunColor.rgb + F.sunColor.rgb * ((isWater(h) ? 0.0 : 0.375) * specularScale(h) * pow64(max(0.0, dot(h.n, normalize(L - rd)))));
         if (maxc(c) * weight > kInvisible && !inShadow(p, L, INF)) col += c;
     }
     uint first, count;

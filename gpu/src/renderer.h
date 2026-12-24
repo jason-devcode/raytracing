@@ -10,6 +10,7 @@
 #include "frame_input.h"
 #include "mesh_library.h"
 #include "scenario.h"
+#include "ocean_waves.h"
 #include "sky_baker.h"
 
 #include <memory>
@@ -70,6 +71,7 @@ private:
     bool imagesFresh = true; // recién creadas: su layout es UNDEFINED
 
     SkyBaker sky;
+    OceanWaves ocean;
     MeshLibrary meshLib;
     SceneAssets assets;
     std::unique_ptr<Scenario> scenarios[3];
