@@ -11,6 +11,7 @@
 #include "ui.h"
 #include "vk_context.h"
 
+#include <functional>
 #include <string>
 
 // Formas de obtener la imagen final, para comparar con la tecla Espacio.
@@ -65,6 +66,8 @@ private:
     bool loadInterior(int which); // 0 el garaje, 1 el estudio
     bool loadPavilion();
     void releaseScenes();
+    bool loadScene(const std::string& path, const char* name, std::string& err, const std::function<bool(const Mesh&, std::string&)>& upload);
+    void loadingFrame(const char* name, float progress, const char* step);
     bool scenarioAvailable(int n) const; // ¿está su modelo en el disco?
     void buildPanel(bool& reset);         // el panel de controles (panel.cpp)
     void applyPending(bool& reset);       // lo que pide el panel, entre fotogramas
@@ -82,6 +85,8 @@ private:
     Overlay overlay;
     FlyCamera fly;
     UiLayer ui;
+    Image blank;                   // fondo negro de la pantalla de carga al arrancar
+    bool anyFrame = false, quitAfterLoading = false;
     int pendingScenario = -1, material = -1;
     bool pendingResize = false, pendingShot = false;
     char materialFilter[64] = "";

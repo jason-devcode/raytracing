@@ -7,9 +7,12 @@
 // siendo opaco para el hardware (sin preguntar al shader en cada impacto).
 #pragma once
 #include "accel.h"
+#include "bc7.h"
 #include "mesh.h"
 #include "tga.h"
 
+#include <atomic>
+#include <functional>
 #include <map>
 #include <string>
 #include <utility>
@@ -35,12 +38,22 @@ public:
     // en la tarjeta un escenario grande a la vez. También cambian los descriptores.
     void keepFirst(int n);
     // Los materiales, para retocarlos en vivo: 36 números cada uno, como "struct Material" del shader.
+    size_t preparedBytes() const; // lo que ocuparán las que dejó decodeTextures()
     int materialCount() const { return int(names.size()); }
     const std::string& materialName(int i) const { return names[size_t(i)]; }
     float* materialData(int i) { return allMaterials.data() + size_t(i) * 36; }
     void materialsChanged(); // tras cambiarlos, a la tarjeta
     int count() const { return int(meshes.size()); }
     const MeshGPU* get(int i) const { return i >= 0 && size_t(i) < meshes.size() ? &meshes[size_t(i)] : nullptr; }
+    // Prepara las texturas de la malla en varios hilos (las comprime a BC7 o las saca de la caché, ver
+    // bc7.h), para que add() sólo tenga que subirlas. No
+    // toca la tarjeta: se puede llamar desde un hilo de carga. done / total: por dónde va.
+    void decodeTextures(const Mesh& mesh, std::atomic<int>& done, std::atomic<int>& total);
+    // Entre estas dos, add() no vuelve a subir los arrays globales cada vez, sólo al final.
+    void beginBatch() { batch = true; }
+    void endBatch();
+    // Se llama de vez en cuando mientras add() sube texturas (para que la ventana no parezca colgada).
+    std::function<void()> onProgress;
     // Bindings 6..11 del set: normales, UVs, info de triángulos, materiales, todas las texturas
     // (un array de descriptores) y tangentes.
     void writeDescriptors(VkDescriptorSet set) const;
@@ -56,6 +69,8 @@ private:
     // Sube una textura y devuelve su número (el índice en textures[] del shader). srgb: color
     // (la GPU pasa a lineal al leer); si no, datos tal cual (normales, rugosidad).
     int addTexture(const RgbaImage& img, bool srgb);
+    int addTexture(const Bc7Texture& t, bool srgb);
+    void allocateTexture(Texture& out, uint32_t w, uint32_t h, uint32_t mips, VkFormat format);
     // Igual, desde un PNG en memoria; los que ya estén subidos no se repiten. -1 si no hay nada.
     int addPng(const std::vector<uint8_t>& png, bool srgb, const std::string& what, std::string& error);
 
@@ -75,6 +90,10 @@ private:
     std::vector<std::string> names; // de cada material
     std::vector<Texture> textures; // la 0 es blanca de 1x1 (rellena los huecos del array)
     std::map<std::pair<size_t, bool>, int> pngIndex; // hash del PNG y srgb -> número de textura
+    using TextureKey = std::pair<size_t, bool>;
+    static TextureKey keyOf(const std::vector<uint8_t>& file, bool srgb);
+    std::map<TextureKey, Bc7Texture> decoded; // lo que dejó decodeTextures() y aún no se ha subido
+    bool batch = false;
     Buffer cornerNormalBuf, cornerUVBuf, triInfoBuf, materialBuf, cornerTangentBuf;
     VkSampler sampler = VK_NULL_HANDLE;
 };

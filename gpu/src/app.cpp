@@ -1,11 +1,14 @@
 #include "app.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <iterator>
+#include <thread>
 
 const char* aaName(AaMode m) {
     switch (m) {
@@ -97,6 +100,7 @@ bool App::init(int argc, char** argv) {
     if (!bloom.init(vk, err)) return fail();
     if (!overlay.init(vk, err)) return fail();
     if (!ui.init(vk, err)) return fail();
+    blank = vk.createImage(16, 9, VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
     return true;
 }
 
@@ -178,56 +182,102 @@ void App::releaseScenes() {
     interiorLoaded[0] = interiorLoaded[1] = pavilionLoaded = false;
 }
 
+// La carga de un escenario grande: leer el archivo y descomprimir sus texturas va en otro hilo, y mientras
+// la ventana sigue viva con una barra de progreso. Subirlo a la tarjeta tiene que hacerse aquí, pero entre
+// textura y textura también se dibuja.
+bool App::loadScene(const std::string& path, const char* name, std::string& err,
+                    const std::function<bool(const Mesh&, std::string&)>& upload) {
+    const auto t0 = std::chrono::steady_clock::now();
+    Mesh mesh; // sólo hace falta mientras se sube
+    mesh.gpuOnly = true;
+    std::atomic<int> done{0}, total{0};
+    std::atomic<bool> finished{false};
+    bool ok = false;
+    std::thread worker([&] {
+        ok = mesh.load(path, err);
+        if (ok) renderer.meshes().decodeTextures(mesh, done, total);
+        finished = true;
+    });
+    // Cuánto tarda en leerse el archivo no se sabe de antemano: se estima por su tamaño.
+    std::error_code ec;
+    const double guess = 0.4 + double(std::filesystem::file_size(path, ec)) / 350e6;
+    while (!finished) {
+        const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        const float read = 0.5f * float(1.0 - std::exp(-1.6 * t / guess));
+        loadingFrame(name, total ? 0.5f + 0.25f * float(done) / float(total) : read, total ? "Preparando texturas" : "Leyendo el modelo");
+    }
+    worker.join();
+    if (!ok || !renderer.fits(mesh, err)) return false;
+    int uploaded = 0;
+    auto last = std::chrono::steady_clock::now();
+    renderer.meshes().onProgress = [&] {
+        ++uploaded;
+        const auto now = std::chrono::steady_clock::now();
+        if (now - last < std::chrono::milliseconds(30)) return;
+        last = now;
+        loadingFrame(name, 0.75f + 0.25f * std::min(1.0f, float(uploaded) / float(std::max(1, int(total)))), "Subiendo a la tarjeta");
+    };
+    loadingFrame(name, 0.75f, "Subiendo a la tarjeta");
+    ok = upload(mesh, err);
+    renderer.meshes().onProgress = nullptr;
+    std::printf("%s: %s (%zu triángulos, %zu materiales) en %.1f s\n", name, path.c_str(), mesh.triangleCount(), mesh.materials().size(),
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    return ok;
+}
+
+// Un fotograma de la pantalla de carga, sobre la última imagen que hubiera.
+void App::loadingFrame(const char* name, float progress, const char* step) {
+    SDL_Event e;
+    while (SDL_PollEvent(&e)) {
+        ui.event(e);
+        if (e.type == SDL_QUIT || (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE)) quitAfterLoading = true;
+    }
+    if (cfg.bench) {
+        SDL_Delay(10);
+        return;
+    }
+    ui.begin();
+    ui.loadingScreen(name, progress, quitAfterLoading ? "Cerrando en cuanto termine este paso" : step);
+    uint32_t idx;
+    if (!vk.beginFrame(idx)) {
+        ui.discard();
+        return;
+    }
+    VkCommandBuffer cmd = vk.frame().cmd;
+    const Image* back = anyFrame ? &bloom.output() : &blank;
+    if (!anyFrame) { // todavía no hay ninguna imagen: negro
+        VkContext::imageBarrier(cmd, blank.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0,
+                                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        const VkClearColorValue black{};
+        const VkImageSubresourceRange all{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdClearColorImage(cmd, blank.image, VK_IMAGE_LAYOUT_GENERAL, &black, 1, &all);
+    }
+    overlay.present(cmd, *back, vk.swapchainImage(idx), vk.swapchainExtent(), [this](VkCommandBuffer c, const Image& target) { ui.draw(c, target); });
+    vk.endFrame(idx);
+}
+
 bool App::loadInterior(int which) {
     SceneLights& L = interiorLights[which];
-    if (interiorLoaded[which]) {
-        renderer.useInteriorLights(L);
-        return true;
+    if (!interiorLoaded[which]) {
+        releaseScenes();
+        const std::string& path = which ? cfg.studyScene : cfg.interiorScene;
+        std::string err;
+        L = SceneLights{};
+        interiorLoaded[which] = L.load(std::filesystem::path(path).replace_extension(".luces").string(), err) &&
+                                loadScene(path, which ? "El estudio" : "El garaje", err,
+                                          [&](const Mesh& mesh, std::string& e) { return renderer.setInterior(which, mesh, e); });
+        if (!err.empty()) std::fprintf(stderr, "Aviso: %s\n", err.c_str());
     }
-    releaseScenes();
-    const std::string& path = which ? cfg.studyScene : cfg.interiorScene;
-    const auto t0 = std::chrono::steady_clock::now();
-    std::string err;
-    Mesh mesh; // sólo hace falta mientras se sube a la GPU
-    L = SceneLights{};
-    if (!mesh.load(path, err) ||
-        !L.load(std::filesystem::path(path).replace_extension(".luces").string(), err)) {
-        std::fprintf(stderr, "Aviso: %s (sin escenario de interior; ver el README)\n", err.c_str());
-        return false;
-    }
-    if (!renderer.fits(mesh, err)) {
-        std::fprintf(stderr, "Aviso: %s: %s\n", path.c_str(), err.c_str());
-        return false;
-    }
-    err.clear();
-    interiorLoaded[which] = renderer.setInterior(which, mesh, err);
-    renderer.useInteriorLights(L);
-    if (!err.empty()) std::fprintf(stderr, "Aviso: %s", err.c_str());
-    std::printf("Interior: %s (%zu triángulos, %zu materiales, %zu luces) en %.1f s\n", path.c_str(),
-                mesh.triangleCount(), mesh.materials().size(), L.emitters.size(),
-                std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    if (interiorLoaded[which]) renderer.useInteriorLights(L);
     return interiorLoaded[which];
 }
 
 bool App::loadPavilion() {
     if (pavilionLoaded) return true;
     releaseScenes();
-    const auto t0 = std::chrono::steady_clock::now();
     std::string err;
-    Mesh mesh;
-    if (!mesh.load(cfg.pavilionModel, err)) {
-        std::fprintf(stderr, "Aviso: %s (sin escenario del pabellón; ver el README)\n", err.c_str());
-        return false;
-    }
-    if (!renderer.fits(mesh, err)) {
-        std::fprintf(stderr, "Aviso: %s: %s\n", cfg.pavilionModel.c_str(), err.c_str());
-        return false;
-    }
-    err.clear();
-    pavilionLoaded = renderer.setPavilion(mesh, err);
-    if (!err.empty()) std::fprintf(stderr, "Aviso: %s", err.c_str());
-    std::printf("Pabellón: %s (%zu triángulos) en %.1f s\n", cfg.pavilionModel.c_str(), mesh.triangleCount(),
-                std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    pavilionLoaded = loadScene(cfg.pavilionModel, "El pabellón", err, [&](const Mesh& mesh, std::string& e) { return renderer.setPavilion(mesh, e); });
+    if (!err.empty()) std::fprintf(stderr, "Aviso: %s\n", err.c_str());
     return pavilionLoaded;
 }
 
@@ -288,6 +338,7 @@ bool App::renderFrame(const FrameInput& in, bool reset) {
                         if (!cfg.bench) ui.draw(c, target);
                     });
     vk.endFrame(idx);
+    anyFrame = true;
     return true;
 }
 
@@ -304,7 +355,7 @@ int App::run() {
     double fpsAccum = 0;
     int fpsFrames = 0;
 
-    while (running) {
+    while (running && !quitAfterLoading) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             ui.event(e);
@@ -319,7 +370,7 @@ int App::run() {
             else handleKey(e.key.keysym.sym, reset);
         }
         const auto now = std::chrono::steady_clock::now();
-        const float dt = std::chrono::duration<float>(now - last).count();
+        const float dt = std::min(std::chrono::duration<float>(now - last).count(), 1.0f); // (tras una carga, no cuenta)
         last = now;
         const float simDt = cfg.paused ? 0.0f : std::min(dt, 0.1f);
         t += simDt;
@@ -386,6 +437,7 @@ int App::run() {
 
 void App::destroy() {
     ui.destroy();
+    vk.destroyImage(blank);
     overlay.destroy();
     bloom.destroy();
     taa.destroy();

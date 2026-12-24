@@ -47,6 +47,10 @@ public:
         bool alphaTest = false;                   // recortado por el alfa de la textura de color
     };
 
+    // Sólo para la GPU: no construir el BVH de la CPU (en una escena de millones de triángulos es lo que
+    // más tarda). Ponerlo antes de cargar.
+    bool gpuOnly = false;
+
     // Carga un .obj (o un .gltf/.glb, según la extensión; ver loadGltf).
     // Del .obj: vértices "v", coordenadas de textura "vt", normales "vn", caras "f" de 3 o más
     // lados, y materiales ("mtllib" + "usemtl"). Todo menos "v" y "f" es opcional.

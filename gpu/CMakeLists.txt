@@ -73,6 +73,7 @@ add_executable(raytracer_gpu
   ${CMAKE_SOURCE_DIR}/third_party/imgui/backends/imgui_impl_sdl2.cpp
   ${CMAKE_SOURCE_DIR}/third_party/imgui/backends/imgui_impl_vulkan.cpp
   src/tga.cpp
+  src/bc7.cpp
   # El mundo (escena, cámara, olas, mallas) es el mismo que el de la versión CPU.
   ${CMAKE_SOURCE_DIR}/src/raytracer.cpp
   ${CMAKE_SOURCE_DIR}/src/mesh.cpp

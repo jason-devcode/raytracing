@@ -245,6 +245,14 @@ void Mesh::computeMissingTangents() {
 // conviene cajas pequeñas con muchos triángulos y cajas grandes con pocos.
 
 void Mesh::build() {
+    if (gpuOnly) {
+        bmin = bmax = pos[idx[0]];
+        for (uint32_t i : idx) {
+            bmin = vmin(bmin, pos[i]);
+            bmax = vmax(bmax, pos[i]);
+        }
+        return;
+    }
     const int n = int(idx.size() / 3);
     std::vector<Vec3> centroids(n), tmin(n), tmax(n);
     for (int t = 0; t < n; ++t) {

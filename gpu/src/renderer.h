@@ -70,6 +70,7 @@ private:
     void createImages();
     void destroyImages();
     void writeImageDescriptors();
+    void finishBatch();
     int addMesh(const Mesh& mesh, std::string& error); // y reescribe los descriptores de las mallas
     void createProceduralMeshes();                     // pasto y cristal del valle
     void readTimestamps(Slot& s, int slotIndex);

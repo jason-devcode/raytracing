@@ -4,6 +4,7 @@
 #include "backends/imgui_impl_vulkan.h"
 #include "imgui.h"
 
+#include <cmath>
 #include <filesystem>
 
 static void applyStyle() {
@@ -31,7 +32,7 @@ static void applyStyle() {
     c[ImGuiCol_HeaderActive] = c[ImGuiCol_ButtonActive] = tint(0.52f);
     c[ImGuiCol_SliderGrab] = c[ImGuiCol_CheckMark] = accent;
     c[ImGuiCol_SliderGrabActive] = ImVec4(1.0f, 0.74f, 0.42f, 1.0f);
-    c[ImGuiCol_PlotLines] = accent;
+    c[ImGuiCol_PlotLines] = c[ImGuiCol_PlotHistogram] = accent;
 }
 
 bool UiLayer::init(VkContext& ctx, std::string& error) {
@@ -100,6 +101,33 @@ bool UiLayer::init(VkContext& ctx, std::string& error) {
 void UiLayer::event(const SDL_Event& e) { ImGui_ImplSDL2_ProcessEvent(&e); }
 bool UiLayer::wantsMouse() const { return ImGui::GetIO().WantCaptureMouse; }
 bool UiLayer::wantsKeyboard() const { return ImGui::GetIO().WantTextInput; }
+
+void UiLayer::loadingScreen(const char* title, float progress, const char* step) {
+    const ImVec2 size = ImGui::GetIO().DisplaySize;
+    ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), size, IM_COL32(8, 9, 12, 190));
+    ImGui::SetNextWindowPos(ImVec2(0.5f * size.x, 0.5f * size.y), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(460, 0));
+    ImGui::Begin("##cargando", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    ImGui::PushFont(ImGui::GetFont());
+    ImGui::SetWindowFontScale(1.5f);
+    ImGui::TextUnformatted(title);
+    ImGui::SetWindowFontScale(1.0f);
+    ImGui::PopFont();
+    ImGui::Spacing();
+    ImGui::ProgressBar(progress, ImVec2(-1, 8), "");
+    // Un punto que gira: aunque la barra esté quieta, se ve que sigue vivo.
+    const float t = float(ImGui::GetTime()), r = 6.0f;
+    const ImVec2 at = ImGui::GetCursorScreenPos(), c(at.x + r + 2, at.y + 11);
+    for (int i = 0; i < 8; ++i) {
+        const float a = 0.785398f * float(i), k = 0.5f + 0.5f * std::cos(a - 6.0f * t);
+        ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(c.x + r * std::cos(a), c.y + r * std::sin(a)), 1.6f, IM_COL32(242, 158, 64, int(40 + 215 * k * k)));
+    }
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 26);
+    ImGui::TextDisabled("%s", step);
+    ImGui::SameLine(ImGui::GetWindowWidth() - 58);
+    ImGui::TextDisabled("%3.0f %%", double(progress) * 100);
+    ImGui::End();
+}
 
 void UiLayer::discard() { ImGui::EndFrame(); }
 

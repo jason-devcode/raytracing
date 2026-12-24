@@ -11,6 +11,7 @@ public:
     void event(const SDL_Event& e);
     bool wantsMouse() const;    // el ratón está sobre el panel
     bool wantsKeyboard() const; // se está escribiendo en una casilla
+    void loadingScreen(const char* title, float progress, const char* step); // a toda la ventana
     void discard();             // no hubo fotograma: cerrar lo que abrió begin()
     void begin();               // antes de crear los controles de este fotograma
     // Graba el panel sobre target, que está en TRANSFER_SRC y así se queda.

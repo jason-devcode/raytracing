@@ -3,9 +3,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <iterator>
 #include <string_view>
+#include <thread>
 
 void MeshLibrary::init(VkContext& ctx) {
     vk = &ctx;
@@ -207,7 +209,7 @@ int MeshLibrary::add(const Mesh& mesh, std::string& error) {
         allTriLod.push_back(area > 0 && uvArea > 0 ? 0.5f * std::log2(uvArea / area) : -20.0f);
     }
     meshes.push_back(g);
-    upload();
+    if (!batch) upload();
     return int(meshes.size()) - 1;
 }
 
@@ -238,13 +240,61 @@ void MeshLibrary::upload() {
     make(cornerTangentBuf, allTangents.data(), allTangents.size() * 4);
 }
 
+MeshLibrary::TextureKey MeshLibrary::keyOf(const std::vector<uint8_t>& file, bool srgb) {
+    return {std::hash<std::string_view>{}({reinterpret_cast<const char*>(file.data()), file.size()}), srgb};
+}
+
+void MeshLibrary::decodeTextures(const Mesh& mesh, std::atomic<int>& done, std::atomic<int>& total) {
+    std::map<TextureKey, const std::vector<uint8_t>*> todo;
+    for (const Mesh::Material& m : mesh.materials()) {
+        for (const auto* t : {&m.textureData, &m.emissiveTextureData})
+            if (!t->empty()) todo.emplace(keyOf(*t, true), t);
+        for (const auto* t : {&m.normalTextureData, &m.roughTextureData})
+            if (!t->empty()) todo.emplace(keyOf(*t, false), t);
+    }
+    std::vector<std::pair<TextureKey, const std::vector<uint8_t>*>> list(todo.begin(), todo.end());
+    std::vector<Bc7Texture> images(list.size());
+    total += int(list.size());
+    std::atomic<size_t> next{0};
+    std::vector<std::thread> pool;
+    const unsigned n = std::clamp(std::thread::hardware_concurrency(), 2u, 12u);
+    for (unsigned k = 0; k < n; ++k)
+        pool.emplace_back([&] {
+            for (size_t i; (i = next++) < list.size(); ++done) {
+                const TextureKey& k = list[i].first;
+                char name[48];
+                std::snprintf(name, sizeof name, "%016zx_%zx%s", k.first, list[i].second->size(), k.second ? "s" : "");
+                if (loadBc7Cache(name, images[i])) continue;
+                std::string e;
+                RgbaImage img;
+                if (!decodePng(list[i].second->data(), list[i].second->size(), img, e)) continue; // add() dirá el error
+                images[i] = compressBc7(img, k.second);
+                saveBc7Cache(name, images[i]);
+            }
+        });
+    for (std::thread& t : pool) t.join();
+    for (size_t i = 0; i < list.size(); ++i)
+        if (!images[i].data.empty()) decoded.emplace(list[i].first, std::move(images[i]));
+}
+
+void MeshLibrary::endBatch() {
+    batch = false;
+    decoded.clear();
+    upload();
+}
+
 int MeshLibrary::addPng(const std::vector<uint8_t>& png, bool srgb, const std::string& what, std::string& error) {
     if (png.empty()) return -1;
-    const size_t hash = std::hash<std::string_view>{}({reinterpret_cast<const char*>(png.data()), png.size()});
-    const auto key = std::make_pair(hash, srgb);
+    const TextureKey key = keyOf(png, srgb);
     if (auto it = pngIndex.find(key); it != pngIndex.end()) return it->second;
+    if (onProgress) onProgress();
     RgbaImage img;
     std::string e;
+    if (auto it = decoded.find(key); it != decoded.end()) {
+        const int n = addTexture(it->second, srgb);
+        decoded.erase(it);
+        return pngIndex[key] = n;
+    }
     if (!decodePng(png.data(), png.size(), img, e)) {
         error += what + ": " + e + "\n";
         return -1;
@@ -252,19 +302,10 @@ int MeshLibrary::addPng(const std::vector<uint8_t>& png, bool srgb, const std::s
     return pngIndex[key] = addTexture(img, srgb);
 }
 
-// Cada textura es una imagen aparte, con su tamaño. (Antes iban todas como capas de una sola
-// imagen, reescaladas a la mayor: con un suelo de 4096x4096 habrían ocupado varios GB.) El
-// shader las ve como un array de descriptores y elige con un número.
-int MeshLibrary::addTexture(const RgbaImage& img, bool srgb) {
-    if (textures.size() >= kMaxTextures) return 0; // no cabe: blanca
-    const uint32_t W = img.width, H = img.height;
-    uint32_t mips = 1;
-    while ((std::max(W, H) >> mips) > 0) ++mips;
-
-    Texture out;
+void MeshLibrary::allocateTexture(Texture& out, uint32_t W, uint32_t H, uint32_t mips, VkFormat format) {
     VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ci.imageType = VK_IMAGE_TYPE_2D;
-    ci.format = srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+    ci.format = format;
     ci.extent = {W, H, 1};
     ci.mipLevels = mips;
     ci.arrayLayers = 1;
@@ -285,6 +326,60 @@ int MeshLibrary::addTexture(const RgbaImage& img, bool srgb) {
     vi.format = ci.format;
     vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, mips, 0, 1};
     VK_CHECK(vkCreateImageView(vk->device, &vi, nullptr, &out.view));
+}
+
+size_t MeshLibrary::preparedBytes() const {
+    size_t n = 0;
+    for (const auto& d : decoded) n += d.second.data.size();
+    return n;
+}
+
+int MeshLibrary::addTexture(const Bc7Texture& t, bool srgb) {
+    if (textures.size() >= kMaxTextures) return 0; // no cabe: blanca
+    Texture out;
+    allocateTexture(out, t.width, t.height, t.mips, srgb ? VK_FORMAT_BC7_SRGB_BLOCK : VK_FORMAT_BC7_UNORM_BLOCK);
+    Buffer staging = vk->createBuffer(t.data.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
+    std::memcpy(staging.mapped, t.data.data(), t.data.size());
+    std::vector<VkBufferImageCopy> regions(t.mips);
+    VkDeviceSize at = 0;
+    for (uint32_t m = 0; m < t.mips; ++m) {
+        const uint32_t w = std::max(1u, t.width >> m), h = std::max(1u, t.height >> m);
+        regions[m].bufferOffset = at;
+        regions[m].imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, m, 0, 1};
+        regions[m].imageExtent = {w, h, 1};
+        at += Bc7Texture::levelBytes(w, h);
+    }
+    VkCommandBuffer cmd = vk->beginOneShot();
+    VkImageMemoryBarrier ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    ib.image = out.image;
+    ib.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, t.mips, 0, 1};
+    ib.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    ib.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &ib);
+    vkCmdCopyBufferToImage(cmd, staging.buffer, out.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, t.mips, regions.data());
+    ib.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    ib.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    ib.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    ib.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &ib);
+    vk->endOneShot(cmd);
+    vk->destroyBuffer(staging);
+    textures.push_back(out);
+    return int(textures.size()) - 1;
+}
+
+// Cada textura es una imagen aparte, con su tamaño. (Antes iban todas como capas de una sola
+// imagen, reescaladas a la mayor: con un suelo de 4096x4096 habrían ocupado varios GB.) El
+// shader las ve como un array de descriptores y elige con un número.
+int MeshLibrary::addTexture(const RgbaImage& img, bool srgb) {
+    if (textures.size() >= kMaxTextures) return 0; // no cabe: blanca
+    const uint32_t W = img.width, H = img.height;
+    uint32_t mips = 1;
+    while ((std::max(W, H) >> mips) > 0) ++mips;
+
+    Texture out;
+    allocateTexture(out, W, H, mips, srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM);
 
     // Nivel 0 desde un buffer visible por la CPU; cada nivel siguiente, reduciendo el anterior a
     // la mitad en la GPU (que en las texturas sRGB promedia en lineal, como debe ser).

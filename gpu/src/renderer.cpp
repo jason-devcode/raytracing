@@ -190,13 +190,15 @@ void GpuRenderer::releaseScenes() {
     for (Slot& s : slots) meshLib.writeDescriptors(s.set);
 }
 
+void GpuRenderer::finishBatch() {
+    meshLib.endBatch();
+    for (Slot& s : slots) meshLib.writeDescriptors(s.set);
+}
+
 bool GpuRenderer::fits(const Mesh& mesh, std::string& error) const {
-    // Por triángulo: normales, tangentes, UV y su BLAS. Por textura: su tamaño, que aún no se sabe; lo
-    // normal son 2048x2048 con sus mipmaps.
-    size_t images = 0;
-    for (const Mesh::Material& m : mesh.materials())
-        images += !m.textureData.empty() + !m.normalTextureData.empty() + !m.roughTextureData.empty() + !m.emissiveTextureData.empty();
-    const double need = double(mesh.triangleCount()) * 260.0 + double(images) * 2048 * 2048 * 4 * 4 / 3;
+    // Por triángulo: normales, tangentes, UV, vértices y su BLAS (con la copia para subirlos). Más lo que
+    // ocupan sus texturas, ya preparadas, y un margen.
+    const double need = double(mesh.triangleCount()) * 300.0 + double(meshLib.preparedBytes()) + 150e6;
     const double have = double(vk->freeVideoMemory());
     if (need < have) return true;
     char text[160];
@@ -206,7 +208,9 @@ bool GpuRenderer::fits(const Mesh& mesh, std::string& error) const {
 }
 
 bool GpuRenderer::setInterior(int which, const Mesh& mesh, std::string& error) {
-    interiorMesh[which] = addMesh(mesh, error); // espera a que la GPU esté libre
+    meshLib.beginBatch();
+    interiorMesh[which] = meshLib.add(mesh, error); // espera a que la GPU esté libre
+    finishBatch();
     return interiorMesh[which] >= 0;
 }
 
@@ -231,15 +235,17 @@ void GpuRenderer::useInteriorLights(const SceneLights& l) {
 }
 
 bool GpuRenderer::setPavilion(const Mesh& mesh, std::string& error) {
-    pavilionMesh = addMesh(mesh, error);
+    meshLib.beginBatch();
+    pavilionMesh = meshLib.add(mesh, error);
     std::string err;
-    windowsMesh = addMesh(makePavilionWindows(), err);
+    windowsMesh = meshLib.add(makePavilionWindows(), err);
     for (uint32_t i = 0; i < 3; ++i) {
-        treeMesh[i] = addMesh(makeTree(i + 1), err);
-        bushMesh[i] = addMesh(makeBush(i + 1, i > 0), err);
+        treeMesh[i] = meshLib.add(makeTree(i + 1), err);
+        bushMesh[i] = meshLib.add(makeBush(i + 1, i > 0), err);
     }
-    tuftMesh = addMesh(makeTuft(1), err);
-    rockMesh = addMesh(makeRock(1), err);
+    tuftMesh = meshLib.add(makeTuft(1), err);
+    rockMesh = meshLib.add(makeRock(1), err);
+    finishBatch();
     return pavilionMesh >= 0;
 }
 
