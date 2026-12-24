@@ -53,7 +53,7 @@ void main() {
     const int spp = F.size.z == 4 ? 4 : 1;
     // Reservorio vacío por si este píxel no llega a tener uno (cielo, niebla...).
     curRes[pix.y * F.size.x + pix.x] = Reservoir(vec4(-1, 0, 0, 0), vec4(0), vec4(0));
-    vec3 c = vec3(0);
+    vec3 c = vec3(0), glow = vec3(0);
     Hit primary;
     for (int s = 0; s < spp; ++s) {
         vec2 offset = spp == 1 ? F.p0.xy : kSsaa4[s];
@@ -63,12 +63,15 @@ void main() {
         // Tonemap antes de promediar: así un reflejo del sol muy brillante en una de las
         // muestras no domina el píxel entero, y los bordes quedan suaves de verdad.
 #ifdef RT_INTERIOR
-        c += filmic(r * kExposureInterior);
+        r *= kExposureInterior;
 #else
-        c += filmic(nightVision(r) * mix(kExposureDay, kExposureNight, F.sunColor.w));
+        r = nightVision(r) * mix(kExposureDay, kExposureNight, F.sunColor.w);
 #endif
+        c += filmic(r);
+        glow += glowPart(r);
     }
     c /= float(spp);
+    imageStore(outGlow, pix, vec4(glow / float(spp), 1.0));
 
     // Color: Reinhard (ya aplicado) + sRGB, igual que la CPU (DLSS en modo LDR espera [0, 1]).
     imageStore(outColor, pix, vec4(toSRGB(c.r), toSRGB(c.g), toSRGB(c.b), 1.0));

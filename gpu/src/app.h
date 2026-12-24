@@ -2,6 +2,7 @@
 // atajos y benchmark. Lo que hace cada fotograma: FrameInput -> GpuRenderer -> suavizado (DLSS,
 // TAA o nada) -> panel -> pantalla.
 #pragma once
+#include "bloom.h"
 #include "dlss_gpu.h"
 #include "fly_camera.h"
 #include "overlay.h"
@@ -67,6 +68,7 @@ private:
     DlssGpu dlss;
     GpuRenderer renderer;
     TaaPass taa;
+    BloomPass bloom;
     Overlay overlay;
     FlyCamera fly;
     SceneLights interiorLights; // sus luces y su cámara

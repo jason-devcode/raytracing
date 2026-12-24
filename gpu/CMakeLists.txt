@@ -27,6 +27,7 @@ compile_shader(raytrace_interior "de rayos (interiores)" raytrace -DRT_INTERIOR)
 compile_shader(taa "de TAA")
 compile_shader(overlay "del panel")
 compile_shader(clouds "de las nubes")
+compile_shader(bloom "del resplandor")
 compile_shader(ocean_waves "del oleaje")
 compile_shader(sea_sky "del reflejo del mar lejano")
 compile_shader(cloud_map "del mapa de nubes")
@@ -54,6 +55,7 @@ add_executable(raytracer_gpu
   src/mesh_library.cpp
   src/sky_baker.cpp
   src/ocean_waves.cpp
+  src/bloom.cpp
   src/light_grid.cpp
   src/dlss_gpu.cpp
   src/taa.cpp

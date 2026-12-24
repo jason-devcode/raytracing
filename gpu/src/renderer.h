@@ -34,6 +34,7 @@ public:
     const Image& color() const { return colorImg; }
     const Image& depth() const { return depthImg; }
     const Image& motion() const { return motionImg; }
+    const Image& glow() const { return glowImg; } // la luz que pasa del blanco, para BloomPass
     uint32_t width() const { return renderW; }
     uint32_t height() const { return renderH; }
     size_t lastInstanceCount() const { return lastInstances; }
@@ -67,7 +68,7 @@ private:
 
     VkContext* vk = nullptr;
     uint32_t renderW = 0, renderH = 0;
-    Image colorImg, depthImg, motionImg;
+    Image colorImg, depthImg, motionImg, glowImg;
     bool imagesFresh = true; // recién creadas: su layout es UNDEFINED
 
     SkyBaker sky;

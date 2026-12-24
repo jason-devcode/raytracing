@@ -31,7 +31,7 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
             break;
         }
         if (h.kind == 3) { // bombilla: emite luz (su "albedo" es el color emitido)
-            result += throughput * h.albedo;
+            result += throughput * bulbLight(h, rd);
             break;
         }
         coneWidth += coneSpread * h.t;

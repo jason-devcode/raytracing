@@ -18,12 +18,16 @@ float fogAmount(float t) {
 bool isSea(Hit h) { return h.kind == -1 && !isValley() && F.p1.x > 0.0; }
 float seaHaze(float t) { return 0.38 * smoothstep(800.0, 14000.0, t); }
 
+// Una bombilla vista de frente (o en un reflejo): muchísimo más brillante que lo que ilumina, y algo más
+// en el centro del globo que en el borde, donde el cristal se ve de canto.
+vec3 bulbLight(Hit h, vec3 rd) { return h.albedo * 22.0 * mix(0.45, 1.0, max(-dot(h.n, rd), 0.0)); }
+
 // Lo que se ve en una dirección con un solo impacto y sin más rebotes: para el reflejo del
 // cristal, que es un rayo aparte del camino principal (el principal sigue a través).
 vec3 shadeOnce(vec3 ro, vec3 rd, float travelled, float coneWidth, float weight, ivec2 pix, uint salt) {
     Hit h = intersectScene(ro, rd, travelled);
     if (h.kind == -3) return skyColor(rd);
-    if (h.kind == 3) return h.albedo;
+    if (h.kind == 3) return bulbLight(h, rd);
     shadeSurface(h, rd, coneWidth + F.p0.z * h.t);
     if (h.glass) return vec3(0.02); // cristal visto en el reflejo de otro cristal: casi negro
     vec3 p = h.pos + h.n * (h.kind == -1 ? 0.01 : kEps);

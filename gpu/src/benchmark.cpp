@@ -117,7 +117,7 @@ int App::runBenchmark() {
             sumRays[m == AaMode::Dlss ? 0 : 1] += acc[1] / n;
             // La imagen con DLSS, para ver lo que sale en pantalla (varía de una vez a otra).
             if (m == AaMode::Dlss && !cfg.benchDir.empty())
-                saveImagePpm(vk, dlss.output(), cfg.benchDir + "/" + v.name + "_dlss.ppm");
+                saveImagePpm(vk, bloom.output(), cfg.benchDir + "/" + v.name + "_dlss.ppm");
             // Imagen de referencia: nativo, último fotograma (t y número de fotograma fijos).
             if (m == AaMode::Native && !cfg.benchDir.empty() &&
                 !saveImagePpm(vk, renderer.color(), cfg.benchDir + "/" + v.name + ".ppm"))

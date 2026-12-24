@@ -19,6 +19,12 @@ vec3 nightVision(vec3 c) {
     float dim = night * (1.0 - smoothstep(0.01, 0.12, lum)) * 0.6;
     return mix(c, lum * vec3(0.75, 0.9, 1.25), dim);
 }
+// La parte de un color que se derrama en un halo: sólo lo que brilla de verdad (luces, el sol y sus
+// reflejos), no una pared blanca al sol.
+vec3 glowPart(vec3 x) {
+    float lum = dot(x, vec3(0.2126, 0.7152, 0.0722));
+    return min(x, vec3(60.0)) * smoothstep(2.5, 6.0, lum);
+}
 vec3 filmic(vec3 x) {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }

@@ -29,7 +29,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
 
     // Descriptores: TLAS, 3 imágenes de salida, objetos, parámetros del fotograma, y los datos
     // de las mallas: normales y UVs por esquina, info por triángulo, materiales y texturas.
-    constexpr uint32_t kBindings = 24;
+    constexpr uint32_t kBindings = 25;
     VkDescriptorSetLayoutBinding b[kBindings]{};
     const VkDescriptorType types[kBindings] = {
         VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
@@ -43,7 +43,8 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER};
+        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
     for (uint32_t i = 0; i < kBindings; ++i) {
         b[i].binding = i;
         b[i].descriptorType = types[i];
@@ -56,7 +57,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
     VK_CHECK(vkCreateDescriptorSetLayout(vk->device, &lci, nullptr, &setLayout));
 
     VkDescriptorPoolSize sizes[5] = {{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 4},
-                                     {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 12},
+                                     {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 16},
                                      {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 32},
                                      {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4},
                                      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, (kMaxTextures + 7) * VkContext::kFramesInFlight}};
@@ -256,6 +257,7 @@ void GpuRenderer::createImages() {
     colorImg = vk->createImage(renderW, renderH, VK_FORMAT_R16G16B16A16_SFLOAT, u);
     depthImg = vk->createImage(renderW, renderH, VK_FORMAT_R32_SFLOAT, u);
     motionImg = vk->createImage(renderW, renderH, VK_FORMAT_R16G16_SFLOAT, u);
+    glowImg = vk->createImage(renderW, renderH, VK_FORMAT_R16G16B16A16_SFLOAT, u);
     for (Buffer& r : reservoirs)
         r = vk->createBuffer(size_t(renderW) * renderH * 48, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false);
     historyFrames = 0;
@@ -267,24 +269,26 @@ void GpuRenderer::destroyImages() {
     vk->destroyImage(colorImg);
     vk->destroyImage(depthImg);
     vk->destroyImage(motionImg);
+    vk->destroyImage(glowImg);
     for (Buffer& r : reservoirs) vk->destroyBuffer(r);
 }
 
 void GpuRenderer::writeImageDescriptors() {
     for (Slot& s : slots) {
-        VkDescriptorImageInfo ii[3] = {{VK_NULL_HANDLE, colorImg.view, VK_IMAGE_LAYOUT_GENERAL},
+        VkDescriptorImageInfo ii[4] = {{VK_NULL_HANDLE, colorImg.view, VK_IMAGE_LAYOUT_GENERAL},
                                        {VK_NULL_HANDLE, depthImg.view, VK_IMAGE_LAYOUT_GENERAL},
-                                       {VK_NULL_HANDLE, motionImg.view, VK_IMAGE_LAYOUT_GENERAL}};
-        VkWriteDescriptorSet wr[3]{};
-        for (int i = 0; i < 3; ++i) {
+                                       {VK_NULL_HANDLE, motionImg.view, VK_IMAGE_LAYOUT_GENERAL},
+                                       {VK_NULL_HANDLE, glowImg.view, VK_IMAGE_LAYOUT_GENERAL}};
+        VkWriteDescriptorSet wr[4]{};
+        for (int i = 0; i < 4; ++i) {
             wr[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             wr[i].dstSet = s.set;
-            wr[i].dstBinding = uint32_t(1 + i);
+            wr[i].dstBinding = i == 3 ? 24u : uint32_t(1 + i);
             wr[i].descriptorCount = 1;
             wr[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
             wr[i].pImageInfo = &ii[i];
         }
-        vkUpdateDescriptorSets(vk->device, 3, wr, 0, nullptr);
+        vkUpdateDescriptorSets(vk->device, 4, wr, 0, nullptr);
     }
     // Reservorios: el hueco i escribe en reservoirs[i] y lee los del otro hueco, que es el
     // fotograma anterior (los huecos se alternan).
@@ -378,7 +382,7 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
                         uint32_t(slotIndex * 4 + 1));
 
     // 5) Imágenes de salida en layout GENERAL (escritura desde el shader).
-    for (const Image* img : {&colorImg, &depthImg, &motionImg})
+    for (const Image* img : {&colorImg, &depthImg, &motionImg, &glowImg})
         VkContext::imageBarrier(cmd, img->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
                                 VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                                 VK_ACCESS_SHADER_WRITE_BIT);

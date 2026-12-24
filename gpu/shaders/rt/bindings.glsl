@@ -7,6 +7,8 @@ layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D outColor;
 layout(set = 0, binding = 2, r32f) uniform writeonly image2D outDepth;
 layout(set = 0, binding = 3, rg16f) uniform writeonly image2D outMotion;
 
+layout(set = 0, binding = 24, rgba16f) uniform writeonly image2D outGlow; // la luz que pasa del blanco (bloom.comp)
+
 // Datos de cada instancia (el índice es el "custom index" de la instancia en el TLAS).
 struct Obj {
     vec4 albedoRefl;  // rgb + reflectividad

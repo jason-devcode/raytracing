@@ -1,0 +1,66 @@
+#version 460
+// El resplandor de las luces. Una bombilla es cientos de veces más brillante que lo que la rodea, y la
+// pantalla sólo llega a "blanco": lo que hace que se vea encendida es la luz que se derrama alrededor,
+// dispersada en la lente o en el propio ojo. El raytracer deja en una imagen aparte la luz que pasa del
+// blanco (binding 24 de raytrace.comp) y aquí se extiende:
+//   0  reducir a la mitad y mezclar con el fotograma anterior (una luz lejana cae un fotograma en un
+//      píxel y otro en otro: sin memoria, el halo parpadearía)
+//   1  reducir a la mitad, varias veces: cada nivel es un halo el doble de ancho
+//   2  subir sumando los niveles, cada uno con algo menos de peso que el anterior: un núcleo intenso
+//      pegado a la luz que cae deprisa, y una cola larga muy tenue, que es como la dispersa una lente
+//   3  sumarlo a la imagen final, deshaciendo antes la curva de color para sumar luz y no colores
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, rgba16f) uniform image2D dst;
+layout(set = 0, binding = 1) uniform sampler2D a;
+layout(set = 0, binding = 2) uniform sampler2D b;
+layout(set = 0, binding = 3) uniform sampler2D c;
+layout(push_constant) uniform Params {
+    int mode, reset;
+} P;
+
+vec3 down(sampler2D s, vec2 uv) { // 4 lecturas entre texels: 4x4 con pesos de tienda
+    vec2 h = 1.0 / vec2(textureSize(s, 0));
+    return 0.25 * (textureLod(s, uv + vec2(h.x, h.y), 0.0).rgb + textureLod(s, uv + vec2(-h.x, h.y), 0.0).rgb +
+                   textureLod(s, uv + vec2(h.x, -h.y), 0.0).rgb + textureLod(s, uv - h, 0.0).rgb);
+}
+vec3 up(sampler2D s, vec2 uv) { // tienda de 3x3
+    vec2 h = 1.0 / vec2(textureSize(s, 0));
+    vec3 sum = vec3(0.0);
+    for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x) sum += textureLod(s, uv + vec2(x, y) * h, 0.0).rgb * float((2 - abs(x)) * (2 - abs(y)));
+    return sum / 16.0;
+}
+
+vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), greaterThan(c, vec3(0.04045))); }
+vec3 toSRGB(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, greaterThan(c, vec3(0.0031308))); }
+// La curva de rt/post.glsl y su inversa.
+vec3 filmic(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+vec3 unfilmic(vec3 y) {
+    vec3 qa = 2.51 - 2.43 * y, qb = 0.03 - 0.59 * y;
+    return (-qb + sqrt(max(qb * qb + 0.56 * qa * y, 0.0))) / (2.0 * qa);
+}
+
+const float kStrength = 0.050, kSpread = 0.72;
+
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy), size = imageSize(dst);
+    if (any(greaterThanEqual(px, size))) return;
+    vec2 uv = (vec2(px) + 0.5) / vec2(size);
+    vec3 r = vec3(0.0);
+    if (P.mode == 0) {
+        r = down(a, uv);
+        vec2 before = uv + textureLod(c, uv, 0.0).xy / vec2(textureSize(c, 0));
+        if (P.reset == 0 && all(greaterThan(before, vec2(0.0))) && all(lessThan(before, vec2(1.0))))
+            r = mix(textureLod(b, before, 0.0).rgb, r, 0.25);
+    } else if (P.mode == 1) {
+        r = down(a, uv);
+    } else if (P.mode == 2) {
+        r = imageLoad(dst, px).rgb + kSpread * up(a, uv);
+    } else {
+        vec3 scene = textureLod(a, uv, 0.0).rgb;
+        vec3 glow = kStrength * (up(c, uv) + kSpread * up(b, uv));
+        if (max(glow.r, max(glow.g, glow.b)) < 2e-4) r = scene;
+        else r = toSRGB(filmic(unfilmic(toLinear(clamp(scene, 0.0, 1.0))) + glow));
+    }
+    imageStore(dst, px, vec4(r, 1.0));
+}

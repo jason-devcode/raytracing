@@ -289,6 +289,7 @@ gpu/src/instance_builder.*  instancias del TLAS + datos de cada objeto para el s
 gpu/src/mesh_library.*      mallas, BLAS, materiales y texturas en la GPU
 gpu/src/sky_baker.*         el cielo con nubes volumétricas, horneado poco a poco
 gpu/src/ocean_waves.*       el oleaje fino del mar (FFT)
+gpu/src/bloom.*             el resplandor de las luces
 gpu/src/light_grid.*        qué luces puntuales llegan a cada zona del suelo
 gpu/src/gpu_types.h         estructuras que comparten la CPU y el shader (byte a byte)
 gpu/src/compute_pipeline.*  cargar un .spv y crear su pipeline de cómputo
@@ -303,6 +304,7 @@ gpu/shaders/cloud_noise.comp  ruido 3D del que salen sus formas
 gpu/shaders/cloud_map.comp    dónde hay nubes y cuánto crecen
 gpu/shaders/sea_sky.comp      el reflejo medio del cielo en el mar lejano
 gpu/shaders/ocean_waves.comp  el oleaje fino, por FFT
+gpu/shaders/bloom.comp        el resplandor de las luces
 gpu/shaders/common.glsl, textures.glsl   mar, tablero y texturas (traducidos de la versión CPU)
 ```
 
@@ -827,6 +829,24 @@ parpadeen a lo lejos), con un coche encima girando como en un escaparate.
 
 Con las 7 luces el trazado de rayos pasa de ~0.5 a ~4 ms a 960×540 (un rayo de sombra por
 luz y por rebote), y ahí DLSS empieza a tener más sentido que en la escena de día.
+
+### Luces que brillan de verdad
+
+Una bombilla es cientos de veces más brillante que lo que ilumina, y la pantalla sólo llega a
+"blanco": pintada de blanco parece una pelota. Lo que la hace verse encendida es la luz que se
+derrama alrededor, dispersada en la lente o en el ojo (`gpu/shaders/bloom.comp`):
+
+- El raytracer da a las bombillas una intensidad alta y guarda aparte la luz que pasa del blanco (las
+  luces, el sol, la luna en el agua), antes de la curva de color. Una pared blanca al sol no cuenta.
+- Esa luz se reduce a la mitad seis veces y se vuelve a sumar de menor a mayor, cada nivel con algo
+  menos de peso: un núcleo intenso pegado a la luz y una cola larga y tenue.
+- Se mezcla con el fotograma anterior para que las luces pequeñas y lejanas no parpadeen, y se suma a
+  la imagen final como luz (deshaciendo antes la curva), a la resolución de salida.
+- Se probó una estrella de difracción y se quitó: parecía un filtro de cámara.
+
+Las farolas tienen dos brazos con una tira de LED cada uno. Coste: 0,2–0,3 ms.
+
+![luces](capturas/gpu_luces.png)
 
 ## El coche: modelos con materiales y texturas
 

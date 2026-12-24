@@ -83,6 +83,8 @@ bool App::init(int argc, char** argv) {
     }
     if (!taa.init(vk, err)) return fail();
     taa.setInputs(renderer.color(), renderer.motion());
+    if (!bloom.init(vk, err)) return fail();
+    bloom.setInputs(renderer.glow(), renderer.motion());
     if (!overlay.init(vk, err)) return fail();
     return true;
 }
@@ -98,6 +100,7 @@ void App::reconfigure() {
         renderer.resize(outW, outH);
     }
     taa.setInputs(renderer.color(), renderer.motion());
+    bloom.setInputs(renderer.glow(), renderer.motion());
 }
 
 void App::handleKey(int k, bool& reset) {
@@ -209,6 +212,7 @@ bool App::renderFrame(const FrameInput& in, bool reset) {
     } else if (cfg.aa == AaMode::NativeTaa) {
         out = &taa.record(cmd, reset);
     }
+    out = &bloom.record(cmd, vk.slot(), *out, reset);
     renderer.markPostProcessDone(cmd);
     overlay.present(cmd, *out, vk.swapchainImage(idx), vk.swapchainExtent());
     vk.endFrame(idx);
@@ -297,6 +301,7 @@ int App::run() {
 
 void App::destroy() {
     overlay.destroy();
+    bloom.destroy();
     taa.destroy();
     renderer.destroy();
     dlss.destroy();

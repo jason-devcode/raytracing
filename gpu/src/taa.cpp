@@ -48,7 +48,7 @@ void TaaPass::setInputs(const Image& color, const Image& motion) {
         height = color.height;
         for (Image& h : history)
             h = vk->createImage(width, height, VK_FORMAT_R16G16B16A16_SFLOAT,
-                                VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+                                VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
         // Dejar el historial en GENERAL desde el principio.
         VkCommandBuffer cmd = vk->beginOneShot();
         for (Image& h : history)

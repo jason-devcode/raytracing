@@ -49,18 +49,25 @@ std::vector<PlatformBox> platformStructures() {
     return B;
 }
 
-// Las luces en el instante t: las 4 farolas son fijas (en los huecos que dejan las zonas
+// Las luces en el instante t: las 4 farolas (de dos brazos) son fijas (en los huecos que dejan las zonas
 // techadas); los farolillos de colores giran despacio alrededor de la plataforma y suben y
 // bajan con las olas; las lámparas de la pérgola y la caseta cuelgan de sus techos.
 //
 // Con lanterns > 0, además, ese número de farolillos pequeños de papel flotando en el mar
 // alrededor de la plataforma (un anillo de 12 a 30 de radio), cada uno con su color cálido:
 // la escena con muchas luces, donde ReSTIR sí compensa.
+constexpr int kPostLights = 8;    // las primeras luces: dos por farola
+constexpr float kLedOut = 0.40f;  // a qué distancia del poste está el centro de cada tira
+constexpr float kArmTilt = 0.14f; // cuánto suben los brazos hacia fuera
+
 std::vector<PointLight> platformLights(float t, const Ocean& oc, int lanterns) {
     std::vector<PointLight> L;
     const float lampY = kPlatformTop + 2.2f + 0.12f;
     const Vec3 posts[4] = {Vec3(-7.3f, 0, 0.5f), Vec3(7.3f, 0, 0.5f), Vec3(-7.2f, 0, 7.2f), Vec3(7.2f, 0, 7.2f)};
-    for (const Vec3& p : posts) L.push_back({Vec3(p.x, lampY, p.z), 0.14f, Vec3(1.0f, 0.72f, 0.42f) * 9.0f, 18.0f});
+    // Cada farola, dos luces: las tiras de LED de sus dos brazos.
+    for (const Vec3& p : posts)
+        for (float side : {1.0f, -1.0f})
+            L.push_back({Vec3(p.x + side * kLedOut, lampY + 0.13f, p.z), 0.05f, Vec3(1.0f, 0.78f, 0.52f) * 4.8f, 18.0f});
     const Vec3 colors[3] = {Vec3(0.3f, 0.8f, 1.0f), Vec3(1.0f, 0.3f, 0.75f), Vec3(0.5f, 1.0f, 0.4f)};
     for (int i = 0; i < 3; ++i) {
         float a = float(i) * 2.0944f + 0.15f * t;
@@ -108,15 +115,30 @@ private:
             boxTransform(b.center, b.half, m);
             out.add(m, m, kKindBox, b.albedo, b.refl, 0, 1e6f, kMatPlain, nullptr);
         }
-        // Farolas (poste metálico + bombilla) y farolillos (sólo bombilla).
+        // Farolas y farolillos (sólo bombilla).
         lights = platformLights(in.scene.ocean.time, in.scene.ocean, in.lanterns);
         const std::vector<PointLight> prevLights = platformLights(in.prevScene.ocean.time, in.prevScene.ocean, in.lanterns);
         for (size_t i = 0; i < lights.size(); ++i) {
             const PointLight &L = lights[i], &P = prevLights[i];
-            if (i < 4) {
-                float h = 0.5f * (L.pos.y - L.bulbRadius - kPlatformTop);
-                boxTransform(Vec3(L.pos.x, kPlatformTop + h, L.pos.z), Vec3(0.05f, h, 0.05f), m);
-                out.add(m, m, kKindBox, Vec3(0.06f, 0.06f, 0.07f), 0.45f, 0, 1e6f, kMatPlain, nullptr);
+            if (i < size_t(kPostLights)) {
+                // Farola moderna: poste negro fino y dos brazos que suben un poco, cada uno con una tira
+                // de LED por debajo (un elipsoide muy plano).
+                const bool right = i % 2 == 0;
+                const float postX = L.pos.x - (right ? kLedOut : -kLedOut), armY = L.pos.y + 0.03f;
+                const Vec3 black(0.018f, 0.018f, 0.020f);
+                if (right) {
+                    const float h = 0.5f * (armY - 0.02f - kPlatformTop);
+                    boxTransform(Vec3(postX, kPlatformTop + h, L.pos.z), Vec3(0.032f, h, 0.032f), m);
+                    out.add(m, m, kKindBox, black, 0.06f, 0, 1e6f, kMatPlain, nullptr);
+                }
+                const float yaw = right ? 1.5707963f : -1.5707963f;
+                rotatedBox(Vec3(postX + (right ? 0.31f : -0.31f), armY, L.pos.z), Vec3(0.045f, 0.011f, 0.31f), yaw, -kArmTilt, m);
+                out.add(m, m, kKindBox, black, 0.06f, 0, 1e6f, kMatPlain, nullptr);
+                rotatedBox(Vec3(L.pos.x, armY + 0.013f - 0.016f, L.pos.z), Vec3(0.034f, 0.009f, 0.17f), yaw, -kArmTilt, m);
+                const Vec3 c = L.color * (1.0f / std::max(L.color.x, std::max(L.color.y, L.color.z)));
+                if (in.night) out.add(m, m, kKindBulb, c * 1.1f, 0, 0, 0.1f, kMatPlain, nullptr);
+                else out.add(m, m, kKindSphere, Vec3(0.75f, 0.74f, 0.70f), 0.04f, 0, 0.1f, kMatPlain, nullptr);
+                continue;
             }
             Sphere b{L.pos, L.bulbRadius, Vec3(0, 0, 0), 0}, pb{P.pos, P.bulbRadius, Vec3(0, 0, 0), 0};
             sphereTransform(b, m);
