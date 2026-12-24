@@ -1,7 +1,12 @@
 #include "compute_pipeline.h"
 #include "vk_context.h"
 
+#include <cstdlib>
+#include <filesystem>
 #include <fstream>
+#include <functional>
+#include <iterator>
+#include <string_view>
 #include <vector>
 
 #ifndef RT_SHADER_DIR
@@ -40,7 +45,38 @@ bool ComputePipeline::create(VkDevice device, const char* name, VkDescriptorSetL
     cpci.stage.module = module;
     cpci.stage.pName = "main";
     cpci.layout = layout;
-    VK_CHECK(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &cpci, nullptr, &pipeline));
+    // Lo compilado se guarda en ~/.cache/raytracer-dlss, para no repetirlo en cada arranque: el de la ciudad tarda medio minuto. El
+    // controlador comprueba que sea de esta tarjeta y de esta versión; si no lo es, compila de nuevo. El nombre lleva el resumen del
+    // código: al cambiar el shader cambia el archivo.
+    const char* home = std::getenv("HOME");
+    const std::string folder = std::string(home ? home : ".") + "/.cache/raytracer-dlss";
+    const size_t digest = std::hash<std::string_view>{}({reinterpret_cast<const char*>(code.data()), code.size() * 4});
+    const std::string file = folder + "/" + name + "_" + std::to_string(digest) + ".pipeline";
+    std::vector<char> saved;
+    if (std::ifstream in(file, std::ios::binary); in) saved.assign(std::istreambuf_iterator<char>(in), {});
+    VkPipelineCacheCreateInfo pcci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+    pcci.initialDataSize = saved.size();
+    pcci.pInitialData = saved.data();
+    VkPipelineCache cache = VK_NULL_HANDLE;
+    VK_CHECK(vkCreatePipelineCache(device, &pcci, nullptr, &cache));
+    VK_CHECK(vkCreateComputePipelines(device, cache, 1, &cpci, nullptr, &pipeline));
+    size_t bytes = 0;
+    if (vkGetPipelineCacheData(device, cache, &bytes, nullptr) == VK_SUCCESS && bytes != saved.size()) {
+        std::vector<char> data(bytes);
+        std::error_code ec;
+        std::filesystem::create_directories(folder, ec);
+        // Los de versiones anteriores de este shader ya no sirven.
+        for (const auto& e : std::filesystem::directory_iterator(folder, ec))
+            if (e.path().extension() == ".pipeline" && e.path().filename().string().rfind(std::string(name) + "_" , 0) == 0 && e.path().string() != file &&
+                e.path().filename().string().find_first_not_of("0123456789", std::string(name).size() + 1) == e.path().filename().string().rfind('.')) std::filesystem::remove(e.path(), ec);
+        if (vkGetPipelineCacheData(device, cache, &bytes, data.data()) == VK_SUCCESS) {
+            std::ofstream out(file + ".tmp", std::ios::binary); // a medias, no
+            out.write(data.data(), std::streamsize(bytes));
+            out.close();
+            std::filesystem::rename(file + ".tmp", file, ec);
+        }
+    }
+    vkDestroyPipelineCache(device, cache, nullptr);
     vkDestroyShaderModule(device, module, nullptr);
     return true;
 }

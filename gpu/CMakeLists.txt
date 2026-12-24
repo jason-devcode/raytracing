@@ -24,6 +24,7 @@ function(compile_shader name comment)
 endfunction()
 compile_shader(raytrace "de rayos")
 compile_shader(raytrace_interior "de rayos (interiores)" raytrace -DRT_INTERIOR)
+compile_shader(raytrace_city "de rayos (la ciudad)" raytrace -DRT_INTERIOR -DRT_CITY)
 compile_shader(taa "de TAA")
 compile_shader(overlay "del panel")
 compile_shader(clouds "de las nubes")
@@ -56,6 +57,13 @@ add_executable(raytracer_gpu
   src/scenario_pavilion.cpp
   src/grass_field.cpp
   src/foliage.cpp
+  src/mesh_builder.cpp
+  src/city_moulds.cpp
+  src/city_layout.cpp
+  src/city_stream.cpp
+  src/city_traffic.cpp
+  src/city_lights.cpp
+  src/scenario_city.cpp
   src/mesh_library.cpp
   src/sky_baker.cpp
   src/atmosphere.cpp

@@ -211,6 +211,19 @@ void Mesh::setTriangles(std::vector<Vec3> positions, std::vector<uint32_t> indic
     build();
 }
 
+void Mesh::setParts(std::vector<Vec3> positions, std::vector<uint32_t> indices, std::vector<Vec3> cornerNormal,
+                    std::vector<float> cornerUV, std::vector<int> triangleMaterial, std::vector<Material> materials) {
+    pos = std::move(positions);
+    idx = std::move(indices);
+    cnrm = std::move(cornerNormal);
+    cuv = std::move(cornerUV);
+    tmat = std::move(triangleMaterial);
+    mats = std::move(materials);
+    ctan.assign(idx.size() * 4, 0.0f);
+    computeMissingTangents();
+    build();
+}
+
 void Mesh::computeMissingTangents() {
     for (size_t t = 0; t < idx.size() / 3; ++t) {
         const Vec3 &p0 = pos[idx[3 * t]], &p1 = pos[idx[3 * t + 1]], &p2 = pos[idx[3 * t + 2]];

@@ -22,3 +22,15 @@ vec3 blenderFilmic(vec3 x) {
     }
     return clamp(r * min(x * 4096.0, 1.0), 0.0, 1.0);
 }
+
+// AgX (Troy Sobotka, 2022; ajuste de Benjamin Wrensch), la que trae Blender ahora. Al subir la luz, un color no se queda chillón:
+// se va aclarando hacia el blanco, como en una foto. Con la ACES una calle a pleno sol parecía un dibujo.
+vec3 agx(vec3 x) {
+    const mat3 kIn = mat3(0.842479062253094, 0.0423282422610123, 0.0423756549057051, 0.0784335999999992, 0.878468636469772, 0.0784336, 0.0792237451477643, 0.0791661274605434, 0.879142973793104);
+    const mat3 kOut = mat3(1.19687900512017, -0.0528968517574562, -0.0529716355144438, -0.0980208811401368, 1.15190312990417, -0.0980434501171241, -0.0990297440797205, -0.0989611768448433, 1.15107367264116);
+    vec3 v = clamp((log2(max(kIn * max(x, 0.0), 1e-10)) + 12.47393) / (4.026069 + 12.47393), 0.0, 1.0), v2 = v * v, v4 = v2 * v2;
+    v = 15.5 * v4 * v2 - 40.14 * v4 * v + 31.96 * v4 - 6.868 * v2 * v + 0.4298 * v2 + 0.1191 * v - 0.00232;
+    v = pow(max(v, 0.0), vec3(1.16)); // un punto más de contraste que la neutra
+    float l = dot(v, vec3(0.2126, 0.7152, 0.0722));
+    return clamp(kOut * (l + (v - l) * 1.14), 0.0, 1.0); // (ya sale en sRGB)
+}

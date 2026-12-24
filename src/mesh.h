@@ -43,6 +43,10 @@ public:
         std::vector<uint8_t> roughTextureData;    // PNG: G = rugosidad, B = metal (multiplican)
         std::vector<uint8_t> emissiveTextureData; // PNG: multiplica a emission
         bool decal = false;                       // calcomanía: tinta sobre otra superficie
+        // Superficies que el shader termina de dibujar él (sólo la ciudad, ver rt/city.glsl): suelos, ventanas
+        // con habitación detrás, neones... param es un ajuste según cuál sea.
+        int kind = 0;
+        float param = 0.0f;
         bool leaf = false;                        // una hoja: la luz la atraviesa
         bool backdrop = false;                    // el paisaje de una ventana: se ve, pero no ilumina
         bool alphaTest = false;                   // recortado por el alfa de la textura de color
@@ -51,6 +55,8 @@ public:
     // Sólo para la GPU: no construir el BVH de la CPU (en una escena de millones de triángulos es lo que
     // más tarda). Ponerlo antes de cargar.
     bool gpuOnly = false;
+    // Tratar todos los materiales como físicos (metal y rugosidad de verdad), sin la marca rt_pbr.
+    bool allPbr = false;
 
     // Carga un .obj (o un .gltf/.glb, según la extensión; ver loadGltf).
     // Del .obj: vértices "v", coordenadas de textura "vt", normales "vn", caras "f" de 3 o más
@@ -73,6 +79,14 @@ public:
     // conocido por carril y sale actualizado. Devuelve qué carriles han chocado con la malla.
     simd::vmask intersectPacket(const simd::vfloat o[3], const simd::vfloat d[3], simd::vmask active, bool anyHit,
                                 simd::vfloat& tBest, simd::vint& tri, simd::vfloat& u, simd::vfloat& v) const;
+
+    // Malla ya montada (mesh_builder.h): normales y UV por esquina, y material de cada triángulo.
+    void setParts(std::vector<Vec3> positions, std::vector<uint32_t> indices, std::vector<Vec3> cornerNormal,
+                  std::vector<float> cornerUV, std::vector<int> triangleMaterial, std::vector<Material> materials);
+    // De qué nodo del glTF viene cada triángulo (sólo con gpuOnly: si no, el BVH los reordena).
+    const std::vector<int>& triangleNodes() const { return tnode; }
+    const std::vector<std::string>& nodeNames() const { return nodeName; }
+    std::vector<Material>& editMaterials() { return mats; }
 
     // Normal suave (interpolada entre las de los 3 vértices) en espacio del objeto.
     Vec3 normalAt(int tri, float u, float v) const;
@@ -123,6 +137,8 @@ private:
     std::vector<float> cuv;      // (u, v) por esquina
     std::vector<float> ctan;     // tangente (x, y, z, w) por esquina
     std::vector<int> tmat;       // material por triángulo
+    std::vector<int> tnode;
+    std::vector<std::string> nodeName;
     std::vector<Material> mats;
     std::vector<Node> nodes;
     // Triángulos precalculados para Möller-Trumbore, en SoA: vértice 0 y dos aristas.

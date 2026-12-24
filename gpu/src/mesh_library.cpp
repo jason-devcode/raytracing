@@ -110,7 +110,7 @@ static uint32_t packDirection(const Vec3& d, bool negative) {
     return a | (negative ? 0x10000u : 0u) | (b << 17);
 }
 
-int MeshLibrary::add(const Mesh& mesh, std::string& error) {
+int MeshLibrary::add(const Mesh& mesh, std::string& error, const Mesh* shared, int sharedMesh) {
     vkDeviceWaitIdle(vk->device);
     MeshGPU g;
     marks.push_back({allTriMat.size(), allMaterials.size() / kMaterialFloats, textures.size()});
@@ -118,7 +118,7 @@ int MeshLibrary::add(const Mesh& mesh, std::string& error) {
     const auto& P = mesh.positions();
     // Reordenar los triángulos: primero los opacos, luego los recortados por alfa y al final los
     // de cristal, con todos sus datos por esquina y por triángulo.
-    const auto& mats = mesh.materials();
+    const auto& mats = shared ? shared->materials() : mesh.materials();
     auto part = [&](int m) {
         if (m < 0) return 0;
         const Mesh::Material& mt = mats[size_t(m)];
@@ -175,7 +175,7 @@ int MeshLibrary::add(const Mesh& mesh, std::string& error) {
     g.firstGlassTriangle = g.firstCutoutTriangle + partCount[1];
 
     // Materiales: sus texturas pasan a ser números en el array de texturas.
-    const int firstMat = int(allMaterials.size() / kMaterialFloats);
+    const int firstMat = shared ? firstMaterial(sharedMesh) : int(allMaterials.size() / kMaterialFloats);
     for (const Mesh::Material& m : mesh.materials()) {
         int color = -1;
         if (!m.textureData.empty()) {
@@ -198,8 +198,8 @@ int MeshLibrary::add(const Mesh& mesh, std::string& error) {
         const float mat[kMaterialFloats] = {m.kd.x, m.kd.y, m.kd.z, float(color),
                                             m.reflectivity, float(normalMap), m.normalScale, m.clearcoat ? 1.0f : 0.0f,
                                             m.emission.x, m.emission.y, m.emission.z, m.transmission > 0 ? 1.0f : 0.0f,
-                                            bu[0], bu[1], bu[2], 0,
-                                            bu[3], bu[4], bu[5], 0,
+                                            bu[0], bu[1], bu[2], float(m.kind),
+                                            bu[3], bu[4], bu[5], m.param,
                                             nu[0], nu[1], nu[2], 0,
                                             nu[3], nu[4], nu[5], 0,
                                             m.roughness, m.metallic, float(rough), float(emissive),

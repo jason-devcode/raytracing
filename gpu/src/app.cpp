@@ -24,6 +24,7 @@ bool Settings::parse(int argc, char** argv) {
     centerModel = RT_ASSETS_DIR "/carconcept/CarConcept.glb";
     interiorScene = RT_ASSETS_DIR "/garaje/garaje.glb";
     pavilionModel = RT_ASSETS_DIR "/pabellon/pabellon.glb";
+    cityFolder = RT_ASSETS_DIR "/ciudad";
     studyScene = RT_ASSETS_DIR "/estudio/estudio.glb";
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -34,7 +35,7 @@ bool Settings::parse(int argc, char** argv) {
         else if (arg == "--sin-gi") gi = false;
         else if (arg == "--escenario" && i + 1 < argc) {
             const std::string name = argv[++i];
-            scenario = name == "valle" ? 1 : name == "garaje" || name == "interior" ? 2 : name == "pabellon" ? 3 : name == "estudio" ? 4 : 0;
+            scenario = name == "valle" ? 1 : name == "garaje" || name == "interior" ? 2 : name == "pabellon" ? 3 : name == "estudio" ? 4 : name == "ciudad" ? 5 : 0;
         } else if (arg == "--interior" && i + 1 < argc) {
             interiorScene = argv[++i];
             scenario = 2;
@@ -186,7 +187,7 @@ void App::handleKey(int k, bool& reset) {
 // Suelta el escenario grande que hubiera (al entrar en otro que también lo es).
 void App::releaseScenes() {
     renderer.releaseScenes();
-    interiorLoaded[0] = interiorLoaded[1] = pavilionLoaded = false;
+    interiorLoaded[0] = interiorLoaded[1] = pavilionLoaded = cityLoaded = false;
 }
 
 // La carga de un escenario grande: leer el archivo y descomprimir sus texturas va en otro hilo, y mientras
@@ -307,7 +308,59 @@ bool App::loadPavilion() {
     return pavilionLoaded;
 }
 
+// La ciudad no se lee de un archivo: sus moldes se modelan al entrar (y las piezas escaneadas, de su carpeta).
+bool App::loadCity() {
+    if (!cityLoaded) {
+        releaseScenes();
+        const auto t0 = std::chrono::steady_clock::now();
+        std::string err;
+        CityCatalog catalog;
+        CityMeshes parts;
+        std::atomic<int> made{0}, done{0}, total{0};
+        std::atomic<bool> finished{false}, compiled{false};
+        bool ok = false, shader = false;
+        std::string shaderErr;
+        std::thread compiler([&] {
+            shader = renderer.prepareCity(shaderErr);
+            compiled = true;
+        });
+        std::thread worker([&] {
+            ok = buildCityMoulds(cfg.cityFolder, cfg.centerModel, catalog, parts, made, err);
+            if (ok) {
+                std::vector<const Mesh*> all{&parts.materials};
+                for (size_t i = 0; i < parts.meshes.size(); ++i)
+                    if (parts.own[i]) all.push_back(&parts.meshes[i]);
+                renderer.meshes().decodeTextures(all, done, total);
+            }
+            finished = true;
+        });
+        while (!finished)
+            loadingFrame("La ciudad", total ? 0.35f + 0.4f * float(done) / float(total) : 0.35f * std::min(1.0f, float(made) / 125.0f), total ? "Preparando texturas" : "Modelando edificios");
+        worker.join();
+        while (!compiled) loadingFrame("La ciudad", 0.76f, "Compilando el sombreado (sólo la primera vez)");
+        compiler.join();
+        err += shaderErr;
+        ok = ok && shader;
+        std::printf("La ciudad: preparada en %.1f s\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+        size_t triangles = 0;
+        for (const Mesh& m : parts.meshes) triangles += m.triangleCount();
+        if (ok && renderer.fits(triangles, err)) {
+            loadingFrame("La ciudad", 0.78f, "Subiendo a la tarjeta");
+            const size_t n = parts.meshes.size();
+            cityLoaded = renderer.setCity(std::move(catalog), parts, err);
+            std::printf("La ciudad: %zu moldes (%zu triángulos) en %.1f s\n", n, triangles, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+        }
+        if (!err.empty()) std::fprintf(stderr, "Aviso: %s\n", err.c_str());
+        cityLights.sunDir = normalize(Vec3(0.55f, 0.62f, 0.42f));
+        cityLights.sun = Vec3(8.0f, 7.3f, 6.3f);
+        cityLights.sunRadius = 0.0047f;
+    }
+    if (cityLoaded) renderer.useInteriorLights(cityLights);
+    return cityLoaded;
+}
+
 void App::enterScenario(int n) {
+    if (n == 5 && !loadCity()) n = 0;
     if (n == 2 && !loadInterior(0)) n = 0;
     if (n == 4 && !loadInterior(1)) n = 0;
     if (n == 3 && !loadPavilion()) n = 0;
@@ -325,6 +378,16 @@ void App::enterScenario(int n) {
             fly.pos = L.camPos;
             fly.lookToward(L.camDir);
             fly.fov = L.camFov;
+        }
+    } else if (n == 5) { // en el paseo marítimo, con los hoteles a un lado y las palmeras al otro
+        fly.pos = Vec3(8.2f, 1.75f, 46.0f);
+        fly.yaw = -1.75f;
+        fly.pitch = 0.05f;
+        fly.minY = 0.4f;
+        fly.maxY = 600.0f;
+        if (static bool first = true; first) { // de fábrica, por la mañana: el sol sale por el mar y da en las fachadas
+            first = false;
+            if (cfg.look.hour == Look{}.hour) cfg.look.hour = 10.4f;
         }
     } else if (n == 3) {
         // Desde la carretera, con el camino y la entrada a la izquierda y la terraza a la derecha.
@@ -355,7 +418,7 @@ float App::outdoorExposure(const Look& l) {
 }
 
 bool App::scenarioAvailable(int n) const {
-    const std::string* model[kScenarioCount] = {nullptr, nullptr, &cfg.interiorScene, &cfg.pavilionModel, &cfg.studyScene};
+    const std::string* model[kScenarioCount] = {nullptr, nullptr, &cfg.interiorScene, &cfg.pavilionModel, &cfg.studyScene, &cfg.cityFolder};
     return !model[n] || std::filesystem::exists(*model[n]);
 }
 
@@ -372,7 +435,12 @@ bool App::renderFrame(const FrameInput& in, bool reset) {
     } else if (cfg.aa == AaMode::NativeTaa) {
         out = &taa.record(cmd, reset);
     }
-    out = &bloom.record(cmd, vk.slot(), *out, in.scenario == 2 || in.scenario == 4, in.look);
+    Look finish = in.look;
+    if (in.scenario == 5 && finish.curve == 0) {
+        finish.curve = 3;
+        finish.exposure += in.night ? 0.35f : 0.95f; // la AgX sale más oscura que la ACES
+    }
+    out = &bloom.record(cmd, vk.slot(), *out, in.scenario == 2 || in.scenario == 4 || in.scenario == 5, finish);
     renderer.markPostProcessDone(cmd);
     overlay.present(cmd, *out, vk.swapchainImage(idx), vk.swapchainExtent(),
                     [this](VkCommandBuffer c, const Image& target) {
@@ -463,11 +531,11 @@ int App::run() {
         }
         in.look = cfg.look;
         // Al salir al jardín, como el ojo: en un segundo se acostumbra a una luz mucho más fuerte.
-        const bool outside = cfg.scenario == 4 && !interiorLights[1].inside(fly.pos);
+        const bool outside = cfg.scenario == 5 || (cfg.scenario == 4 && !interiorLights[1].inside(fly.pos));
         const float target = outside ? outdoorExposure(cfg.look) : 0.0f;
         adapted += (target - adapted) * (reset ? 1.0f : 1.0f - std::exp(-2.5f * std::min(dt, 0.1f)));
         outsideNow += ((outside ? 1.0f : 0.0f) - outsideNow) * (reset ? 1.0f : 1.0f - std::exp(-2.5f * std::min(dt, 0.1f)));
-        in.look.inRoom = cfg.scenario == 4 ? 1.0f - outsideNow : 1.0f;
+        in.look.inRoom = cfg.scenario >= 4 ? 1.0f - outsideNow : 1.0f;
         in.look.exposure += adapted;
         in.frameIndex = frame++;
 

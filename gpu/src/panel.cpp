@@ -12,7 +12,7 @@
 #include <filesystem>
 
 namespace {
-const char* kScenarioNames[kScenarioCount] = {"El mar", "El valle", "El garaje", "El pabellón", "El estudio"};
+const char* kScenarioNames[kScenarioCount] = {"El mar", "El valle", "El garaje", "El pabellón", "El estudio", "La ciudad"};
 
 // Un deslizador que vuelve a su valor de fábrica con doble clic.
 bool slider(const char* label, float* v, float lo, float hi, float base, const char* format = "%.2f") {
@@ -53,7 +53,7 @@ void App::buildPanel(bool& reset) {
             }
             ImGui::EndCombo();
         }
-        ImGui::BeginDisabled(s.scenario == 2 || s.scenario == 4 || s.look.clock);
+        ImGui::BeginDisabled(s.scenario == 2 || s.scenario >= 4 || s.look.clock);
         reset |= ImGui::Checkbox("Noche", &s.night);
         ImGui::EndDisabled();
         ImGui::SameLine();
@@ -64,9 +64,46 @@ void App::buildPanel(bool& reset) {
             reset |= ImGui::Checkbox("Farolillos", &s.lanternsOn);
             if (s.lanternsOn) ImGui::SliderInt("Cuántos", &s.lanternCount, 0, 1000);
         }
-        slider("Velocidad", &fly.speed, 0.5f, 20.0f, 6.0f, "%.1f m/s");
+        slider("Velocidad", &fly.speed, 0.5f, s.scenario == 5 ? 80.0f : 20.0f, 6.0f, "%.1f m/s");
         slider("Zoom", &fly.fov, 8.0f, 90.0f, 50.0f, "%.0f grados");
         if (ImGui::Button("Volver al punto de partida")) pendingScenario = s.scenario;
+    }
+
+    if (s.scenario == 5 && ImGui::CollapsingHeader("Ciudad", ImGuiTreeNodeFlags_DefaultOpen)) {
+        CityLook& c = s.look.city;
+        const CityLook made;
+        // Lo que obliga a generarla de nuevo se aplica al soltar, no a cada paso del deslizador.
+        static CityLook draft;
+        static bool editing = false;
+        if (!editing) draft = c;
+        bool done = false, active = false;
+        const auto part = [&](bool) {
+            active |= ImGui::IsItemActive();
+            done |= ImGui::IsItemDeactivatedAfterEdit();
+        };
+        part(ImGui::InputInt("Semilla", &draft.seed));
+        ImGui::SetItemTooltip("Cada número es otra ciudad: calles, edificios y todo lo que hay en ellas");
+        if (ImGui::Button("Otra ciudad")) {
+            draft.seed = int(hashU(uint32_t(draft.seed) + 1u) % 100000u);
+            done = true;
+        }
+        part(ImGui::SliderFloat("Vegetación", &draft.vegetation, 0.0f, 2.5f, "x %.2f"));
+        part(ImGui::SliderFloat("Mobiliario", &draft.furniture, 0.0f, 2.5f, "x %.2f"));
+        part(ImGui::SliderFloat("Aparcados", &draft.parked, 0.0f, 1.0f, "%.2f"));
+        part(ImGui::SliderFloat("Altura del centro", &draft.height, 0.0f, 2.0f, "x %.2f"));
+        if (done) {
+            const CityLook live = c;
+            c = draft;
+            c.reach = live.reach;
+            c.traffic = live.traffic;
+            c.wet = live.wet;
+            reset = true;
+        }
+        editing = active;
+        slider("Tráfico", &c.traffic, 0.0f, 3.0f, made.traffic, "x %.2f");
+        slider("Suelo mojado", &c.wet, 0.0f, 1.0f, made.wet);
+        slider("Alcance", &c.reach, 400.0f, 3000.0f, made.reach, "%.0f m");
+        ImGui::Text("%zu objetos en escena", renderer.lastInstanceCount());
     }
 
     if (s.scenario != 2 && ImGui::CollapsingHeader("Hora del día", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -116,11 +153,13 @@ void App::buildPanel(bool& reset) {
         slider("Temperatura", &l.warmth, -1.0f, 1.0f, 0.0f, "%+.2f");
         slider("Resplandor", &l.glow, 0.0f, 4.0f, 1.0f, "x %.2f");
         slider("Viñeta", &l.vignette, 0.0f, 1.0f, 0.0f);
-        ImGui::Combo("Curva de color", &l.curve, "La del escenario\0ACES (cine)\0Filmic de Blender\0");
+        ImGui::Combo("Curva de color", &l.curve, "La del escenario\0ACES (cine)\0Filmic de Blender\0AgX (natural)\0");
         if (ImGui::Button("Luz e imagen de fábrica")) {
             const bool clock = l.clock;
             const float hour = l.hour;
+            const CityLook city = l.city;
             l = Look{};
+            l.city = city;
             l.clock = clock;
             l.hour = hour;
         }
@@ -161,7 +200,7 @@ void App::buildPanel(bool& reset) {
         if (material >= 0 && material < lib.materialCount()) {
             float* m = lib.materialData(material); // ver "struct Material" del shader
             bool changed = ImGui::ColorEdit3(m[3] >= 0 ? "Tinte" : "Color", m, ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR);
-            if (s.scenario == 2 || s.scenario == 4) {
+            if (s.scenario == 2 || s.scenario >= 4) {
                 changed |= ImGui::SliderFloat(m[30] >= 0 ? "Rugosidad (x textura)" : "Rugosidad", m + 28, 0.0f, m[30] >= 0 ? 2.0f : 1.0f);
                 changed |= ImGui::SliderFloat("Metal", m + 29, 0.0f, 1.0f);
                 changed |= ImGui::SliderFloat("Brillo", m + 34, 0.0f, 3.0f);

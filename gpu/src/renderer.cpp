@@ -1,4 +1,5 @@
 #include "renderer.h"
+#include "city_lights.h"
 #include "foliage.h"
 #include "light_grid.h"
 
@@ -119,7 +120,8 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
         lw.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         lw.pBufferInfo = &li;
         vkUpdateDescriptorSets(vk->device, 1, &lw, 0, nullptr);
-        s.lightGrid = vk->createBuffer(lightgrid::kBufferWords * 4,
+        s.lamps = vk->createBuffer(sizeof(EmitterGPU) * citylights::kMaxLamps, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
+        s.lightGrid = vk->createBuffer(std::max(lightgrid::kBufferWords, citylights::kBufferWords) * 4,
                                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
         VkDescriptorBufferInfo gi{s.lightGrid.buffer, 0, VK_WHOLE_SIZE};
         lw.dstBinding = 16;
@@ -181,6 +183,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
     scenarios[2] = makeInteriorScenario(false);
     scenarios[3] = makePavilionScenario();
     scenarios[4] = makeInteriorScenario(true);
+    scenarios[5] = makeCityScenario();
     return true;
 }
 
@@ -204,6 +207,7 @@ void GpuRenderer::releaseScenes() {
     if (!baseMeshes) baseMeshes = meshLib.count(); // la primera vez: todavía sólo están las de siempre
     meshLib.keepFirst(baseMeshes);
     mouldMesh.clear();
+    city = {};
     interiorMesh[0] = interiorMesh[1] = pavilionMesh = windowsMesh = tuftMesh = rockMesh = -1;
     for (int i = 0; i < 3; ++i) treeMesh[i] = bushMesh[i] = -1;
     for (Slot& s : slots) meshLib.writeDescriptors(s.set);
@@ -233,6 +237,27 @@ bool GpuRenderer::setInterior(int which, const Mesh& mesh, const std::vector<Mes
     interiorMesh[which] = meshLib.add(mesh, error); // espera a que la GPU esté libre
     finishBatch();
     return interiorMesh[which] >= 0;
+}
+
+bool GpuRenderer::prepareCity(std::string& error) {
+    return cityPipe.pipeline || cityPipe.create(vk->device, "raytrace_city", setLayout, 0, error);
+}
+
+bool GpuRenderer::setCity(CityCatalog catalog, CityMeshes& m, std::string& error) {
+    meshLib.beginBatch();
+    const int common = meshLib.add(m.materials, error);
+    bool ok = common >= 0;
+    for (size_t i = 0; i < catalog.moulds.size() && ok; ++i) {
+        catalog.moulds[i].mesh = m.own[i] ? meshLib.add(m.meshes[i], error) : meshLib.add(m.meshes[i], error, &m.materials, common);
+        ok = catalog.moulds[i].mesh >= 0;
+        m.meshes[i] = Mesh();
+    }
+    finishBatch();
+    if (ok) {
+        city = std::move(catalog);
+        cityRelief = meshLib.firstMaterial(common) + int(m.materials.materials().size()) - kCityReliefs;
+    }
+    return ok;
 }
 
 void GpuRenderer::writeEmitters(float k) {
@@ -438,6 +463,8 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     assets.room = room;
     assets.moulds.clear();
     for (int i : mouldMesh) assets.moulds.push_back(meshLib.get(i));
+    assets.city = city.moulds.empty() ? nullptr : &city;
+    assets.library = &meshLib;
     assets.pavilion = meshLib.get(pavilionMesh);
     assets.windows = meshLib.get(windowsMesh);
     assets.tuft = meshLib.get(tuftMesh);
@@ -458,7 +485,16 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
         put(lg[i].pos, lights[size_t(i)].pos, lights[size_t(i)].bulbRadius);
         put(lg[i].color, lights[size_t(i)].color * in.look.lamps, lights[size_t(i)].range);
     }
-    lightgrid::write(lights, lightCount, static_cast<uint32_t*>(s.lightGrid.mapped));
+    if (in.scenario == 5) s.lampCorner = citylights::write(lights, in.camera.pos, in.look.lamps, static_cast<EmitterGPU*>(s.lamps.mapped), static_cast<uint32_t*>(s.lightGrid.mapped));
+    else lightgrid::write(lights, lightCount, static_cast<uint32_t*>(s.lightGrid.mapped));
+    const VkDescriptorBufferInfo ei{in.scenario == 5 ? s.lamps.buffer : emitterBuf.buffer, 0, VK_WHOLE_SIZE};
+    VkWriteDescriptorSet ew{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    ew.dstSet = s.set;
+    ew.dstBinding = 12;
+    ew.descriptorCount = 1;
+    ew.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    ew.pBufferInfo = &ei;
+    vkUpdateDescriptorSets(vk->device, 1, &ew, 0, nullptr);
     cpuInstancesMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - c0).count();
 
     // 3) El cielo y los parámetros del fotograma.
@@ -492,7 +528,7 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     if (scenario.sky()) sky.bakeRows(cmd);
 
     // 6) Un hilo por píxel, en grupos de 8x8.
-    const ComputePipeline& rays = scenario.interior() ? interiorPipe : pipe;
+    const ComputePipeline& rays = in.scenario == 5 ? cityPipe : scenario.interior() ? interiorPipe : pipe;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, rays.pipeline);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, rays.layout, 0, 1, &s.set, 0, nullptr);
     vkCmdDispatch(cmd, (renderW + 7) / 8, (renderH + 7) / 8, 1);
@@ -600,7 +636,7 @@ void GpuRenderer::fillFrameUniform(VkCommandBuffer cmd, const FrameInput& in, Sl
         }
         vkUpdateDescriptorSets(vk->device, 5, w, 0, nullptr);
     }
-    if (in.scenario == 0 && in.scene.ocean.amp > 0.0f) ocean.update(cmd, in.scene.ocean.time);
+    if ((in.scenario == 0 || in.scenario == 5) && in.scene.ocean.amp > 0.0f) ocean.update(cmd, in.scene.ocean.time);
     // Sol algo cálido (la luz directa del sol es más amarilla que la del cielo, que es azul) y
     // luna tenue y fría.
     put(u.sunColor, night ? Vec3(0.10f, 0.12f, 0.20f) : sunLight, night ? 1.0f : 0.0f);
@@ -614,6 +650,10 @@ void GpuRenderer::fillFrameUniform(VkCommandBuffer cmd, const FrameInput& in, Sl
         if (room && room->hasRoom) {
             put(u.roomLo, room->roomLo, 0);
             put(u.roomHi, room->roomHi, scenario.sky() ? 1.0f : 0.0f);
+        }
+        if (in.scenario == 5) { // sin habitación: estos huecos llevan lo suyo
+            put(u.roomLo, s.lampCorner, 0);
+            put(u.roomHi, Vec3(look.city.wet, float(cityRelief), 0), 1);
         }
         const bool on = clock && in.night;
         if (look.lamps != roomLamps || on != lampsOn) {
@@ -702,6 +742,7 @@ void GpuRenderer::destroy() {
         vk->destroyBuffer(s.ubo);
         vk->destroyBuffer(s.lights);
         vk->destroyBuffer(s.lightGrid);
+        vk->destroyBuffer(s.lamps);
     }
     destroyImages();
     destroyAccel(*vk, sphereBlas);
@@ -714,6 +755,7 @@ void GpuRenderer::destroy() {
     vkDestroyQueryPool(vk->device, queries, nullptr);
     pipe.destroy(vk->device);
     interiorPipe.destroy(vk->device);
+    cityPipe.destroy(vk->device);
     vk->destroyBuffer(emitterBuf);
     vkDestroyDescriptorPool(vk->device, pool, nullptr);
     vkDestroyDescriptorSetLayout(vk->device, setLayout, nullptr);

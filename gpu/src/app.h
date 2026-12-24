@@ -26,6 +26,7 @@ struct Settings {
     std::string centerModel;         // --centro otro.obj/.glb
     std::string pavilionModel;       // --pabellon modelo.glb: el edificio del escenario 3
     std::string studyScene;          // --estudio escena.glb: la del escenario 4
+    std::string cityFolder;          // las piezas de la ciudad (gpu/tools/ciudad_descarga.py)
     std::string interiorScene;       // --interior escena.glb: la escena de Blender del escenario 2
     bool restir = true;              // R: ReSTIR para las sombras de las luces puntuales (--sin-restir)
     bool gi = true;                  // G: iluminación global (--sin-gi: ambiente constante + AO)
@@ -67,6 +68,7 @@ private:
     void enterScenario(int n);
     bool loadInterior(int which); // 0 el garaje, 1 el estudio
     bool loadPavilion();
+    bool loadCity();
     void releaseScenes();
     bool loadScene(const std::string& path, const char* name, std::string& err, const std::function<bool(const Mesh&, const std::vector<Mesh>&, std::string&)>& upload,
                    const std::vector<std::string>& moulds = {}); // sus moldes, si tiene
@@ -98,11 +100,12 @@ private:
     int frameMsAt = 0;
     static float outdoorExposure(const Look& look); // en diafragmas
     float adapted = 0.0f, outsideNow = 0.0f;        // cómo va la adaptación al salir del estudio
-    bool clockIn[kScenarioCount] = {false, false, false, false, true};
+    bool clockIn[kScenarioCount] = {false, false, false, false, true, true};
     float hourTarget = -1.0f; // hora a la que se está yendo deprisa (-1: a ninguna)
     bool isDark() const;
     SceneLights interiorLights[2]; // las luces y la cámara del garaje y del estudio
-    bool interiorLoaded[2] = {false, false}, pavilionLoaded = false;
+    SceneLights cityLights;        // el sol sin reloj
+    bool interiorLoaded[2] = {false, false}, pavilionLoaded = false, cityLoaded = false;
     Mesh teapot, centerMesh; // las mallas tienen que vivir mientras se usan (setSceneMesh)
     uint32_t outW = kWinW, outH = kWinH;
     float aspect = float(kWinW) / float(kWinH);

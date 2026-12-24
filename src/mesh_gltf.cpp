@@ -16,6 +16,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 
 namespace {
 
@@ -30,15 +32,21 @@ void uvTransform(const cgltf_texture_view& v, float m[6]) {
 }
 
 // Los bytes (PNG/JPG) de una textura metida en el archivo; vacío si no tiene.
-std::vector<uint8_t> textureBytes(const cgltf_texture_view& v) {
+std::vector<uint8_t> textureBytes(const cgltf_texture_view& v, const std::string& folder) {
     const cgltf_texture* t = v.texture;
-    if (!t || !t->image || !t->image->buffer_view) return {};
+    if (!t || !t->image) return {};
+    if (!t->image->buffer_view) { // en un archivo aparte, junto al .gltf
+        const char* uri = t->image->uri;
+        if (!uri || std::strncmp(uri, "data:", 5) == 0 || std::strstr(uri, "..") || uri[0] == '/') return {};
+        std::ifstream f(folder + uri, std::ios::binary);
+        return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
+    }
     const cgltf_buffer_view* bv = t->image->buffer_view;
     const uint8_t* src = static_cast<const uint8_t*>(bv->buffer->data) + bv->offset;
     return {src, src + bv->size};
 }
 
-Mesh::Material translateMaterial(const cgltf_material& m) {
+Mesh::Material translateMaterial(const cgltf_material& m, const std::string& folder, bool allPbr) {
     Mesh::Material out;
     out.name = m.name ? m.name : "";
     float metallic = 0.0f, roughness = 1.0f;
@@ -48,11 +56,11 @@ Mesh::Material translateMaterial(const cgltf_material& m) {
         metallic = p.metallic_factor;
         roughness = p.roughness_factor;
         // La textura de color base, si está dentro del archivo (.glb) como PNG o JPG.
-        out.textureData = textureBytes(p.base_color_texture);
+        out.textureData = textureBytes(p.base_color_texture, folder);
         uvTransform(p.base_color_texture, out.baseUV);
     }
     // Mapa de normales.
-    out.normalTextureData = textureBytes(m.normal_texture);
+    out.normalTextureData = textureBytes(m.normal_texture, folder);
     if (!out.normalTextureData.empty()) {
         out.normalScale = m.normal_texture.scale;
         uvTransform(m.normal_texture, out.normalUV);
@@ -80,16 +88,18 @@ Mesh::Material translateMaterial(const cgltf_material& m) {
         out.emission = Vec3(m.emissive_factor[0], m.emissive_factor[1], m.emissive_factor[2]) * strength;
     }
     // Escenas exportadas con export_blend.py: todo lo que trae el material, sin traducir.
-    if (m.extras.data && std::strstr(m.extras.data, "\"rt_pbr\"")) {
+    const bool marked = m.extras.data && std::strstr(m.extras.data, "\"rt_pbr\"");
+    if (marked || allPbr) {
+        const char* extras = marked ? m.extras.data : "";
         out.pbr = true;
-        out.leaf = std::strstr(m.extras.data, "\"rt_leaf\"") != nullptr;
-        out.backdrop = std::strstr(m.extras.data, "\"rt_backdrop\"") != nullptr;
-        out.decal = std::strstr(m.extras.data, "\"rt_decal\"") != nullptr;
-        if (const char* s = std::strstr(m.extras.data, "\"rt_specular\":")) out.specular = float(std::atof(s + 14));
+        out.leaf = std::strstr(extras, "\"rt_leaf\"") != nullptr;
+        out.backdrop = std::strstr(extras, "\"rt_backdrop\"") != nullptr;
+        out.decal = std::strstr(extras, "\"rt_decal\"") != nullptr;
+        if (const char* s = std::strstr(extras, "\"rt_specular\":")) out.specular = float(std::atof(s + 14));
         out.metallic = metallic;
         out.roughness = roughness;
-        out.roughTextureData = textureBytes(m.pbr_metallic_roughness.metallic_roughness_texture);
-        out.emissiveTextureData = textureBytes(m.emissive_texture);
+        out.roughTextureData = textureBytes(m.pbr_metallic_roughness.metallic_roughness_texture, folder);
+        out.emissiveTextureData = textureBytes(m.emissive_texture, folder);
         out.alphaTest = m.alpha_mode != cgltf_alpha_mode_opaque;
         const float strength = m.has_emissive_strength ? m.emissive_strength.emissive_strength : 1.0f;
         out.emission = Vec3(m.emissive_factor[0], m.emissive_factor[1], m.emissive_factor[2]) * strength;
@@ -116,12 +126,13 @@ bool Mesh::loadGltf(const std::string& path, std::string& error) {
         error = "glTF incompleto o no válido: " + path;
         return false;
     }
-    for (size_t i = 0; i < data->materials_count; ++i) mats.push_back(translateMaterial(data->materials[i]));
+    for (size_t i = 0; i < data->materials_count; ++i) mats.push_back(translateMaterial(data->materials[i], path.substr(0, path.find_last_of('/') + 1), allPbr));
 
     std::vector<float> tmp;
     for (size_t ni = 0; ni < data->nodes_count; ++ni) {
         const cgltf_node& node = data->nodes[ni];
         if (!node.mesh) continue;
+        nodeName.push_back(node.name ? node.name : "");
         float M[16]; // columna a columna
         cgltf_node_transform_world(&node, M);
         auto xformP = [&](const float* p) {
@@ -210,6 +221,7 @@ bool Mesh::loadGltf(const std::string& path, std::string& error) {
                     for (int k = 0; k < 4; ++k) ctan.push_back(vtan[4 * tri[c] + size_t(k)]);
                 }
                 tmat.push_back(mat);
+                if (gpuOnly) tnode.push_back(int(nodeName.size()) - 1);
             }
         }
     }

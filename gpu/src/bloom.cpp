@@ -88,7 +88,7 @@ const Image& BloomPass::record(VkCommandBuffer cmd, int slot, const Image& scene
         const struct {
             int32_t mode;
             float interior, blender, exposure, contrast, saturation, warmth, glow, vignette;
-        } pc{mode, interior ? look.inRoom : 0.0f, look.curve ? float(look.curve == 2) : interior ? look.inRoom : 0.0f, std::exp2(look.exposure), look.contrast,
+        } pc{mode, interior ? look.inRoom : 0.0f, look.curve == 3 ? -1.0f : look.curve ? float(look.curve == 2) : interior ? look.inRoom : 0.0f, std::exp2(look.exposure), look.contrast,
              look.saturation, look.warmth, look.glow, look.vignette};
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe.layout, 0, 1, &set, 0, nullptr);
         vkCmdPushConstants(cmd, pipe.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);

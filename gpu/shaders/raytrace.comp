@@ -14,7 +14,7 @@
 // El shader está repartido en módulos (shaders/rt/), incluidos en orden de dependencias:
 // cada uno sólo usa lo de los anteriores. Este archivo se compila dos veces: tal cual, para los
 // escenarios al aire libre, y con RT_INTERIOR (raytrace_interior.spv), donde rt/interior.glsl
-// sustituye al cielo, al terreno y a su iluminación.
+// sustituye al cielo, al terreno y a su iluminación. (Y otra más con RT_CITY: la ciudad, rt/city.glsl.)
 #include "rt/bindings.glsl"
 #include "rt/camera.glsl"
 #include "rt/geometry.glsl"
@@ -27,6 +27,9 @@
 #include "rt/ao.glsl"
 #ifdef RT_INTERIOR
 #include "rt/sky.glsl"
+#ifdef RT_CITY
+#include "rt/sea.glsl"
+#endif
 #include "rt/interior.glsl"
 #else
 #include "rt/sky.glsl"

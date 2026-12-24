@@ -7,6 +7,7 @@
 #pragma once
 #include "accel.h"
 #include "atmosphere.h"
+#include "city_moulds.h"
 #include "compute_pipeline.h"
 #include "frame_input.h"
 #include "mesh_library.h"
@@ -34,6 +35,11 @@ public:
     // se activan aparte, al entrar en ella.
     bool setInterior(int which, const Mesh& mesh, const std::vector<Mesh>& moulds, std::string& error);
     void useInteriorLights(const SceneLights& lights);
+    // Compila el shader de la ciudad, que es muy largo: la primera vez el controlador tarda (luego lo guarda). Se puede llamar
+    // desde otro hilo.
+    bool prepareCity(std::string& error);
+    // Los moldes de la ciudad (escenario 5). Suelta cada malla en cuanto está en la tarjeta.
+    bool setCity(CityCatalog catalog, CityMeshes& meshes, std::string& error);
     Vec3 currentSun() const { return shownSun; } // hacia dónde está el sol (o la luna) en el último fotograma
     MeshLibrary& meshes() { return meshLib; }
     void destroy();
@@ -63,7 +69,9 @@ private:
     struct Slot {
         Tlas tlas;
         Buffer objs, ubo, lights; // lights: las luces puntuales de este fotograma
-        Buffer lightGrid;         // qué luces llegan a cada celda del suelo (light_grid.h)
+        Buffer lightGrid;         // qué luces llegan a cada celda del suelo (light_grid.h; en la ciudad, city_lights.h)
+        Buffer lamps;             // las farolas y faros de la ciudad
+        Vec3 lampCorner;
         VkDescriptorSet set = VK_NULL_HANDLE;
         Image air;      // el cielo de la hora de este fotograma (atmosphere.h)
         Buffer airData;
@@ -98,6 +106,8 @@ private:
     int teapotMesh = -1, centerMesh = -1, crystalMesh = -1, interiorMesh[2] = {-1, -1}, pavilionMesh = -1, windowsMesh = -1, grassMesh[3] = {-1, -1, -1};
     int baseMeshes = 0; // las que están siempre (tetera, coche, pasto, cristal)
     std::vector<int> mouldMesh;
+    CityCatalog city;
+    int cityRelief = 0; // el primero de los materiales con altura
     const SceneLights* room = nullptr;
     int treeMesh[3] = {-1, -1, -1}, bushMesh[3] = {-1, -1, -1}, tuftMesh = -1, rockMesh = -1;
 
@@ -135,5 +145,5 @@ private:
     Slot slots[VkContext::kFramesInFlight];
     VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
     VkDescriptorPool pool = VK_NULL_HANDLE;
-    ComputePipeline pipe, interiorPipe; // al aire libre y de interior
+    ComputePipeline pipe, interiorPipe, cityPipe; // al aire libre, de interior y la ciudad
 };

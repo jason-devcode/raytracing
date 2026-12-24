@@ -32,7 +32,9 @@ public:
     void destroy();
     // Sube la malla, construye sus BLAS y vuelve a subir los arrays globales. Devuelve su
     // índice, o -1. Los descriptores hay que volver a escribirlos después (writeDescriptors).
-    int add(const Mesh& mesh, std::string& error);
+    // shared: los materiales no son los de la malla sino los de otra ya añadida, que usa esta lista.
+    int add(const Mesh& mesh, std::string& error, const Mesh* shared = nullptr, int sharedMesh = -1);
+    int firstMaterial(int mesh) const { return int(marks[size_t(mesh)].materials); }
     // Suelta las mallas (con sus materiales y texturas) añadidas después de las primeras n. Así sólo hay
     // en la tarjeta un escenario grande a la vez. También cambian los descriptores.
     void keepFirst(int n);

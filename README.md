@@ -272,7 +272,7 @@ cmake -S . -B build && cmake --build build -j8
 
 Teclas: las mismas que la versión CPU (WASD, Q/E, flechas, ratón, 1–5, −/+, M, T, V, P), y además:
 **Espacio** recorre los modos de suavizado (DLSS / nativo / nativo + TAA / nativo + SSAA ×4),
-**F1** abre el panel de controles (luz, imagen, calidad, materiales, rendimiento y foto; ver `panel.cpp`), hecho con Dear ImGui. **Tab** cambia de escenario (mar / valle / interior / pabellón / estudio), **N** cambia entre día y noche, **G** la iluminación global, **O** la oclusión ambiental (sin G), **B** los mapas de normales del coche, **L** la red de DLSS (K / M / E), **R** ReSTIR para las sombras, **F** 300 farolillos en el mar (muchas luces) y **H** despliega un panel flotante con todos los atajos y el
+**F1** abre el panel de controles (luz, imagen, calidad, materiales, rendimiento y foto; ver `panel.cpp`), hecho con Dear ImGui. **Tab** cambia de escenario (mar / valle / interior / pabellón / estudio / ciudad), **N** cambia entre día y noche, **G** la iluminación global, **O** la oclusión ambiental (sin G), **B** los mapas de normales del coche, **L** la red de DLSS (K / M / E), **R** ReSTIR para las sombras, **F** 300 farolillos en el mar (muchas luces) y **H** despliega un panel flotante con todos los atajos y el
 estado actual de cada opción. El título de la
 ventana muestra los tiempos de la GPU (TLAS, rayos, DLSS) medidos con timestamp queries.
 
@@ -467,7 +467,7 @@ Izquierda exacto, derecha ReSTIR:
 
 Un número de escenario va de la CPU al shader (en el uniform) y cambia el suelo, los objetos,
 las luces y la plataforma del coche. `--escenario valle` arranca en el segundo `--escenario garaje` en el tercero y
-`--escenario pabellon` en el cuarto y `--escenario estudio` en el quinto.
+`--escenario pabellon` en el cuarto, `--escenario estudio` en el quinto y `--escenario ciudad` en el sexto.
 
 - **0, el mar**: lo de siempre, la plataforma de mosaico con pérgolas y caseta entre las
   esferas y teteras del mundo infinito.
@@ -627,6 +627,52 @@ blender -b assets/estudio/estudio.blend --python gpu/tools/export_blend.py -- as
   de millones de triángulos a la vista y unos 8 en la memoria.
 - *Memoria*: texturas en BC7 (`bc7.h`; la primera carga las comprime y las guarda en `~/.cache/raytracer-dlss`),
   normales en 32 bits y BLAS compactados. Sólo hay un escenario grande a la vez en la tarjeta.
+
+### La ciudad: calles que se generan solas
+
+El sexto escenario es una ciudad costera inventada, al estilo de Miami, de unos 9 × 30 km. No hay nada colocado a mano: de una
+semilla salen las avenidas, los barrios, los solares y cada cosa que hay en ellos. En el panel (F1 → Ciudad) se cambian la semilla,
+la vegetación, el mobiliario, la altura de los centros, el tráfico y lo mojado que está el suelo.
+
+Los modelos no van en el repositorio (`assets/ciudad/` está en `.gitignore`):
+
+```bash
+python3 gpu/tools/ciudad_descarga.py assets/ciudad      # Poly Haven, CC0: mobiliario y materiales, unos 550 MB
+python3 gpu/tools/coches_descarga.py                    # 23 vehículos y 4 palmeras, Creative Commons, unos 390 MB
+blender -b -P gpu/tools/coches_prepara.py -- assets/ciudad/coches
+blender -b -P gpu/tools/verde_prepara.py -- assets      # usa también las plantas del estudio
+```
+
+Los coches y las palmeras son de sus autores (la lista, con la licencia de cada uno, está en `coches_descarga.py`; dos son de uso no
+comercial). Sin ellos la ciudad funciona igual, con coches y plantas modelados por código.
+
+- *Moldes* (`city_moulds.cpp`): unos 190, tres millones de triángulos. Los edificios se modelan al entrar (hoteles déco, pisos,
+  torres, rascacielos, locales y casas), con sus bajantes, aires acondicionados, escaleras de incendios, rejillas y contadores.
+- *Reglas* (`city_layout.cpp`): "un banco cada 27 m, a metro y pico del bordillo, de espaldas a la calle, si cabe". El orden de la
+  tabla es la prioridad: lo primero ocupa su sitio y lo demás se adapta. Cada barrio tiene las suyas.
+- *Streaming* (`city_stream.cpp`): cada manzana se genera en otro hilo al acercarse y se tira al alejarse. A menos de 230 m lleva todo
+  el detalle; más allá, sólo suelo, edificios, farolas y árboles. Volando a 45 m/s el peor fotograma medido es de 27 ms.
+- *Tráfico* (`city_traffic.cpp`): cada coche mira al de delante (modelo IDM) y al semáforo, y en los cruces sigue o tuerce.
+- *Superficies* (`rt/city.glsl`): las texturas se cortan en hexágonos puestos al azar, así que ningún metro se repite; su mapa de
+  altura se recorre con el rayo (parallax occlusion) y da oclusión y sombra propia. Las habitaciones tras las ventanas son una caja
+  que sólo existe en el shader.
+- *Luces* (`city_lights.cpp`): de noche hay cientos de farolas; una rejilla apunta las nueve que más iluminan cada celda de 16 m.
+- *Color*: curva AgX en vez de ACES, que con tanto sol daba un aspecto de dibujo.
+
+**Impostores, medidos antes de hacerlos.** La idea era cambiar los árboles lejanos por fotos desde muchos ángulos. Quitando del todo la
+vegetación a más de 60 m se ahorran 0 ms a pie de calle y unos 2,5 ms desde el aire de noche: ése es el tope de lo que podrían dar. Al
+trazar rayos, un modelo repetido cuesta casi lo mismo lejos que cerca, así que se quedan los modelos de verdad.
+
+| Vista (DLSS Performance, 1080p) | rayos | total |
+|---|---|---|
+| Paseo marítimo, de día | 12,3 ms | 16,2 ms |
+| Acera | 10,7 ms | 14,9 ms |
+| Centro | 9,0 ms | 13,8 ms |
+| Desde el aire | 11,0 ms | 14,7 ms |
+| Calle de noche | 18,0 ms | 21,8 ms |
+
+La primera vez que se entra, el controlador tarda más de medio minuto en compilar el shader; el resultado se guarda en
+`~/.cache/raytracer-dlss` y las siguientes son unos 12 s de carga.
 
 ### El reloj: un día entero
 

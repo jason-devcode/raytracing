@@ -15,6 +15,7 @@ struct FlyCamera {
     float fov = 50.0f; // campo de visión vertical, en grados
     float speed = 6.0f; // metros por segundo (con Shift, el triple)
     float minY = 1.0f; // no meterse bajo las olas
+    float maxY = 60.0f;
 
     Vec3 forward() const {
         return {std::cos(pitch) * std::cos(yaw), std::sin(pitch), std::cos(pitch) * std::sin(yaw)};
@@ -35,7 +36,7 @@ struct FlyCamera {
         if (keys[SDL_SCANCODE_E]) move += Vec3(0, 1, 0);
         if (keys[SDL_SCANCODE_Q]) move += Vec3(0, -1, 0);
         if (length(move) > 0) pos += normalize(move) * (speed * dt);
-        pos.y = std::clamp(pos.y, minY, 60.0f);
+        pos.y = std::clamp(pos.y, minY, maxY);
 
         const float turn = 1.8f * dt; // radianes por segundo con las flechas
         if (keys[SDL_SCANCODE_LEFT]) yaw -= turn;

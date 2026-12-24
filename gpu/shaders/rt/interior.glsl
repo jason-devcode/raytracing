@@ -38,7 +38,11 @@ const uint kMaskNoGlass = 0xFBu;
 // paneles de las ventanas, que son la luz de cielo que entra, y los rebotes lejanos como una constante. Fuera, el
 // cielo de verdad, el mismo que al aire libre (sky.glsl), al que llegan los rayos de luz indirecta que escapan.
 bool hasSky() { return F.roomHi.w > 0.5; }
+#ifdef RT_CITY
+bool inRoom(vec3 p) { return false; }
+#else
 bool inRoom(vec3 p) { return !hasSky() || (all(greaterThan(p, F.roomLo.xyz)) && all(lessThan(p, F.roomHi.xyz))); }
+#endif
 // En los escenarios de fuera el sol vale 2; aquí, lo que diga la escena: el cielo, en la misma proporción.
 float skyScale() { return physicalSky() ? F.airSunColor.w : dot(F.sunColor.rgb, vec3(0.33)) * (F.prevRight.w > 0.5 ? 1.1 : 0.55); }
 vec3 skyLight(vec3 rd, bool disc) {
@@ -72,7 +76,16 @@ struct Surface {
     bool emitter;  // su luz ya está en la lista de emisores
     bool glass;    // f0 = tinte
     bool leaf;     // la luz la atraviesa
+    float ao, sunlit; // lo que tapa su propio relieve: de la luz de alrededor y del sol (rt/city.glsl)
 };
+
+// Qué emisores hay que mirar desde p: todos, o en la ciudad, los de su celda.
+#ifdef RT_CITY
+#include "city.glsl"
+#else
+int lampCount(vec3 p) { return int(F.skyInfo.y); }
+int lampAt(int i) { return i; }
+#endif
 
 Surface surfaceAt(Hit h, vec3 rd, float coneWidth) {
     Surface s;
@@ -82,7 +95,9 @@ Surface surfaceAt(Hit h, vec3 rd, float coneWidth) {
     s.n = ng;
     s.emission = vec3(0);
     s.emitter = s.glass = s.leaf = false;
+    s.ao = s.sunlit = 1.0;
     vec3 base = vec3(0.6);
+    vec3 f0 = vec3(-1.0);
     float metal = 0.0, specular = 1.0;
     s.rough = 0.5;
     if (h.kind != 1) { // una caja o una bola lisas (postes, cable y bombillas de las guirnaldas)
@@ -108,6 +123,17 @@ Surface surfaceAt(Hit h, vec3 rd, float coneWidth) {
         vec3 uv1 = vec3(h.uv, 1.0);
         vec2 uv = vec2(dot(m.baseU.xyz, uv1), dot(m.baseV.xyz, uv1));
         // La rugosidad y la emisión usan las mismas UV que el color.
+#ifdef RT_CITY
+        const int made = int(m.baseU.w); // paredes, suelos y pinturas buscan ellos sus texturas
+        const bool own = made == 1 || made == 3 || made == 11;
+#else
+        const bool own = false;
+#endif
+        if (own) {
+#ifdef RT_CITY
+            citySurface(s, base, metal, f0, h, m, rd, max(coneWidth, 1e-7), ng);
+#endif
+        } else {
         if (m.kdLayer.w >= 0.0) base *= sampleGrazing(m.kdLayer.w, uv, foot, m.baseU, m.baseV).rgb;
         if (m.pbr.z >= 0.0) {
             vec3 t = sampleGrazing(m.pbr.z, uv, foot, m.baseU, m.baseV).rgb;
@@ -118,6 +144,10 @@ Surface surfaceAt(Hit h, vec3 rd, float coneWidth) {
         if (m.params.y >= 0.0 && F.lightInfo.y != 0) {
             vec3 n;
             if (normalFromMap(m, uv1, coneTerm, ng, h.tangent, n) && dot(n, rd) < -0.02) s.n = n;
+        }
+#ifdef RT_CITY
+        citySurface(s, base, metal, f0, h, m, rd, max(coneWidth, 1e-7), ng);
+#endif
         }
     }
     // Lo que haya pintado encima (el rayo acaba de atravesarlo).
@@ -131,6 +161,7 @@ Surface surfaceAt(Hit h, vec3 rd, float coneWidth) {
     s.rough = clamp(s.rough, 0.0, 1.0);
     s.diffuse = base * (1.0 - metal);
     s.f0 = s.glass ? base : mix(vec3(0.04 * specular), base, metal);
+    if (f0.x >= 0.0) s.f0 = f0;
     return s;
 }
 
@@ -191,7 +222,9 @@ bool emitterVisible(Emitter e, vec3 p, float k, float across) {
 vec3 directDiffuse(vec3 p, vec3 n, inout uint seed) {
     float sum = 0.0, wy = 0.0;
     int y = -1;
-    for (int i = 0; i < int(F.skyInfo.y); ++i) {
+    const int count = lampCount(p);
+    for (int k = 0; k < count; ++k) {
+        const int i = lampAt(k);
         vec3 a = emitters[i].a.xyz - p, b = emitters[i].b.xyz - p, m = 0.5 * (a + b);
         float c = max(dot(n, a), dot(n, b)); // el extremo que más asoma: si asoma algo, cuenta
         if (c <= 0.0) continue;
@@ -208,7 +241,11 @@ vec3 directDiffuse(vec3 p, vec3 n, inout uint seed) {
     float k = rand01(seed), across = rand01(seed);
     if (dot(n, mix(e.a.xyz, e.b.xyz, k) - p) <= 0.0) // ese trozo queda detrás: el extremo que no
         k = dot(n, e.a.xyz - p) > dot(n, e.b.xyz - p) ? 0.0 : 1.0;
+#ifdef RT_CITY
+    return emitterVisible(e, p, k, across) ? min(emitted(e) * (exact * sum / wy), vec3(5.0)) : vec3(0); // (sin chispas de los faros)
+#else
     return emitterVisible(e, p, k, across) ? emitted(e) * (exact * sum / wy) : vec3(0);
+#endif
 }
 
 // Funciones de distribución del lóbulo GGX (ver tubeCoverage): la de una recta que lo cruza a
@@ -262,7 +299,9 @@ vec3 roughHighlights(Surface s, vec3 rd, inout uint seed) {
     vec2 sigma = 2.0 * alpha * vec2(c, 1.0);
     float sum = 0.0, wy = 0.0, ky = 0.5, rnd = rand01(seed);
     int y = -1;
-    for (int i = 0; i < int(F.skyInfo.y); ++i) {
+    const int count = lampCount(s.p);
+    for (int q = 0; q < count; ++q) {
+        const int i = lampAt(q);
         // Una ventana ilumina con más luz de la que enseña (como al revelar fotos de interiores): su brillo,
         // con la que se ve.
         float k, w = tubeCoverage(emitters[i], s.p, r, u, v, sigma, rnd, k) * luma(emitted(emitters[i])) * (emitters[i].b.w > 2.5 ? kWindowGlare : 1.0);
@@ -272,6 +311,9 @@ vec3 roughHighlights(Surface s, vec3 rd, inout uint seed) {
     }
     if (y < 0) return vec3(0);
     Emitter e = emitters[y];
+#ifdef RT_CITY
+    sum = min(sum, 10.0); // un destello suelto en un canto no debe quedarse parpadeando
+#endif
     return emitterVisible(e, s.p, ky, 0.5) ? emitted(e) * (sum / luma(emitted(e))) : vec3(0);
 }
 
@@ -279,6 +321,7 @@ vec3 roughHighlights(Surface s, vec3 rd, inout uint seed) {
 // choca con ellas, y sin su reflejo la pintura del coche se quedaba apagada.
 vec3 lampsSeen(vec3 ro, vec3 rd, float tMax) {
     vec3 sum = vec3(0.0);
+#ifndef RT_CITY // (allí cada farola tiene su malla)
     for (int i = 0; i < int(F.skyInfo.y); ++i) {
         Emitter e = emitters[i];
         if (e.b.w < 0.5 || e.b.w > 2.5) continue;
@@ -295,17 +338,25 @@ vec3 lampsSeen(vec3 ro, vec3 rd, float tMax) {
             if (t > kEps && t < tMax && length(ro + rd * t - c) < e.a.w) sum += e.color.rgb;
         }
     }
+#endif
     return sum;
 }
 
 // ---------------------------------------------------------------- el sol que entra por una ventana
 
+#ifdef RT_CITY
+const float kSunReach = 900.0; // la sombra de un rascacielos
+const float kHaze = 2100.0;
+const float kSkyBounce = 0.52, kSkyGrey = 0.6; // las fachadas de alrededor devuelven luz casi blanca
+#else
+const float kSunReach = 90.0;
+#endif
 // Un punto al azar de su disco, y si se ve desde p. El rayo llega hasta fuera de la casa: el paisaje está
 // más lejos.
 bool sunVisible(vec3 p, inout uint seed) {
     vec3 L = F.sunTime.xyz, t = normalize(vec3(L.z, 0.0, -L.x) + vec3(1e-5, 0, 0));
     float r = F.ambient.w * sqrt(rand01(seed)), a = 2.0 * PI * rand01(seed);
-    return !inShadow(p, normalize(L + r * (cos(a) * t + sin(a) * cross(L, t))), 90.0);
+    return !inShadow(p, normalize(L + r * (cos(a) * t + sin(a) * cross(L, t))), kSunReach);
 }
 vec3 sunDiffuse(vec3 p, vec3 n, inout uint seed) {
     float c = dot(n, F.sunTime.xyz);
@@ -338,7 +389,17 @@ vec3 secondaryLight(vec3 ro, vec3 rd, float coneWidth, bool seeLights, inout uin
     vec3 lamps = seeLights ? lampsSeen(ro, rd, g.kind == -3 ? INF : g.t) : vec3(0);
     const bool room = inRoom(ro);
     if (g.kind == -3) return lamps + (seeLights ? skyLight(rd, false) : room ? vec3(0) : skyFill(rd));
+#ifdef RT_CITY
+    roughLook = !seeLights;
+    if (isSea(g)) {
+        vec3 c = cityWater(g, rd, coneWidth + F.p0.z * g.t);
+        return c + g.refl * seaReflection(reflect(rd, g.n), g.slopeVar) * skyScale();
+    }
+#endif
     Surface s = surfaceAt(g, rd, coneWidth + F.p0.z * g.t);
+#ifdef RT_CITY
+    roughLook = false;
+#endif
     if (s.emitter) return seeLights ? s.emission + lamps : vec3(0);
     // Un rayo entre miles que choca con un faro no debe encender un píxel suelto.
     vec3 e = seeLights ? s.emission : min(s.emission, vec3(2.0));
@@ -381,6 +442,9 @@ bool history(Hit h, vec3 n, float camDist, out vec4 diffuse, out vec4 refl, out 
     return true;
 }
 
+#ifdef RT_CITY
+#include "city_path.glsl"
+#else
 // ---------------------------------------------------------------- el camino de un píxel
 
 vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
@@ -490,3 +554,4 @@ vec3 tracePath(vec3 rd, ivec2 pix, int sampleIndex, out Hit primary) {
     }
     return result;
 }
+#endif

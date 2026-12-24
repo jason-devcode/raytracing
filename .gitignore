@@ -15,3 +15,5 @@ assets/garaje/
 assets/pabellon/
 # El estudio: se descarga y se monta con gpu/tools/estudio_*.py
 assets/estudio/
+# La ciudad: sus piezas se descargan con gpu/tools/ciudad_descarga.py
+assets/ciudad/

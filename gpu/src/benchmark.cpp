@@ -75,6 +75,21 @@ int App::runBenchmark() {
                           {"hora_dentro", Vec3(2.62f, 1.38f, 2.30f), -2.30f, -0.106f, false, 0, 4, 47.5f, 22.0f},
                           {"hora_ocaso", Vec3(-14.2f, 1.65f, 8.6f), -0.69f, 0.05f, false, 0, 4, 50.0f, 19.2f},
                           {"hora_mar", Vec3(11.5f, 4.0f, 3.4f), 3.0f, -0.02f, false, 0, 0, 55.0f, 19.3f},
+                          // La ciudad: el paseo marítimo, una avenida, un cruce, el callejón, la playa y desde el aire.
+                          {"ciudad_paseo", Vec3(8.2f, 1.75f, 46.0f), -1.75f, 0.05f, false, 0, 5, 55.0f, 17.0f},
+                          {"ciudad_calle", Vec3(-1.7f, 1.7f, 30.0f), -1.62f, 0.06f, false, 0, 5, 55.0f, 15.0f},
+                          {"ciudad_cruce", Vec3(-74.0f, 1.8f, 8.6f), -2.5f, 0.05f, false, 0, 5, 60.0f, 16.0f},
+                          {"ciudad_coche", Vec3(-0.6f, 1.45f, 38.0f), -2.05f, -0.12f, false, 0, 5, 45.0f, 13.0f},
+                          {"ciudad_suelo", Vec3(-2.4f, 1.25f, 24.0f), -2.05f, -0.34f, false, 0, 5, 55.0f, 16.6f},
+                          {"ciudad_acera", Vec3(-7.4f, 1.5f, 34.0f), -1.95f, -0.18f, false, 0, 5, 60.0f, 10.5f},
+                          {"ciudad_callejon", Vec3(-45.0f, 1.7f, 70.0f), -1.62f, 0.10f, false, 0, 5, 62.0f, 13.5f},
+                          {"ciudad_barrio", Vec3(-1250.0f, 6.0f, 60.0f), -2.4f, -0.05f, false, 0, 5, 58.0f, 16.0f},
+                          {"ciudad_centro", Vec3(-560.0f, 1.8f, 800.0f), -1.57f, 0.18f, false, 0, 5, 65.0f, 16.0f},
+                          {"ciudad_playa", Vec3(50.0f, 2.2f, 60.0f), -2.5f, 0.02f, false, 0, 5, 55.0f, 10.0f},
+                          {"ciudad_aire", Vec3(190.0f, 75.0f, 220.0f), -2.35f, -0.16f, false, 0, 5, 50.0f, 16.5f},
+                          {"ciudad_ocaso", Vec3(8.2f, 1.75f, 46.0f), -1.75f, 0.05f, false, 0, 5, 55.0f, 19.1f},
+                          {"ciudad_noche", Vec3(-1.7f, 1.7f, 30.0f), -1.62f, 0.06f, false, 0, 5, 55.0f, 22.0f},
+                          {"ciudad_noche_aire", Vec3(190.0f, 75.0f, 220.0f), -2.35f, -0.16f, false, 0, 5, 50.0f, 21.5f},
                           {"hora_valle", Vec3(11.5f, 4.0f, 3.4f), 3.2f, 0.02f, false, 0, 1, 55.0f, 18.7f}};
     const AaMode modes[] = {AaMode::Dlss, AaMode::Native};
     const int warm = 150, measured = 300; // 150: que ya haya entrado el cielo definitivo
@@ -98,6 +113,7 @@ int App::runBenchmark() {
         if (!wanted) continue;
         if ((v.scenario == 2 || v.scenario == 4) && !loadInterior(v.scenario == 4 ? 1 : 0)) continue;
         if (v.scenario == 3 && !loadPavilion()) continue;
+        if (v.scenario == 5 && !loadCity()) continue;
         for (AaMode m : modes) {
             if (quit) break;
             cfg.aa = m;
@@ -143,7 +159,7 @@ int App::runBenchmark() {
                     in.look.hour = v.hour >= 0 ? v.hour : 17.0f;
                     in.night = Atmosphere::sunAt(in.look.hour).y < -0.035f;
                 }
-                if (v.scenario == 4 && !interiorLights[1].inside(cam.pos)) {
+                if (v.scenario == 5 || (v.scenario == 4 && !interiorLights[1].inside(cam.pos))) {
                     in.look.inRoom = 0;
                     in.look.exposure = outdoorExposure(in.look);
                 }

@@ -49,7 +49,7 @@ struct Material {
     vec4 flags; // x = es un emisor de la lista de luces, y = 1 recortado por alfa, +2 si es una hoja (la luz la atraviesa), z = brillo (1 = el 4 % normal), w = calcomanía
 };
 layout(std430, set = 0, binding = 9) readonly buffer Materials { Material materials[]; };
-layout(set = 0, binding = 10) uniform sampler2D textures[512]; // kMaxTextures: color (sRGB) y datos
+layout(set = 0, binding = 10) uniform sampler2D textures[1024]; // kMaxTextures: color (sRGB) y datos
 // Tangente (xyz) y signo de la bitangente (w) de cada esquina: la base del mapa de normales.
 layout(std430, set = 0, binding = 11) readonly buffer CornerTangents { uint cornerTangents[]; };
 // ReSTIR: el reservorio de cada píxel. a = (luz elegida, W, M, -), b = (normal, distancia a la

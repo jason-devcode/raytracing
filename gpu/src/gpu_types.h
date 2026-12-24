@@ -8,7 +8,7 @@
 inline constexpr uint32_t kMaxObjects = 1u << 18;
 inline constexpr int kMaxLights = 1024;
 inline constexpr int kMaterialFloats = 36; // "struct Material" del shader: 9 vec4
-inline constexpr uint32_t kMaxTextures = 512; // tamaño de textures[] en el shader
+inline constexpr uint32_t kMaxTextures = 1024; // tamaño de textures[] en el shader
 inline constexpr int kMaxEmitters = 256;
 
 // Tipo de objeto (Obj.info.x).

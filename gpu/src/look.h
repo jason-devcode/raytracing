@@ -3,7 +3,22 @@
 #pragma once
 #include "math.h"
 
+// La ciudad (city_layout.h): cambiar cualquiera de los cinco primeros la vuelve a generar.
+struct CityLook {
+    int seed = 1986;
+    float vegetation = 1.0f, furniture = 1.0f; // cuánta hay, frente a lo normal
+    float parked = 0.68f;                      // plazas de aparcamiento ocupadas
+    float height = 1.0f;                       // lo altos que son los centros
+    float reach = 1500.0f;                     // hasta dónde se ven edificios, en metros
+    float traffic = 1.0f;
+    float wet = 0.35f;                         // asfalto mojado
+    bool sameCity(const CityLook& o) const {
+        return seed == o.seed && vegetation == o.vegetation && furniture == o.furniture && parked == o.parked && height == o.height;
+    }
+};
+
 struct Look {
+    CityLook city;
     // Imagen (bloom.comp, al final de todo)
     float exposure = 0.0f; // en diafragmas: +1 es el doble de luz
     float contrast = 1.0f, saturation = 1.0f;

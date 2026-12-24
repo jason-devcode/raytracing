@@ -12,6 +12,8 @@
 
 struct MeshGPU;
 struct SceneLights;
+struct CityCatalog;
+class MeshLibrary;
 
 // Las mallas compartidas que pueden usar los escenarios (nullptr si no hay).
 struct SceneAssets {
@@ -28,6 +30,8 @@ struct SceneAssets {
     const MeshGPU* bushes[3] = {};     // el primero verde; los otros, con flores
     const MeshGPU* tuft = nullptr;
     const MeshGPU* rock = nullptr;
+    const CityCatalog* city = nullptr; // los moldes de la ciudad, y dónde están sus mallas
+    const MeshLibrary* library = nullptr;
 };
 
 class Scenario {
@@ -53,8 +57,9 @@ std::unique_ptr<Scenario> makeInteriorScenario(bool garden); // 2: una escena de
 // 4: otra igual, con sol (el estudio)
 std::unique_ptr<Scenario> makePavilionScenario(); // 3: el pabellón de cristal en el parque
 Mesh makePavilionWindows();
+std::unique_ptr<Scenario> makeCityScenario(); // 5: la ciudad
 
-inline constexpr int kScenarioCount = 5;
+inline constexpr int kScenarioCount = 6;
 inline const Vec3 kSunsetDir(0.80f, 0.15f, -0.60f); // hacia el sol del atardecer
 
 // Las luces y la cámara de una escena exportada con gpu/tools/export_blend.py (el fichero .luces).
