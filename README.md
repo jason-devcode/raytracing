@@ -695,15 +695,19 @@ solo no bastaba: la foto trae varias grietas casi paralelas, y algo que se recon
 salen de una franja sin grietas, y las grietas las pone el cálculo. En el panel, «Ver el mosaico» lo enseña (`--material mosaico`). Más allá
 de unos 1,8 km del centro el mosaico se acaba.
 
+**Volumen** (`shaders/rt/ground_volume.glsl`). En la mezcla, piedras y grietas son un solo relieve en metros, y el rayo baja por él hasta chocar
+(relief mapping). La sombra y los huecos salen de mirar en ese mismo relieve. Las grietas tienen paredes y fondo, se abren y se cierran, se
+desconchan, y su borde sigue a las piedras. Al mapa de altura de la foto se le quitan los bultos de decímetros, que no existen y
+deformaban todo. Lo caro (qué recortes tocan, qué grietas pasan cerca) se prepara una vez por rayo; de lejos, el volumen se funde con el
+plano. `--plano desgaste grietas suciedad relieve` pone los ajustes del panel.
+
 | Rayos, 1080p DLSS Performance | foto | mezcla | calculado |
 |---|---|---|---|
-| A 60 cm del suelo | 0,5 ms | 2,6 ms | 10,5 ms |
-| A 16 cm | 0,6 ms | 3,6 ms | 11,8 ms |
-| A 1,4 cm | 0,8 ms | 3,5 ms | 9,4 ms |
-| De pie | 0,7 ms | 2,8 ms | 4,1 ms |
-| A ras de suelo | 0,8 ms | 1,6 ms | 4,5 ms |
+| Desde 3 m de alto | 0,7 ms | 3,7 ms | |
+| A 60 cm del suelo | 0,5 ms | 9,7 ms | 10,5 ms |
+| A 16 cm | 0,6 ms | 8,9 ms | 11,8 ms |
 
-De cerca el calculado es mucho más nítido (la foto tiene un punto cada milímetro y medio). De lejos gana la foto.
+(La mezcla, medida en su peor caso: grietas al máximo y relieve al doble.)
 
 ### El reloj: un día entero
 

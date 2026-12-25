@@ -197,7 +197,7 @@ float crackAt(vec2 p, float w, float damage, out float halfWidth) {
     return halfWidth > 0.0 ? d : 1.0;
 }
 
-Ground groundAt(vec2 p, float w) {
+Ground groundAt(vec2 p, float w, bool cracks) { // cracks: con las grietas (el volumen de la mezcla pone las suyas)
     Ground g;
     float broad = fractal(p, 5.0, 4, w, 10u), mid = fractal(p + 31.0, 0.7, 4, w, 20u);
     g.wear = clamp(F.roomLo.z + 0.55 * broad + 0.35 * mid, 0.0, 1.0);
@@ -215,6 +215,10 @@ Ground groundAt(vec2 p, float w) {
         float size = 0.03 + 0.13 * bits(h, 24) * bits(h, 24);
         g.oil = (1.0 - smoothstep(0.35, 1.0, length(r) / size + 0.8 * fractal(p, 0.06, 3, w, 81u))) * 0.8;
     }
+    g.crack = 1.0;
+    g.crackHalf = 0.0;
+    g.crackAway = vec2(0);
+    if (!cracks) return g;
     float hw, hx;
     g.crack = crackAt(p, w, bad * F.roomLo.w, g.crackHalf);
     const float e = 0.0015;
@@ -321,7 +325,7 @@ vec3 stoneColor(uint id, vec2 p, float w) {
 const vec3 kStoneMean = vec3(0.238, 0.224, 0.192), kDust = vec3(0.330, 0.285, 0.225);
 
 Asphalt asphaltAt(vec2 p, vec3 rd, float w) {
-    Ground g = groundAt(p, w);
+    Ground g = groundAt(p, w, true);
     float relief = F.roomHi.z, depth = kDepth * relief, near = 1.0 - smoothstep(0.0010, 0.0026, w);
     vec2 origin = p;
     Asphalt a;
