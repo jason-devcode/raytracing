@@ -100,7 +100,9 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
 bool GpuRenderer::prepare(RayProgram program, std::string& error) {
     static constexpr const char* kNames[] = {"raytrace", "raytrace_interior", "raytrace_city", "material"};
     ComputePipeline& p = programs[size_t(program)];
-    return p.pipeline || p.create(vk->device, kNames[size_t(program)], setLayout, 0, error);
+    if (p.pipeline) return true;
+    if (program == RayProgram::Material && !ground.init(*vk, setLayout, error)) return false;
+    return p.create(vk->device, kNames[size_t(program)], setLayout, 0, error, program == RayProgram::Material ? ground.layout() : VK_NULL_HANDLE);
 }
 
 void GpuRenderer::createImages() {
@@ -182,6 +184,14 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     // 3) El cielo y los parámetros del fotograma.
     fillFrameUniform(cmd, in, s);
 
+    if (info.program == RayProgram::Material) {
+        const PlaneLook& l = in.look.plane;
+        uint64_t key = 14695981039346656037ull;
+        const float all[] = {float(l.mode), float(l.seed), l.wear, l.cracks, l.relief};
+        for (size_t i = 0; i < sizeof all; ++i) key = (key ^ reinterpret_cast<const uint8_t*>(all)[i]) * 1099511628211ull;
+        ground.update(cmd, slotIndex, s.set, in.camera, 2.0f * in.camera.tanHalfFovY / float(renderH) * in.footprint, key);
+    }
+
     // 4) Construir el TLAS y esperar a que termine antes de trazar.
     s.tlas.build(*vk, cmd, uint32_t(lastInstances));
     VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
@@ -213,6 +223,10 @@ void GpuRenderer::record(VkCommandBuffer cmd, int slotIndex, const FrameInput& i
     const ComputePipeline& rays = programs[size_t(info.program)];
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, rays.pipeline);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, rays.layout, 0, 1, &s.set, 0, nullptr);
+    if (info.program == RayProgram::Material) {
+        const VkDescriptorSet more = ground.set(slotIndex);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, rays.layout, 1, 1, &more, 0, nullptr);
+    }
     vkCmdDispatch(cmd, (renderW + 7) / 8, (renderH + 7) / 8, 1);
     vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, queries, uint32_t(slotIndex * 4 + 2));
 
@@ -301,6 +315,7 @@ void GpuRenderer::destroy() {
     }
     destroyImages();
     store.destroy();
+    ground.destroy();
     meshLib.destroy();
     sky.destroy();
     ocean.destroy();

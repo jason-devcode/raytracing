@@ -14,7 +14,7 @@
 #endif
 
 bool ComputePipeline::create(VkDevice device, const char* name, VkDescriptorSetLayout setLayout, uint32_t pushBytes,
-                             std::string& error) {
+                             std::string& error, VkDescriptorSetLayout second) {
     const std::string path = std::string(RT_SHADER_DIR) + "/" + name + ".spv";
     std::ifstream f(path, std::ios::binary | std::ios::ate);
     if (!f) {
@@ -33,8 +33,9 @@ bool ComputePipeline::create(VkDevice device, const char* name, VkDescriptorSetL
 
     VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, pushBytes};
     VkPipelineLayoutCreateInfo plci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-    plci.setLayoutCount = 1;
-    plci.pSetLayouts = &setLayout;
+    const VkDescriptorSetLayout layouts[2] = {setLayout, second};
+    plci.setLayoutCount = second ? 2 : 1;
+    plci.pSetLayouts = layouts;
     plci.pushConstantRangeCount = pushBytes ? 1 : 0;
     plci.pPushConstantRanges = pushBytes ? &pr : nullptr;
     VK_CHECK(vkCreatePipelineLayout(device, &plci, nullptr, &layout));

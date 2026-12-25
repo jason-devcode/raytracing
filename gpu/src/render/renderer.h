@@ -10,6 +10,7 @@
 #include "city_lights.h"
 #include "compute_pipeline.h"
 #include "frame_input.h"
+#include "ground_cache.h"
 #include "mesh_library.h"
 #include "instances.h"
 #include "scenario.h"
@@ -116,6 +117,7 @@ private:
 
     std::vector<PointLight> lights;
     CityLights cityLights;
+    GroundCache ground; // sólo con RayProgram::Material
     size_t lastInstances = 0;
     VkQueryPool queries = VK_NULL_HANDLE;
     float timestampPeriodNs = 1.0f;

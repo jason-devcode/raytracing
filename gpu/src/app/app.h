@@ -30,6 +30,7 @@ struct Settings {
     std::string benchDir, benchView; // --bench [carpeta] y --vista nombre
     std::string benchMode;           // --modo dlss | nativo (los dos, si no se dice)
     float pointX = -1, pointY = -1;  // --senalar x y (0..1): decir qué hay en ese punto de cada vista
+    float benchSpeed = 0;            // --andar v: la cámara del benchmark avanza a v metros por segundo
     int benchFrames = 300;           // --fotogramas N: cuántos se miden
     ScenePaths paths;                // --centro, --interior, --pabellon, --estudio: otros modelos
     std::string firstScenario;       // --escenario mar|valle|garaje|pabellon|estudio|ciudad

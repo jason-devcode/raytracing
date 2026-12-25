@@ -14,6 +14,7 @@ float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 #include "rt/relief.glsl"
 #include "rt/asphalt.glsl"
 #include "rt/aperiodic.glsl"
+#include "rt/ground_cache.glsl"
 #include "rt/ground_volume.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -68,7 +69,7 @@ void main() {
         if (mode == 3) mode = clamp(pix.x * 3 / F.size.x, 0, 2);
         // La huella del píxel es estrecha y larga: una medida entre su ancho y su largo.
         gHitY = 0.0;
-        Asphalt a = mode == 1 ? asphaltAt(p, rd, cone / sqrt(clamp(-rd.y, 0.05, 1.0))) : mode == 2 ? volumeAt(p, rd, cone) : photoAt(p, rd, cone);
+        Asphalt a = mode != 0 ? volumeAt(p, rd, cone, mode == 2, fract(52.9829189 * fract(dot(vec2(pix) + 5.588 * float(F.size.w & 63), vec2(0.06711056, 0.00583715))))) : photoAt(p, rd, cone);
         if (mode == 2 && F.roomHi.w > 0.5) a.color = showTiles(a.color);
         vec3 c = shade(a, rd);
         float haze = 1.0 - exp(-max(t - 15.0, 0.0) / 900.0);

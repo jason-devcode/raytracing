@@ -14,6 +14,6 @@ struct ComputePipeline {
     // name: el shader sin extensión ("raytrace" -> <dir de compilación>/raytrace.spv).
     // pushBytes: tamaño de las push constants (0 = ninguna).
     bool create(VkDevice device, const char* name, VkDescriptorSetLayout setLayout, uint32_t pushBytes,
-                std::string& error);
+                std::string& error, VkDescriptorSetLayout second = VK_NULL_HANDLE); // second: el set 1, si lo hay
     void destroy(VkDevice device);
 };

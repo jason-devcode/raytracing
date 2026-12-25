@@ -25,6 +25,7 @@ endfunction()
 compile_shader(raytrace "de rayos")
 compile_shader(raytrace_interior "de rayos (interiores)" raytrace -DRT_INTERIOR)
 compile_shader(raytrace_city "de rayos (la ciudad)" raytrace -DRT_INTERIOR -DRT_CITY)
+compile_shader(ground_bake "del suelo guardado")
 compile_shader(material "del plano de materiales")
 compile_shader(pick "de señalar objetos" pick -DRT_INTERIOR -DRT_CITY)
 compile_shader(taa "de TAA")
@@ -75,6 +76,7 @@ add_executable(raytracer_gpu
   src/render/culling.cpp
   src/render/dlss_gpu.cpp
   src/render/frame_uniform.cpp
+  src/render/ground_cache.cpp
   src/render/instances.cpp
   src/render/light_grid.cpp
   src/render/ocean_waves.cpp

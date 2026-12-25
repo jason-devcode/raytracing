@@ -59,6 +59,7 @@ bool Settings::parse(int argc, char** argv) {
         }
         else if (arg == "--vista" && i + 1 < argc) benchView = argv[++i]; // benchmark: sólo esa vista
         else if (arg == "--modo" && i + 1 < argc) benchMode = argv[++i];
+        else if (arg == "--andar" && i + 1 < argc) benchSpeed = float(std::atof(argv[++i]));
         else if (arg == "--senalar" && i + 2 < argc) {
             pointX = float(std::atof(argv[++i]));
             pointY = float(std::atof(argv[++i]));

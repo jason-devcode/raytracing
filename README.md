@@ -695,19 +695,25 @@ solo no bastaba: la foto trae varias grietas casi paralelas, y algo que se recon
 salen de una franja sin grietas, y las grietas las pone el cálculo. En el panel, «Ver el mosaico» lo enseña (`--material mosaico`). Más allá
 de unos 1,8 km del centro el mosaico se acaba.
 
-**Volumen** (`shaders/rt/ground_volume.glsl`). En la mezcla, piedras y grietas son un solo relieve en metros, y el rayo baja por él hasta chocar
-(relief mapping). La sombra y los huecos salen de mirar en ese mismo relieve. Las grietas tienen paredes y fondo, se abren y se cierran, se
-desconchan, y su borde sigue a las piedras. Al mapa de altura de la foto se le quitan los bultos de decímetros, que no existen y
-deformaban todo. Lo caro (qué recortes tocan, qué grietas pasan cerca) se prepara una vez por rayo; de lejos, el volumen se funde con el
-plano. `--plano desgaste grietas suciedad relieve` pone los ajustes del panel.
+**Volumen** (`shaders/rt/ground_volume.glsl`). Piedras y grietas son un solo relieve en metros, y el rayo baja por él hasta chocar (relief
+mapping). La sombra y el cielo que se ve salen de mirar en ese mismo relieve. Las grietas tienen paredes y fondo, se abren y se cierran, se
+desconchan, y su borde sigue a las piedras. En la mezcla, de lejos las piedras son las de la foto; de cerca, donde ya no tiene bordes, son
+calculadas y cada una toma el color que tiene la foto en su centro.
 
-| Rayos, 1080p DLSS Performance | foto | mezcla | calculado |
-|---|---|---|---|
-| Desde 3 m de alto | 0,7 ms | 3,7 ms | |
-| A 60 cm del suelo | 0,5 ms | 9,7 ms | 10,5 ms |
-| A 16 cm | 0,6 ms | 8,9 ms | 11,8 ms |
+**El suelo se calcula una vez y se guarda un rato** (`render/ground_cache.*`, `shaders/ground_bake.comp`). Un mapa de alturas de lo que se está
+viendo, en nueve niveles de 0,04 mm a 1 cm por punto, que siguen a la cámara: como las texturas virtuales, pero lo que falta no se lee del
+disco, se calcula, unas 96 baldosas por fotograma como mucho. Ocupa unos 75 MB, se ande lo que se ande. Con eso el rayo lee en vez de calcular
+y puede dar muchos pasos: el choque es exacto (con pocos se veían capas al ampliar) y hasta el grano de décimas de milímetro da sombra y
+tapa luz. El detalle más fino se evalúa en 3D, para que en las paredes no se estire en rayas.
 
-(La mezcla, medida en su peor caso: grietas al máximo y relieve al doble.)
+| Rayos, 1080p DLSS Performance | quieto | andando a 0,8 m/s |
+|---|---|---|
+| De pie | 7,4 ms | 7,3 ms |
+| A 60 cm del suelo | 9,7 ms | 11,3 ms |
+| Muy ampliado con el zoom | 10,1 ms | 11,4 ms |
+
+La foto sola cuesta entre 0,5 y 1 ms. Calcular el relieve en cada paso, sin guardarlo, costaba 32 ms. Para medir: `--material`, `--plano
+desgaste grietas suciedad relieve` y `--andar v`, que hace avanzar la cámara del benchmark.
 
 ### El reloj: un día entero
 
