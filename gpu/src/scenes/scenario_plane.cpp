@@ -83,6 +83,7 @@ public:
         hi[0] = p.dirt;
         hi[1] = float(std::max(photo, 0));
         hi[2] = p.relief;
+        hi[3] = p.tiles && p.mode == PlaneLook::Mixed ? 1.0f : 0.0f;
     }
     void build(BuildContext&) override {}
     bool panel(Look& look) override {
@@ -97,6 +98,9 @@ public:
         slider("Grietas", &p.cracks, 0, 1, base.cracks);
         slider("Suciedad", &p.dirt, 0, 1, base.dirt);
         slider("Relieve", &p.relief, 0, 2, base.relief);
+        ImGui::BeginDisabled(p.mode != PlaneLook::Mixed);
+        ImGui::Checkbox("Ver el mosaico", &p.tiles);
+        ImGui::EndDisabled();
         return again;
     }
 

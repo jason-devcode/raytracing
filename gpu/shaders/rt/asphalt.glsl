@@ -119,9 +119,10 @@ Close closeUp(vec2 p, float w, float from, float stone, uint id) {
             float s = shown(grain, w) * (1.0 - stone);
             if (s <= 0.0) break;
             Stone m = stoneAt(p / grain + 3.3, 180u + uint(k));
-            float kind = bits(m.id, 24), dome = smoothstep(0.05, 0.55, m.gap);
-            if (kind < 0.42) { // un grano
-                c.height += s * grain * 0.34 * dome;
+            // Unos asoman del todo y de otros sólo se ve la punta.
+            float kind = bits(m.id, 24), dome = smoothstep(0.75 * bits(m.id, 16), 0.45 + 0.75 * bits(m.id, 16), m.gap + 0.35 * noise2(p / grain * 1.7, 196u));
+            if (kind < 0.34) { // un grano
+                c.height += s * grain * (0.10 + 0.22 * bits(m.id, 2)) * dome;
                 c.tint *= mix(vec3(1.0), vec3(1.55, 1.48, 1.34) * (0.6 + 0.9 * bits(m.id, 8)), s * dome * 0.75);
             } else if (kind > 0.90) { // un poro
                 c.height -= s * grain * 0.45 * dome;

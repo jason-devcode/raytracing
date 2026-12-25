@@ -26,6 +26,7 @@ struct PlaneLook {
     float cracks = 0.45f;
     float dirt = 0.45f;   // polvo en lo hondo y manchas
     float relief = 1.0f;
+    bool tiles = false;   // en la mezcla, pintar el mosaico con que se reparte la foto (rt/aperiodic.glsl)
 };
 
 struct Look {

@@ -688,12 +688,19 @@ llegar al tamaño del píxel. Rugosidad, cristales del mineral (soldados: se dis
 betún. Cada capa entra poco a poco. En la mezcla, además, la foto se lee por un sitio un poco torcido y se le devuelve contraste, para
 que los contornos de las piedras no se deshagan al ampliarla.
 
+**Sin repetición** (`shaders/rt/aperiodic.glsl`). La mezcla reparte la foto sobre un mosaico de Penrose, que por mucho que se extienda nunca
+coincide consigo mismo. No se guarda: donde da el rayo se baja desde un triángulo de casi 2 km hasta uno de medio metro, en 17 divisiones, con
+las esquinas en enteros exactos. Cada esquina lleva un recorte con su giro y su sitio al azar, y se funden los tres del triángulo. El mosaico
+solo no bastaba: la foto trae varias grietas casi paralelas, y algo que se reconoce delata la copia se ponga como se ponga. Los recortes
+salen de una franja sin grietas, y las grietas las pone el cálculo. En el panel, «Ver el mosaico» lo enseña (`--material mosaico`). Más allá
+de unos 1,8 km del centro el mosaico se acaba.
+
 | Rayos, 1080p DLSS Performance | foto | mezcla | calculado |
 |---|---|---|---|
 | A 60 cm del suelo | 0,5 ms | 2,6 ms | 10,5 ms |
-| A 16 cm | 0,6 ms | 2,9 ms | 11,8 ms |
+| A 16 cm | 0,6 ms | 3,6 ms | 11,8 ms |
 | A 1,4 cm | 0,8 ms | 3,5 ms | 9,4 ms |
-| De pie | 1,1 ms | 2,3 ms | 4,1 ms |
+| De pie | 0,7 ms | 2,8 ms | 4,1 ms |
 | A ras de suelo | 0,8 ms | 1,6 ms | 4,5 ms |
 
 De cerca el calculado es mucho más nítido (la foto tiene un punto cada milímetro y medio). De lejos gana la foto.

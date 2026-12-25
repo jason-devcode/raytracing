@@ -51,7 +51,8 @@ bool Settings::parse(int argc, char** argv) {
         }
         else if (arg == "--material" && i + 1 < argc) { // en el plano: foto | procedural | mezcla | tres
             const std::string m = argv[++i];
-            look.plane.mode = m == "foto" ? PlaneLook::Photo : m == "mezcla" ? PlaneLook::Mixed : m == "tres" ? PlaneLook::Split : PlaneLook::Procedural;
+            look.plane.mode = m == "foto" ? PlaneLook::Photo : m == "mezcla" || m == "mosaico" ? PlaneLook::Mixed : m == "tres" ? PlaneLook::Split : PlaneLook::Procedural;
+            look.plane.tiles = m == "mosaico";
         }
         else if (arg == "--vista" && i + 1 < argc) benchView = argv[++i]; // benchmark: sólo esa vista
         else if (arg == "--modo" && i + 1 < argc) benchMode = argv[++i];
