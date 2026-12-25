@@ -1,0 +1,114 @@
+#version 460
+// El plano de pruebas (scenario_plane.cpp): un suelo infinito y tres maneras de darle material. De foto, como en la ciudad; calculado en el
+// punto donde da el rayo (rt/asphalt.glsl); o la foto con lo que le falta calculado encima.
+#extension GL_EXT_ray_query : require
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_nonuniform_qualifier : require
+
+#include "common.glsl"
+#include "textures.glsl"
+#include "rt/bindings.glsl"
+#include "rt/camera.glsl"
+#include "rt/sky.glsl"
+float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+#include "rt/relief.glsl"
+#include "rt/asphalt.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+Asphalt photoAt(vec2 p, vec3 rd, float cone, bool extra) {
+    closeLook = true;
+    Relief r = reliefAt(0, vec2(p.x, -p.y), 3.0, true, 0.030 * F.roomHi.z, rd, vec3(1, 0, 0), vec3(0, 0, -1), vec3(0, 1, 0), cone);
+    Asphalt a;
+    a.color = r.color;
+    a.rough = r.rough;
+    a.ao = r.ao;
+    a.sun = r.sun;
+    a.n = normalize(vec3(r.tilt.x, 1.0, -r.tilt.y));
+    if (!extra) return a;
+    // Mezcla. Por encima del tamaño de la foto: tono, manchas, grietas y polvo de cada sitio.
+    float w = cone / sqrt(clamp(-rd.y, 0.05, 1.0));
+    Ground g = groundAt(p, w);
+    float inside = g.crackHalf > 0.0 ? (1.0 - smoothstep(g.crackHalf * 0.55 - 0.5 * w, g.crackHalf + 0.5 * w + 0.0004, g.crack)) * clamp(g.crackHalf * 2.0 / w, 0.0, 1.0) : 0.0;
+    float lip = g.crackHalf > 0.0 ? 1.0 - smoothstep(g.crackHalf, g.crackHalf + 0.006, g.crack) : 0.0;
+    a.color *= g.tone;
+    float low = 1.0 - smoothstep(0.35, 0.75, r.height), settled = g.dust * mix(0.12, 0.7, low);
+    a.color = mix(a.color, kDust * 0.8, settled);
+    a.rough = mix(a.rough, 0.95, settled);
+    a.color *= 1.0 - 0.72 * g.oil;
+    a.rough = mix(a.rough, 0.38, g.oil * 0.7);
+    a.n = normalize(a.n + vec3(-g.crackAway.x, 0.0, -g.crackAway.y) * 0.7 * lip * (1.0 - inside));
+    a.color *= 1.0 - 0.75 * inside;
+    a.ao *= 1.0 - 0.75 * inside;
+    a.sun *= 1.0 - 0.85 * inside;
+    // Por debajo: el grano que la foto (un punto cada milímetro y medio) no tiene.
+    float fine = 1.0 - smoothstep(0.0005, 0.0016, w);
+    if (fine > 0.0) {
+        const float e = 0.00016;
+        vec2 q = p;
+        #define GRAIN(q) (0.55 * noise2((q) * 480.0, 140u) + 0.35 * noise2((q) * 1150.0, 141u) + 0.22 * noise2((q) * 2700.0, 142u))
+        float h = GRAIN(q), hx = GRAIN(q + vec2(e, 0)), hz = GRAIN(q + vec2(0, e));
+        a.n = normalize(a.n - vec3(hx - h, 0.0, hz - h) * (0.00030 / e) * fine);
+        a.color *= 1.0 + 0.30 * clamp(h, -1.0, 1.0) * fine;
+        a.ao *= 1.0 - 0.25 * clamp(-h, 0.0, 1.0) * fine;
+    }
+    return a;
+}
+
+vec3 shade(Asphalt a, vec3 rd) {
+    vec3 L = F.sunTime.xyz, light = ambientLight() * a.ao * (0.62 + 0.38 * a.n.y), color = clamp(a.color, 0.0, 0.9);
+    vec3 result = color * light;
+    float nl = dot(a.n, L), nv = max(-dot(a.n, rd), 0.03);
+    if (nl > 0.0 && L.y > 0.0 && a.sun > 0.0) {
+        vec3 H = normalize(L - rd);
+        float nh = max(dot(a.n, H), 0.0), r2 = a.rough * a.rough, k2 = r2 * r2, d = nh * nh * (k2 - 1.0) + 1.0, k = 0.5 * r2;
+        float spec = k2 / (d * d) * 0.25 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k)); // GGX, por pi
+        float fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(H, L), 0.0), 5.0);
+        result += F.sunColor.rgb * (nl * a.sun) * (color + min(spec * fresnel, 6.0));
+    }
+    // El cielo, en lo que brilla.
+    vec3 r = reflect(rd, a.n);
+    r.y = abs(r.y);
+    float gloss = (1.0 - a.rough) * (0.04 + 0.96 * pow(1.0 - nv, 5.0));
+    hideSun = true;
+    result += skyColorClear(normalize(r)) * gloss * a.ao;
+    hideSun = false;
+    return result;
+}
+
+void main() {
+    ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
+    if (pix.x >= F.size.x || pix.y >= F.size.y) return;
+    const int spp = F.size.z == 4 ? 4 : 1;
+    const vec2 grid[4] = vec2[4](vec2(-0.125, -0.375), vec2(0.375, -0.125), vec2(-0.375, 0.125), vec2(0.125, 0.375));
+    vec3 sum = vec3(0), ro = F.camPos.xyz;
+    for (int s = 0; s < spp; ++s) {
+        vec3 rd = rayDir(vec2(pix) + 0.5 + (spp == 1 ? F.p0.xy : grid[s]));
+        if (rd.y > -1e-4) { sum += skyColor(rd); continue; }
+        float t = ro.y / -rd.y, cone = F.p0.z * t;
+        vec2 p = ro.xz + rd.xz * t;
+        int mode = int(F.roomLo.x);
+        if (mode == 3) mode = clamp(pix.x * 3 / F.size.x, 0, 2);
+        // La huella del píxel es estrecha y larga: una medida entre su ancho y su largo.
+        Asphalt a = mode == 1 ? asphaltAt(p, rd, cone / sqrt(clamp(-rd.y, 0.05, 1.0))) : photoAt(p, rd, cone, mode == 2);
+        vec3 c = shade(a, rd);
+        float haze = 1.0 - exp(-max(t - 15.0, 0.0) / 900.0);
+        sum += mix(c, horizonColor(rd), haze);
+    }
+    vec3 c = min(sum / float(spp) * 0.9, vec3(60.0));
+    imageStore(outColor, pix, vec4(c, 1.0));
+    vec3 d0 = rayDir(vec2(pix) + 0.5 + F.p0.xy);
+    vec2 cur, prev;
+    float depth = 1.0;
+    bool ok;
+    vec3 from = d0, to = d0;
+    if (d0.y < -1e-4) {
+        vec3 at = ro + d0 * (ro.y / -d0.y);
+        depth = depth01(dot(at - ro, F.camFwd.xyz));
+        from = at - ro;
+        to = at - F.prevPos.xyz;
+    }
+    ok = projectDir(from, F.camFwd.xyz, F.camRight.xyz, F.camUp.xyz, F.camPos.w, F.camFwd.w, cur) && projectDir(to, F.prevFwd.xyz, F.prevRight.xyz, F.prevUp.xyz, F.prevPos.w, F.prevFwd.w, prev);
+    imageStore(outDepth, pix, vec4(depth));
+    imageStore(outMotion, pix, vec4(ok ? prev - cur : vec2(0), 0, 0));
+}

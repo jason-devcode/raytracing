@@ -14,13 +14,13 @@ static void addUnique(std::vector<const char*>& list, const char* name) {
     list.push_back(name);
 }
 
-bool VkContext::init(const char* title, int width, int height, bool vsync, std::string& error) {
+bool VkContext::init(const char* title, int width, int height, bool vsync, bool visible, std::string& error) {
     if (SDL_Init(SDL_INIT_VIDEO) != 0) {
         error = std::string("SDL_Init: ") + SDL_GetError();
         return false;
     }
     window = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, width, height,
-                              SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
+                              SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | (visible ? 0u : uint32_t(SDL_WINDOW_HIDDEN)));
     if (!window) {
         error = std::string("SDL_CreateWindow: ") + SDL_GetError();
         return false;

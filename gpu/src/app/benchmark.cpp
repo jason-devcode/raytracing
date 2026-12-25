@@ -99,6 +99,9 @@ int App::runBenchmark() {
                           {"ciudad_ocaso", Vec3(8.2f, 1.75f, 46.0f), -1.75f, 0.05f, false, 0, "ciudad", 55.0f, 19.1f},
                           {"ciudad_noche", Vec3(-1.7f, 1.7f, 30.0f), -1.62f, 0.06f, false, 0, "ciudad", 55.0f, 22.0f},
                           {"ciudad_noche_aire", Vec3(190.0f, 75.0f, 220.0f), -2.35f, -0.16f, false, 0, "ciudad", 50.0f, 21.5f},
+                          {"plano_lupa", Vec3(0.0f, 0.22f, 0.0f), 0.6f, -1.05f, false, 0, "plano", 40.0f, 9.5f},
+                          {"plano_pie", Vec3(0.0f, 1.65f, 0.0f), 0.6f, -0.55f, false, 0, "plano", 55.0f, 9.5f},
+                          {"plano_ras", Vec3(0.0f, 0.35f, 0.0f), 0.9f, -0.12f, false, 0, "plano", 50.0f, 17.9f},
                           {"hora_valle", Vec3(11.5f, 4.0f, 3.4f), 3.2f, 0.02f, false, 0, "valle", 55.0f, 18.7f}};
     const AaMode modes[] = {AaMode::Dlss, AaMode::Native};
     const int warm = 150, measured = cfg.benchFrames; // 150: que ya haya entrado el cielo definitivo
@@ -168,6 +171,7 @@ int App::runBenchmark() {
                 in.restir = cfg.restir;
                 in.gi = cfg.gi;
                 in.lanterns = v.lanterns;
+                in.look.plane = cfg.look.plane;
                 in.scenario = &scenario();
                 in.layer = &layer;
                 in.hidden = &document.hidden();

@@ -671,6 +671,26 @@ trazar rayos, un modelo repetido cuesta casi lo mismo lejos que cerca, así que 
 La primera vez que se entra, el controlador tarda más de medio minuto en compilar el shader; el resultado se guarda en
 `~/.cache/raytracer-dlss` y las siguientes son unos 20 s de carga.
 
+### El plano de materiales: texturas que se calculan donde da el rayo
+
+`--escenario plano` es un suelo infinito para comparar tres asfaltos (en el panel, o con `--material foto|procedural|mezcla|tres`):
+
+- *De foto*: el escaneado que usa la ciudad, con su relieve.
+- *Calculado* (`shaders/rt/asphalt.glsl`): ninguna textura, sólo una semilla. No es ruido con color, sino el asfalto construido como el de
+  verdad: áridos de tres tamaños (Voronoi con pesos) medio hundidos en betún, que el tráfico deja desnudos y pulidos por arriba; huecos
+  donde han saltado; grietas; polvo en lo hondo; aceite y gravilla suelta. El rayo baja por ese relieve, que hace sus propias sombras.
+- *Mezcla*: la foto, con las manchas y grietas de cada sitio por encima de su tamaño y el grano fino por debajo.
+
+Cada detalle se apaga al acercarse al tamaño del píxel y deja su media, que es lo que hacen los mipmaps; sin eso, de lejos hierve.
+
+| Rayos, 1080p DLSS Performance | foto | mezcla | calculado |
+|---|---|---|---|
+| A un palmo del suelo | 0,5 ms | 1,8 ms | 9,5 ms |
+| De pie | 1,1 ms | 2,3 ms | 4,1 ms |
+| A ras de suelo | 0,8 ms | 1,6 ms | 4,5 ms |
+
+De cerca el calculado es mucho más nítido (la foto tiene un punto cada milímetro y medio). De lejos gana la foto.
+
 ### El reloj: un día entero
 
 Con el reloj (en el panel, **F1**; **C** lo pone en marcha) el sol, la luna, el cielo y las luces son los de cada

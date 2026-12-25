@@ -22,9 +22,10 @@
 class GpuRenderer {
 public:
     bool init(VkContext& vk, uint32_t renderW, uint32_t renderH, std::string& error);
-    // Compila el programa de la ciudad, que es muy largo: la primera vez el controlador tarda (luego lo guarda). Se puede llamar desde
-    // otro hilo. Los demás se compilan al empezar.
+    // Compila un programa de rayos, si no lo está. La primera vez el controlador tarda (luego lo guarda), así que se llama desde otro hilo
+    // y antes de entrar en un escenario que lo use.
     bool prepare(RayProgram program, std::string& error);
+    bool ready(RayProgram program) const { return programs[size_t(program)].pipeline; }
     Vec3 currentSun() const { return shownSun; } // hacia dónde está el sol (o la luna) en el último fotograma
     MeshLibrary& meshes() { return meshLib; }
     // La respuesta a FrameInput::pickX/Y, un par de fotogramas después.

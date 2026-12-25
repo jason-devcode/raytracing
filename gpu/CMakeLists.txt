@@ -25,6 +25,7 @@ endfunction()
 compile_shader(raytrace "de rayos")
 compile_shader(raytrace_interior "de rayos (interiores)" raytrace -DRT_INTERIOR)
 compile_shader(raytrace_city "de rayos (la ciudad)" raytrace -DRT_INTERIOR -DRT_CITY)
+compile_shader(material "del plano de materiales")
 compile_shader(pick "de señalar objetos" pick -DRT_INTERIOR -DRT_CITY)
 compile_shader(taa "de TAA")
 compile_shader(overlay "del panel")
@@ -59,6 +60,7 @@ add_executable(raytracer_gpu
   src/scenes/scenario.cpp
   src/scenes/scenario_city.cpp
   src/scenes/scenario_interior.cpp
+  src/scenes/scenario_plane.cpp
   src/scenes/scenario_pavilion.cpp
   src/scenes/scenario_sea.cpp
   src/scenes/scenario_valley.cpp

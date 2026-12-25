@@ -103,6 +103,7 @@ public:
             for (int k = 2; lib.indexOf(name) >= 0; ++k) name = "ciudad/" + m.name + " " + std::to_string(k);
             m.mesh = parts.own[i] ? lib.add(parts.meshes[i], err, name) : lib.add(parts.meshes[i], err, name, &parts.materials, common);
             ok = m.mesh >= 0;
+            if (i % 8 == 0) loader.show(title, 0.78f + 0.2f * float(i) / float(made.moulds.size()), "Subiendo a la tarjeta");
             parts.meshes[i] = Mesh(); // en cuanto está en la tarjeta, sobra
         }
         lib.endBatch();

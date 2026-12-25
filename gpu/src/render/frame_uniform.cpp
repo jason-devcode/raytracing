@@ -109,6 +109,7 @@ void GpuRenderer::fillFrameUniform(VkCommandBuffer cmd, const FrameInput& in, Sl
         put(u.windowTint, Vec3(1, 1, 1), 0);
     }
     u.roomLo[3] = lampsOn ? 1.0f : 0.0f;
+    if (!light.interior) in.scenario->shaderParams(look, u.roomLo, u.roomHi);
 
     u.lightInfo[0] = int32_t(std::min<size_t>(lights.size(), kMaxLights));
     u.p0[0] = in.jitterX;

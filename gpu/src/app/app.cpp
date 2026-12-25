@@ -4,12 +4,14 @@
 #include "scene_loader.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <iterator>
+#include <thread>
 #include <utility>
 
 const char* aaName(AaMode m) {
@@ -47,6 +49,10 @@ bool Settings::parse(int argc, char** argv) {
             paths.pavilion = argv[++i];
             firstScenario = "pabellon";
         }
+        else if (arg == "--material" && i + 1 < argc) { // en el plano: foto | procedural | mezcla | tres
+            const std::string m = argv[++i];
+            look.plane.mode = m == "foto" ? PlaneLook::Photo : m == "mezcla" ? PlaneLook::Mixed : m == "tres" ? PlaneLook::Split : PlaneLook::Procedural;
+        }
         else if (arg == "--vista" && i + 1 < argc) benchView = argv[++i]; // benchmark: sólo esa vista
         else if (arg == "--modo" && i + 1 < argc) benchMode = argv[++i];
         else if (arg == "--senalar" && i + 2 < argc) {
@@ -75,12 +81,19 @@ bool App::init(int argc, char** argv) {
         std::fprintf(stderr, "Error: %s\n", err.c_str());
         return false;
     };
-    if (!vk.init("Raytracer GPU", kWinW, kWinH, cfg.vsync, err)) return fail();
-    if (!dlss.init(vk, err)) return fail();
-    dlss.setPreset(cfg.preset);
-    if (!dlss.configure(outW, outH, cfg.dlssMode, err)) return fail();
-    if (!renderer.init(vk, dlss.renderWidth(), dlss.renderHeight(), err)) return fail();
-    addCommonMeshes(renderer.meshes(), RT_ASSETS_DIR "/teapot.obj", cfg.paths.center, teapot);
+    if (!vk.init("Raytracer GPU", kWinW, kWinH, cfg.vsync, !cfg.bench, err)) return fail();
+    // Lo primero, poder dibujar la pantalla de carga.
+    if (!overlay.init(vk, err)) return fail();
+    if (!ui.init(vk, err)) return fail();
+    blank = vk.createImage(16, 9, VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+    bool ok = false;
+    background("Raytracer GPU", "Arrancando", false, [&] {
+        ok = dlss.init(vk, err);
+        dlss.setPreset(cfg.preset);
+        ok = ok && dlss.configure(outW, outH, cfg.dlssMode, err) && renderer.init(vk, dlss.renderWidth(), dlss.renderHeight(), err);
+        if (ok) addCommonMeshes(renderer.meshes(), RT_ASSETS_DIR "/teapot.obj", cfg.paths.center, teapot);
+    });
+    if (!ok) return fail();
     commonMeshes = renderer.meshes().count();
     if (teapot.triangleCount()) { // como instancias, por el mundo infinito
         setSceneMesh(&teapot);
@@ -97,9 +110,6 @@ bool App::init(int argc, char** argv) {
     taa.setInputs(renderer.color(), renderer.motion());
     if (!bloom.init(vk, err)) return fail();
     if (!lens.init(vk, err)) return fail();
-    if (!overlay.init(vk, err)) return fail();
-    if (!ui.init(vk, err)) return fail();
-    blank = vk.createImage(16, 9, VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
     return true;
 }
 
@@ -182,6 +192,27 @@ void App::handleKey(int k, bool& reset) {
     reset = true; // lo que cambia la imagen invalida la historia (DLSS, TAA, ReSTIR, GI)
 }
 
+void App::background(const char* name, const char* step, bool draw, const std::function<void()>& work) {
+    loadingFrame(name, 0, step);
+    std::atomic<bool> done{false};
+    std::thread worker([&] {
+        work();
+        done = true;
+    });
+    // Cuánto va a tardar no se sabe: la barra avanza cada vez más despacio.
+    for (const auto t0 = std::chrono::steady_clock::now(); !done;) {
+        if (draw) {
+            loadingFrame(name, 1.0f - std::exp(-0.05f * std::chrono::duration<float>(std::chrono::steady_clock::now() - t0).count()), step);
+            continue;
+        }
+        SDL_Event e;
+        while (SDL_PollEvent(&e))
+            if (e.type == SDL_QUIT || (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE)) quitAfterLoading = true;
+        SDL_Delay(10);
+    }
+    worker.join();
+}
+
 // Un fotograma de la pantalla de carga, sobre la última imagen que hubiera.
 void App::loadingFrame(const char* name, float progress, const char* step) {
     SDL_Event e;
@@ -228,7 +259,10 @@ bool App::loadScenario(Scenario& s) {
     SceneLoader loader(meshes, [this](const char* title, float progress, const char* step) { loadingFrame(title, progress, step); },
                        [this](std::string& e) { return renderer.prepare(RayProgram::City, e); });
     std::string err;
-    s.loaded = s.load(loader, err);
+    const RayProgram program = s.info().program;
+    bool ready = renderer.ready(program) || program == RayProgram::City; // (la ciudad lo compila mientras carga lo suyo)
+    if (!ready) background(s.info().title, "Compilando el sombreado (sólo la primera vez)", true, [&] { ready = renderer.prepare(program, err); });
+    s.loaded = ready && s.load(loader, err);
     if (!err.empty()) std::fprintf(stderr, "Aviso: %s\n", err.c_str());
     if (!s.loaded) { // lo que hubiera subido a medias, fuera
         s.unload();

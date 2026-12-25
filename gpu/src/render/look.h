@@ -17,8 +17,20 @@ struct CityLook {
     }
 };
 
+// El plano de pruebas (scenario_plane.cpp): asfalto de foto, calculado donde da el rayo, o las dos cosas.
+struct PlaneLook {
+    enum Mode { Photo, Procedural, Mixed, Split }; // Split: los tres, de izquierda a derecha
+    int mode = Procedural;
+    int seed = 7;
+    float wear = 0.55f;   // lo gastado: áridos a la vista y pulidos
+    float cracks = 0.45f;
+    float dirt = 0.45f;   // polvo en lo hondo y manchas
+    float relief = 1.0f;
+};
+
 struct Look {
     CityLook city;
+    PlaneLook plane;
     float clouds = 1.0f; // cuántas nubes: 1 las de siempre, 0 casi ninguna
     // Imagen (bloom.comp, al final de todo)
     float exposure = 0.0f; // en diafragmas: +1 es el doble de luz

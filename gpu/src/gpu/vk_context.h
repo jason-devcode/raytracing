@@ -40,7 +40,8 @@ public:
     // Crea todo: ventana SDL de width x height, Vulkan con las extensiones de ray tracing y
     // las que pida NGX (DLSS), y la swapchain.
     // vsync = false: presentar sin esperar al refresco (para medir el rendimiento real).
-    bool init(const char* title, int width, int height, bool vsync, std::string& error);
+    // visible = false: la ventana existe pero no se enseña (para medir sin estorbar).
+    bool init(const char* title, int width, int height, bool vsync, bool visible, std::string& error);
     void destroy();
 
     // --- recursos

@@ -47,8 +47,6 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
     VK_CHECK(vkCreateDescriptorPool(vk->device, &pci, nullptr, &pool));
 
 
-    for (RayProgram p : {RayProgram::Outdoor, RayProgram::Interior})
-        if (!prepare(p, error)) return false;
     if (!pickPipe.create(vk->device, "pick", setLayout, 8, error)) return false;
 
     // Recursos por fotograma en vuelo: el TLAS y los buffers del fotograma N no se pueden
@@ -100,7 +98,7 @@ bool GpuRenderer::init(VkContext& ctx, uint32_t w, uint32_t h, std::string& erro
 }
 
 bool GpuRenderer::prepare(RayProgram program, std::string& error) {
-    static constexpr const char* kNames[] = {"raytrace", "raytrace_interior", "raytrace_city"};
+    static constexpr const char* kNames[] = {"raytrace", "raytrace_interior", "raytrace_city", "material"};
     ComputePipeline& p = programs[size_t(program)];
     return p.pipeline || p.create(vk->device, kNames[size_t(program)], setLayout, 0, error);
 }

@@ -15,6 +15,7 @@
 #include "ui.h"
 #include "vk_context.h"
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -71,6 +72,9 @@ private:
     // está o falla, se queda en el primero.
     void enterScenario(int n, bool newView = true);
     bool loadScenario(Scenario& s);
+    // Hace algo lento en otro hilo y, mientras, atiende a la ventana: si no, el escritorio cree que el programa se ha colgado.
+    // draw: dibujar la barra; sólo si `work` no manda nada a la tarjeta (compilar sombreadores, leer archivos...).
+    void background(const char* name, const char* step, bool draw, const std::function<void()>& work);
     void loadingFrame(const char* name, float progress, const char* step);
     Scenario& scenario() { return *scenarios[size_t(current)]; }
     // El sitio y la exposición de quien está en ese punto: dentro de una habitación o al aire libre.

@@ -11,6 +11,7 @@ ScenarioList makeScenarios(const ScenePaths& p) {
     list.push_back(makePavilionScenario(p.pavilion));
     list.push_back(makeStudyScenario(p.study));
     list.push_back(makeCityScenario(p.city, p.center));
+    list.push_back(makePlaneScenario(p.city));
     return list;
 }
 

@@ -17,7 +17,7 @@ class MeshLibrary;
 class SceneLoader;
 
 // Qué programa traza los rayos: cada uno lleva sólo lo que necesita.
-enum class RayProgram { Outdoor, Interior, City, Count };
+enum class RayProgram { Outdoor, Interior, City, Material, Count };
 
 struct ScenarioInfo {
     const char* id;        // para --escenario y los archivos de escena
@@ -116,6 +116,8 @@ public:
     virtual bool outside(const Vec3&) const { return false; }
     // El acabado propio: retoca el del panel.
     virtual void grade(Look&, bool /*night*/) const {}
+    // Números suyos para el shader (F.roomLo y F.roomHi). Sólo si no tiene habitación.
+    virtual void shaderParams(const Look&, float /*lo*/[4], float /*hi*/[4]) const {}
     // Sus controles (con ImGui). Devuelve si lo cambiado obliga a empezar la imagen de cero.
     virtual bool panel(Look&) { return false; }
     // Qué es algo que él mismo ha puesto.
@@ -134,6 +136,7 @@ std::unique_ptr<Scenario> makeValleyScenario();    // el valle de pasto (Frutige
 std::unique_ptr<Scenario> makeGarageScenario(const std::string& file);
 std::unique_ptr<Scenario> makeStudyScenario(const std::string& file);    // con sol y jardín
 std::unique_ptr<Scenario> makePavilionScenario(const std::string& file); // el pabellón de cristal en el parque
+std::unique_ptr<Scenario> makePlaneScenario(const std::string& folder); // un plano, para probar materiales
 std::unique_ptr<Scenario> makeCityScenario(const std::string& folder, const std::string& carFile);
 
 // Pieza común: el modelo del centro (el coche o, si no hay, la tetera) girando sobre una plataforma cuya cara de arriba está a la
