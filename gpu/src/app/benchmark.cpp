@@ -101,6 +101,10 @@ int App::runBenchmark() {
                           {"ciudad_noche_aire", Vec3(190.0f, 75.0f, 220.0f), -2.35f, -0.16f, false, 0, "ciudad", 50.0f, 21.5f},
                           {"plano_lupa", Vec3(0.0f, 0.22f, 0.0f), 0.6f, -1.05f, false, 0, "plano", 40.0f, 9.5f},
                           {"plano_pie", Vec3(0.0f, 1.65f, 0.0f), 0.6f, -0.55f, false, 0, "plano", 55.0f, 9.5f},
+                          {"plano_zoom1", Vec3(0.0f, 0.60f, 0.0f), 0.6f, -1.2f, false, 0, "plano", 40.0f, 9.5f},
+                          {"plano_zoom2", Vec3(0.14f, 0.16f, 0.09f), 0.6f, -1.2f, false, 0, "plano", 40.0f, 9.5f},
+                          {"plano_zoom3", Vec3(0.18f, 0.045f, 0.12f), 0.6f, -1.2f, false, 0, "plano", 40.0f, 9.5f},
+                          {"plano_zoom4", Vec3(0.192f, 0.014f, 0.128f), 0.6f, -1.2f, false, 0, "plano", 40.0f, 9.5f},
                           {"plano_ras", Vec3(0.0f, 0.35f, 0.0f), 0.9f, -0.12f, false, 0, "plano", 50.0f, 17.9f},
                           {"hora_valle", Vec3(11.5f, 4.0f, 3.4f), 3.2f, 0.02f, false, 0, "valle", 55.0f, 18.7f}};
     const AaMode modes[] = {AaMode::Dlss, AaMode::Native};

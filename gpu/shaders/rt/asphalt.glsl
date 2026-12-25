@@ -63,6 +63,83 @@ Stone stoneAt(vec2 q, uint salt) {
     return s;
 }
 
+// ---------------------------------------------------------------- de cerca, sin fondo
+//
+// Lo que se va descubriendo al acercarse. No hay un nivel último: se añaden capas, cada una a menos de la mitad de la anterior, hasta
+// llegar al tamaño del píxel. De lejos no se calcula ninguna; a un dedo del suelo, siete u ocho. Cada una entra poco a poco, así que
+// no se ve aparecer.
+struct Close {
+    float height; // en metros
+    vec3 tint;    // por cuánto se multiplica el color
+    float gloss;  // cuánto más pulido
+};
+// Cuánto se ve ya algo de este tamaño.
+float shown(float size, float w) { return 1.0 - smoothstep(0.22, 0.60, w / size); }
+
+// from: por qué tamaño empieza (lo mayor ya lo pone otro). stone: 1 piedra, 0 betún.
+Close closeUp(vec2 p, float w, float from, float stone, uint id) {
+    Close c = Close(0.0, vec3(1.0), 0.0);
+    // Rugosidad de todas las escalas: la misma cuesta en cada una, como en una rotura de verdad.
+    vec2 q = p;
+    float size = from;
+    for (int i = 0; i < 10; ++i) {
+        float s = shown(size, w);
+        if (s <= 0.0) break;
+        float n = noise2(q / size, 150u + uint(i));
+        // En la piedra partida hay escalones y aristas; en el betún, todo es más redondo.
+        n = mix(n, abs(n) * 2.0 - 0.55, 0.45 * stone);
+        c.height += s * size * mix(0.115, 0.095, stone) * n;
+        c.tint *= 1.0 + s * 0.055 * n;
+        q = mat2(0.8, -0.6, 0.6, 0.8) * q + 0.37;
+        size *= 0.44;
+    }
+    if (stone > 0.01) {
+        // Los cristales del mineral, y entre ellos otros menores. Van soldados: no hay surcos, se distinguen por su tono, por la cara que
+        // enseñan al partirse la piedra y porque alguno brilla.
+        float grain = 0.00075 * (0.7 + 0.8 * bits(id, 6));
+        for (int k = 0; k < 3; ++k) {
+            float s = shown(grain, w) * stone;
+            if (s <= 0.0) break;
+            vec2 bent = p + vec2(noise2(p / grain * 1.3, 190u + uint(k)), noise2(p / grain * 1.3 + 8.0, 193u + uint(k))) * grain * 0.42;
+            Stone m = stoneAt(bent / grain * vec2(1.0, 0.72 + 0.5 * bits(id, 14)), 170u + uint(k));
+            float v = bits(m.id, 8), kind = bits(m.id, 24);
+            vec3 tone = kind < 0.20 ? vec3(0.36, 0.34, 0.33)                       // mica o piroxeno: oscuro
+                      : kind < 0.62 ? vec3(1.02, 1.0, 0.98) * (0.72 + 0.50 * v)    // feldespato
+                      : vec3(1.26, 1.24, 1.18) * (0.88 + 0.42 * v);                // cuarzo
+            c.tint *= mix(vec3(1.0), tone, s * (k == 0 ? 0.80 : 0.45));
+            c.height += s * grain * 0.16 * dot(vec2(bits(m.id, 4), bits(m.id, 12)) - 0.5, m.from);
+            c.gloss += s * (kind < 0.10 ? 0.45 : kind > 0.80 ? 0.25 : 0.0) * (k == 0 ? 1.0 : 0.5);
+            grain *= 0.23;
+        }
+    }
+    if (stone < 0.99) {
+        // El betún lleva arena fina pegada, burbujas y, más de cerca, polvo mineral.
+        float grain = 0.00095;
+        for (int k = 0; k < 3; ++k) {
+            float s = shown(grain, w) * (1.0 - stone);
+            if (s <= 0.0) break;
+            Stone m = stoneAt(p / grain + 3.3, 180u + uint(k));
+            float kind = bits(m.id, 24), dome = smoothstep(0.05, 0.55, m.gap);
+            if (kind < 0.42) { // un grano
+                c.height += s * grain * 0.34 * dome;
+                c.tint *= mix(vec3(1.0), vec3(1.55, 1.48, 1.34) * (0.6 + 0.9 * bits(m.id, 8)), s * dome * 0.75);
+            } else if (kind > 0.90) { // un poro
+                c.height -= s * grain * 0.45 * dome;
+                c.tint *= 1.0 - 0.50 * s * dome;
+            }
+            grain *= 0.27;
+        }
+    }
+    return c;
+}
+// Lo mismo, con la pendiente (cuánto sube por metro) en xy.
+Close closeSlope(vec2 p, float w, float from, float stone, uint id, out vec2 slope) {
+    float e = max(w * 0.6, 3e-6);
+    Close c = closeUp(p, w, from, stone, id);
+    slope = clamp(vec2(closeUp(p + vec2(e, 0), w, from, stone, id).height, closeUp(p + vec2(0, e), w, from, stone, id).height) - c.height, -1.3 * e, 1.3 * e) / e;
+    return c;
+}
+
 // Lo que cambia despacio: se calcula una vez por rayo.
 struct Ground {
     float wear;        // 0 recién hecho, 1 muy gastado
@@ -279,9 +356,16 @@ Asphalt asphaltAt(vec2 p, vec3 rd, float w) {
         }
     }
     // La normal, de la propia altura.
-    float e = clamp(w * 0.6, 0.00018, 0.004);
+    float e = clamp(w * 0.6, 0.00012, 0.004);
     float hx = grainAt(p + vec2(e, 0), origin, g, w, true).height, hz = grainAt(p + vec2(0, e), origin, g, w, true).height;
     vec2 slope = clamp(vec2(hx - here.height, hz - here.height) * depth / e, -1.6, 1.6);
+    // ... y de lo que sólo se ve de cerca.
+    Close near2 = Close(0.0, vec3(1.0), 0.0);
+    if (shown(0.00095, w) > 0.0) {
+        vec2 more;
+        near2 = closeSlope(p, w, 0.00055, here.stone, here.id, more);
+        slope += more * relief;
+    }
     a.n = normalize(vec3(-slope.x, 1.0, -slope.y));
 
     // De qué color es.
@@ -304,6 +388,8 @@ Asphalt asphaltAt(vec2 p, vec3 rd, float w) {
     a.rough = mix(a.rough, 0.95, settled);
     a.color *= 1.0 - 0.72 * g.oil;
     a.rough = mix(a.rough, 0.38, g.oil * 0.7);
+    a.color *= mix(near2.tint, vec3(1.0), settled * 0.35);
+    a.rough = clamp(a.rough - near2.gloss * (1.0 - settled), 0.16, 1.0);
     // Al fondo de los huecos llega menos cielo.
     a.ao = mix(0.80, mix(0.30, 1.0, smoothstep(0.10, 0.74, here.height)), max(showCoarse, here.shade));
     a.color *= 1.0 - 0.55 * here.shade;

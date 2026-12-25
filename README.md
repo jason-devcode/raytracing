@@ -683,9 +683,16 @@ La primera vez que se entra, el controlador tarda más de medio minuto en compil
 
 Cada detalle se apaga al acercarse al tamaño del píxel y deja su media, que es lo que hacen los mipmaps; sin eso, de lejos hierve.
 
+Al acercarse, el detalle crece sin un último nivel (`closeUp()`): capas cada vez más finas, cada una a menos de la mitad de la anterior, hasta
+llegar al tamaño del píxel. Rugosidad, cristales del mineral (soldados: se distinguen por el tono, no por surcos), arena y poros en el
+betún. Cada capa entra poco a poco. En la mezcla, además, la foto se lee por un sitio un poco torcido y se le devuelve contraste, para
+que los contornos de las piedras no se deshagan al ampliarla.
+
 | Rayos, 1080p DLSS Performance | foto | mezcla | calculado |
 |---|---|---|---|
-| A un palmo del suelo | 0,5 ms | 1,8 ms | 9,5 ms |
+| A 60 cm del suelo | 0,5 ms | 2,6 ms | 10,5 ms |
+| A 16 cm | 0,6 ms | 2,9 ms | 11,8 ms |
+| A 1,4 cm | 0,8 ms | 3,5 ms | 9,4 ms |
 | De pie | 1,1 ms | 2,3 ms | 4,1 ms |
 | A ras de suelo | 0,8 ms | 1,6 ms | 4,5 ms |
 

@@ -66,7 +66,7 @@ public:
         camera.pos = Vec3(0, 1.65f, 0);
         camera.yaw = 0.6f;
         camera.pitch = -0.55f;
-        camera.minY = 0.04f;
+        camera.minY = 0.008f; // casi a ras: aquí se viene a mirar de cerca
         camera.speed = 0.8f;
         look.hour = 9.5f;
     }
